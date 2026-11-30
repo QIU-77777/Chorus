@@ -13,7 +13,9 @@ import { defaultExec } from '../platform/common.js'
 const NPM_PACKAGE = '@larksuite/cli'
 
 export function createLarkCli(ctx, deps = {}) {
-  const exec = deps.exec || defaultExec
+  const rawExec = deps.exec || defaultExec
+  // Windows 上 npm 生成的 .cmd 垫片不能被 spawn 直接执行，经 cmd.exe 转一道
+  const exec = (file, args, o) => (/\.(cmd|bat)$/i.test(file) ? rawExec('cmd.exe', ['/c', file, ...args], o) : rawExec(file, args, o))
   const toolsDir = () => join(ctx.layout.home, 'tools', 'lark-cli')
   const managedBin = () => join(toolsDir(), 'node_modules', '.bin', ctx.platform.id === 'win32' ? 'lark-cli.cmd' : 'lark-cli')
 

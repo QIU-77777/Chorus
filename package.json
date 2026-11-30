@@ -49,7 +49,10 @@
     "probe:prompt": "node scripts/probe-prompt.mjs",
     "ocb": "node bin/ocb.js",
     "test:product": "node --test \"test/product/*.test.mjs\"",
-    "test:product:platform": "node --test test/product/platform.test.mjs"
+    "test:product:platform": "node --test test/product/platform.test.mjs",
+    "test:cards": "node scripts/test-cards.mjs",
+    "test:prompt-ids": "node scripts/test-prompt-ids.mjs",
+    "test:feishu-hub": "node --test test/product/feishu-hub.test.mjs test/product/feishu-wizard.test.mjs"
   },
   "dependencies": {
     "@botiverse/oar": "^0.118.0",

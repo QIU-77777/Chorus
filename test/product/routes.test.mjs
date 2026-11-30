@@ -35,7 +35,8 @@ test('占位端点返回 501 not_implemented 并带 owner；T0 端点不是 501'
   try {
     for (const r of ROUTES) {
       const path = r.path.replace(/:([A-Za-z]+)/g, (_, n) => (n === 'id' ? 'someone' : n === 'flowId' ? 'flx' : 'x'))
-      if (r.owner === 'T0' || r.auth !== 'session') continue
+      // T3 已实现真实处理函数，行为由 feishu-hub.test.mjs / feishu-wizard.test.mjs 覆盖
+      if (r.owner === 'T0' || r.owner === 'T3' || r.auth !== 'session') continue
       const res = await h.api(r.method, path, r.method === 'GET' || r.method === 'DELETE' ? undefined : {})
       assert.equal(res.status, 501, r.key)
       assert.deepEqual(res.json, { error: 'not_implemented', message: res.json.message, owner: r.owner }, r.key)
