@@ -1,13 +1,94 @@
-/** T3 路由占位 */
-import { notImplemented } from '../daemon/api-error.js'
+/**
+ * T3 路由：飞书向导、群与人员选择器数据源。键与 docs/product/contract.md §5.2 完全一致。
+ */
+import { ApiError, reply } from '../daemon/api-error.js'
+import { requirementsView, botChatLink } from './requirements.js'
 
-export const routes = {
-  'GET /api/feishu/requirements': notImplemented('T3', '权限与事件清单'),
-  'POST /api/feishu/setup-flows': notImplemented('T3', '扫码创建飞书机器人'),
-  'POST /api/feishu/existing-app/verify': notImplemented('T3', '校验已有飞书应用'),
-  'POST /api/feishu/permission-checks': notImplemented('T3', '权限检测'),
-  'POST /api/feishu/lark-cli/ensure': notImplemented('T3', '准备 lark-cli'),
-  'GET /api/members/:id/chats': notImplemented('T3', '成员所在群列表'),
-  'GET /api/members/:id/chats/:chatId/members': notImplemented('T3', '群成员列表'),
-  'GET /api/members/:id/invite': notImplemented('T3', '邀请机器人入群指引'),
+const str = (v) => (typeof v === 'string' ? v.trim() : '')
+
+function checkDomain(v) {
+  if (v === undefined || v === null || v === 'feishu' || v === 'lark') return v ?? 'feishu'
+  throw new ApiError(400, 'invalid_request', "domain 只能是 'feishu' 或 'lark'", { field: 'domain' })
+}
+
+function requireAppId(v) {
+  const appId = str(v)
+  if (!appId || /\s/.test(appId)) throw new ApiError(400, 'invalid_request', 'appId 必填且不能含空白', { field: 'appId' })
+  return appId
+}
+
+/**
+ * @param {import('./setup-flows.js').createSetupFlows extends (...a:any)=>infer R ? R : never} flows
+ */
+export function createRoutes(flows) {
+  const hubOf = (ctx) => ctx.modules.feishuHub.hub
+
+  function runningMember(ctx, id) {
+    const m = ctx.members.require(id)
+    if (!ctx.supervisor.isRunning(id)) throw new ApiError(409, 'member_not_running', '成员没有在运行，请先启动成员')
+    return m
+  }
+
+  return {
+    'GET /api/feishu/requirements': () => requirementsView(),
+
+    'POST /api/feishu/setup-flows': (req) => {
+      const body = req.body || {}
+      return reply(202, flows.startSetup({ domain: checkDomain(body.domain), name: str(body.name) || undefined }))
+    },
+
+    'POST /api/feishu/existing-app/verify': (req) => {
+      const body = req.body || {}
+      const appId = requireAppId(body.appId)
+      const appSecret = typeof body.appSecret === 'string' ? body.appSecret.trim() : ''
+      const appSecretRef = str(body.appSecretRef)
+      if (Boolean(appSecret) === Boolean(appSecretRef)) {
+        throw new ApiError(400, 'invalid_request', 'appSecret 与 appSecretRef 必须二选一', { field: 'appSecret' })
+      }
+      if (appSecretRef) flows.assertUsableRef(appSecretRef)
+      return reply(202, flows.startExistingApp({ appId, appSecret: appSecret || undefined, appSecretRef: appSecretRef || undefined, domain: checkDomain(body.domain) }))
+    },
+
+    'POST /api/feishu/permission-checks': (req, ctx) => {
+      const body = req.body || {}
+      if (body.memberId) {
+        const m = ctx.members.require(str(body.memberId))
+        return reply(202, flows.startPermissionCheck({ appId: m.feishu.appId, appSecretRef: m.feishu.appSecretRef, domain: m.feishu.domain }))
+      }
+      const appSecretRef = str(body.appSecretRef)
+      if (!appSecretRef) throw new ApiError(400, 'invalid_request', '需要 appSecretRef 或 memberId', { field: 'appSecretRef' })
+      flows.assertUsableRef(appSecretRef)
+      return reply(202, flows.startPermissionCheck({ appId: requireAppId(body.appId), appSecretRef, domain: checkDomain(body.domain) }))
+    },
+
+    'POST /api/feishu/lark-cli/ensure': () => reply(202, flows.startEnsureCli()),
+
+    'GET /api/members/:id/chats': async (req, ctx) => {
+      runningMember(ctx, req.params.id)
+      return { chats: await hubOf(ctx).listChats(req.params.id) }
+    },
+
+    'GET /api/members/:id/chats/:chatId/members': async (req, ctx) => {
+      runningMember(ctx, req.params.id)
+      return { members: await hubOf(ctx).listChatMembers(req.params.id, req.params.chatId) }
+    },
+
+    'GET /api/members/:id/invite': (req, ctx) => {
+      const m = ctx.members.require(req.params.id)
+      const botName = m.feishu.botName || m.name
+      return {
+        botName,
+        appId: m.feishu.appId,
+        steps: [
+          '在飞书里打开要使用的群聊；还没有群就先新建一个',
+          '点击群右上角的「设置」，进入「群机器人」，选择「添加机器人」',
+          `搜索「${botName}」，点击添加`,
+          `回到群里，@${botName} 发一条消息试试`,
+        ],
+        // 打开与机器人的私聊；从这里点机器人头像也能找到「添加到群」入口
+        deepLink: botChatLink(m.feishu.appId, m.feishu.domain),
+        qr: null,
+      }
+    },
+  }
 }

@@ -1,0 +1,72 @@
+/**
+ * Workspace：「协作空间」适配接口。
+ *
+ * 桥接层（handler / bridge）只依赖这里定义的标准化事件与发送端，不认识任何飞书专有概念
+ * （open_id、事件信封、卡片 JSON 的传输方式）。FeishuHub 是它的飞书实现；将来自建协作空间时，
+ * 实现同一组方法并在守护进程里注册即可替换，handler 与 supervisor 不用改。
+ *
+ * 飞书专有的部分只留在 src/feishu-hub/ 与 src/feishu.js：
+ *   - 长连接与事件解码、@ 判定、白名单闸门
+ *   - 卡片 JSON 的发送与节流更新
+ *   - 开放平台权限、扫码建应用向导
+ *
+ * @typedef {object} WorkspaceSender
+ * @property {string} id      发送者在本协作空间里的稳定标识（飞书里是本应用视角的 open_id）
+ * @property {string} name    显示名，取不到为空串
+ * @property {boolean} isBot  是否另一个机器人（成员）
+ *
+ * @typedef {object} WorkspaceMessage  通过闸门后交给 handler 的标准化消息
+ * @property {string} memberId
+ * @property {'feishu'|string} workspace
+ * @property {WorkspaceSender} sender
+ * @property {boolean} mentionedMe    群里是否 @ 了我（私聊恒为 false）
+ * @property {string} chatId          会话标识
+ * @property {string} chatName        群名；私聊为空串
+ * @property {boolean} isGroup
+ * @property {string} key             会话绑定键（私聊 = chatId；群里每个话题一个）
+ * @property {string|null} rootId     话题根消息
+ * @property {string|null} threadId
+ * @property {string} messageId
+ * @property {string} text            给模型看的正文（@ 已还原成名字）
+ * @property {string} cmdText         剥掉开头 @ 的正文，命令分流用
+ * @property {string} origin          来源标注前缀
+ * @property {string} oncePrefix      每个会话只拼一次的协作规则
+ * @property {string} topicContext    话题近况
+ * @property {object|null} layout     xml 布局的模板与字段
+ * 兼容字段（沿用旧版 Bridge.onMessage 入参，T1 迁移期间保留）：userId、isBot、chatType。
+ *
+ * @typedef {object} CardAction  卡片按钮被点击
+ * @property {string} memberId
+ * @property {string} chatId
+ * @property {string} userId      点击者
+ * @property {object} action      按钮自带的 value
+ * @property {string} messageId   按钮所在卡片
+ *
+ * @typedef {object} RecentMessage  话题近况条目
+ * @property {string} messageId
+ * @property {number} ts
+ * @property {{id:string, name:string, isBot:boolean}} sender
+ * @property {string} kind
+ * @property {string} text
+ *
+ * @typedef {object} WorkspaceTransport  handler 持有的发送端
+ * @property {'feishu'|string} workspace
+ * @property {(chatId:string, card:object, o?:{replyTo?:string|null}) => Promise<string>} sendCard  返回卡片 id
+ * @property {(cardId:string, card:object) => Promise<boolean>} patchCard  同一张卡片的频繁更新由实现节流合并
+ * @property {(chatId:string, text:string, o?:{replyTo?:string|null}) => Promise<string>} sendText
+ * @property {(o:{chatId:string, threadId?:string|null, limit?:number}) => Promise<RecentMessage[]>} fetchRecent
+ * @property {() => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
+ * @property {(chatId:string) => Promise<{openId:string, name:string, avatar:string|null, isBot:boolean}[]>} listChatMembers
+ * @property {(personId:string) => string} nameOf
+ * @property {object} cards  卡片构造器集合（runCard、textCard、permissionCard…）。handler 通过它取卡片，
+ *   不直接 import src/cards.js；自建协作空间提供自己的同名构造器即可
+ *
+ * @typedef {object} Workspace  协作空间实现需要提供的全部能力
+ * @property {(member:object, handlers:{onMessage:(m:WorkspaceMessage)=>Promise<void>, onCardAction:(a:CardAction)=>Promise<object|void>}) => Promise<void>} connect
+ * @property {(memberId:string) => Promise<void>} disconnect
+ * @property {(memberId:string) => WorkspaceTransport} transport
+ * @property {(memberId:string) => {connected:boolean, state:string, error:object|null}} status
+ * @property {(memberId:string) => Promise<object[]>} listChats
+ * @property {(memberId:string, chatId:string) => Promise<object[]>} listChatMembers
+ */
+export {}

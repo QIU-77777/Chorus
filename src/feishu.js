@@ -41,8 +41,51 @@ function withTimeout(promise, label) {
   ])
 }
 
+/**
+ * 域名归一：'lark' 走国际版，http(s) 开头的字符串原样当自定义域名（离线测试指向本地 mock），
+ * 其余一律飞书国内版。
+ */
+export function larkDomainOf(domain) {
+  if (typeof domain === 'string' && /^https?:\/\//.test(domain)) return domain
+  return domain === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu
+}
+
+/** 飞书「请求太频繁」类错误码：卡片更新遇到时退避重试，不当失败 */
+const RATE_LIMIT_CODES = new Set([230020, 11232, 99991400])
+
 export class FeishuTransport {
-  constructor(config, { onMessage, onCardAction, nameOf, backendType = '', logger = console }) {
+  /**
+   * 扩展项（FeishuHub 使用，旧入口不传则行为不变）：
+   *   gate({m, data, self, mentions, selfMention, userId, isBot, isGroup}) -> boolean | Promise<boolean>
+   *       放行闸门，在「@ 我」判定之后、任何回复之前执行。返回 false 直接丢弃该消息。
+   *   gateAction({chatId, userId, action, messageId}) -> boolean | Promise<boolean>   卡片回调闸门
+   *   memberId        写进标准化消息，handler 用它区分成员
+   *   client / wsFactory   注入 SDK 客户端与长连接（离线测试用）
+   *   patchMinIntervalMs   同一张卡片两次更新的最小间隔，期间的更新合并成最新一份
+   */
+  constructor(config, {
+    onMessage, onCardAction, nameOf, backendType = '', logger = console,
+    gate = null, gateAction = null, memberId = '', client = null, wsFactory = null,
+    patchMinIntervalMs = 0, observe = null, onState = null,
+  }) {
+    /** 每条群/私聊事件在任何闸门之前先过一遍，用来认出同伴机器人（不改变放行结果） */
+    this.observe = observe
+    /** 长连接状态变化通知（守护进程据此刷新成员状态） */
+    this.onState = onState
+    this.gate = gate
+    this.gateAction = gateAction
+    this.memberId = memberId
+    this.wsFactory = wsFactory
+    this.patchMinIntervalMs = patchMinIntervalMs
+    /** 最近一次收到飞书事件的时间，状态页用它判断「订阅是否真的通了」 */
+    this.lastEventAt = 0
+    /** 长连接状态：由 SDK 的 onReady/onError/onReconnecting 回调维护 */
+    this.wsState = 'disconnected'
+    this.wsError = null
+    /** @type {Map<string, {card:object, waiters:Array<{resolve:Function, reject:Function}>, timer:any}>} */
+    this.patchQueue = new Map()
+    this.patchLast = new Map()
+    this.recentFetched = new Set()
     this.cfg = config.feishu
     // prompt 前缀配置（src/config.js 的 prompt 段）：来源标注是每条消息都带的
     // 动态数据，协作规则这类静态说明走 once 模式，每个会话只带一次
@@ -76,12 +119,14 @@ export class FeishuTransport {
     /** 成员接口被拒过一次就不再试，免得每条消息都撞 403 */
     this.membersDenied = false
 
-    this.client = new Lark.Client({
-      appId: this.cfg.appId,
-      appSecret: this.cfg.appSecret,
-      domain: this.cfg.domain === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu,
-      loggerLevel: Lark.LoggerLevel.warn,
-    })
+    this.client =
+      client ||
+      new Lark.Client({
+        appId: this.cfg.appId,
+        appSecret: this.cfg.appSecret,
+        domain: larkDomainOf(this.cfg.domain),
+        loggerLevel: Lark.LoggerLevel.warn,
+      })
   }
 
   /**
@@ -123,6 +168,7 @@ export class FeishuTransport {
 
     const dispatcher = new Lark.EventDispatcher({}).register({
       'im.message.receive_v1': async (data) => {
+        this.lastEventAt = Date.now()
         // 飞书要求 3 秒内响应，这里立即返回，真正的处理异步跑
         // （message_id 去重在 Bridge 里做，重推不会重复执行）
         Promise.resolve()
@@ -130,6 +176,7 @@ export class FeishuTransport {
           .catch((err) => this.log.error('处理消息失败: ' + (err?.stack || err)))
       },
       'card.action.trigger': async (data) => {
+        this.lastEventAt = Date.now()
         try {
           return await this.handleCardAction(data)
         } catch (err) {
@@ -138,15 +185,29 @@ export class FeishuTransport {
         }
       },
     })
+    this.dispatcher = dispatcher
 
-    this.ws = new Lark.WSClient({
+    const wsOpts = {
       appId: this.cfg.appId,
       appSecret: this.cfg.appSecret,
-      domain: this.cfg.domain === 'lark' ? Lark.Domain.Lark : Lark.Domain.Feishu,
+      domain: larkDomainOf(this.cfg.domain),
       loggerLevel: Lark.LoggerLevel.info,
-    })
+      // 状态回调：守护进程的成员状态页据此显示「已连接 / 重连中 / 出错」
+      onReady: () => this._setWs('connected'),
+      onReconnecting: () => this._setWs('connecting'),
+      onReconnected: () => this._setWs('connected'),
+      onError: (err) => this._setWs('error', { code: 'ws_error', message: err?.message || String(err) }),
+    }
+    this.ws = this.wsFactory ? this.wsFactory(wsOpts) : new Lark.WSClient(wsOpts)
 
-    await this.ws.start({ eventDispatcher: dispatcher })
+    this._setWs('connecting')
+    try {
+      await this.ws.start({ eventDispatcher: dispatcher })
+    } catch (err) {
+      this._setWs('error', { code: 'ws_start_failed', message: err?.message || String(err) })
+      throw err
+    }
+    if (this.wsState === 'connecting') this._setWs('connected')
     this.log.info('飞书长连接已启动')
   }
 
@@ -215,6 +276,11 @@ export class FeishuTransport {
     const isGroup = m.chat_type === 'group'
     const self = await this.resolveSelf()
     const mentions = Array.isArray(m.mentions) ? m.mentions : []
+    try {
+      this.observe?.({ m, mentions, self, data })
+    } catch {
+      /* 观察钩子出错不能影响收消息 */
+    }
 
     /**
      * 话题近况采集。必须在 @ 闸门**之前**：这里丢掉的没 @ 轮次，正是被 @ 唤醒
@@ -272,6 +338,18 @@ export class FeishuTransport {
         )
       }
       return
+    }
+
+    // 放行闸门（allowFrom、其他成员可见性）。放在「暂不支持」提示之前：
+    // 不被放行的人发图片，也不该收到机器人的任何回复
+    if (this.gate) {
+      const senderId = data?.sender?.sender_id?.open_id || data?.sender?.sender_id?.user_id || ''
+      const pass = await this.gate({
+        m, data, self, mentions, selfMention, isGroup,
+        userId: senderId,
+        isBot: normSenderType(data?.sender?.sender_type) === 'app',
+      })
+      if (!pass) return
     }
 
     if (m.message_type !== 'text') {
@@ -341,6 +419,7 @@ export class FeishuTransport {
     const originBlock = this.buildPrefix({ m, self, userId, isBot, chatName, nick, always })
     // 话题近况：群消息被 @ 唤醒时带上盲区原文（本条自身排除，它就是 prompt）。
     // 拆出 header / lines / count：plain 要拼成一块字符串，xml 要单独的原文行
+    if (isGroup && this.topicContextOn()) await this.backfillTopic(m, self).catch(() => {})
     const tcp = isGroup ? this.topicContextParts(m) : { header: '', lines: '', count: 0 }
     const topicContext = tcp.lines ? `${tcp.header}\n${tcp.lines}` : ''
     // origin / oncePrefix / topicContext 三个字段两种模式都照旧生成：它们是
@@ -360,6 +439,12 @@ export class FeishuTransport {
       : null
 
     await this.onMessage({
+      memberId: this.memberId,
+      workspace: 'feishu',
+      // 标准化发送者与「@ 的是我」：handler 只认这两个字段，不碰飞书事件结构
+      sender: { id: userId, name: nick, isBot },
+      mentionedMe: Boolean(selfMention),
+      chatName,
       chatId: m.chat_id,
       key,
       rootId,
@@ -564,7 +649,8 @@ export class FeishuTransport {
     return {
       who: self?.name || this.cfg.botName || '',
       app: this.cfg.appId ? render(a.identityApp, { appId: this.cfg.appId }) : '',
-      key: this.backendType === 'pi' ? 'pi' : this.backendType === 'oar' ? 'oar' : 'opencode',
+      // acp：成员子进程的环境由守护进程按成员注入飞书凭证，文案与 pi 一致
+      key: this.backendType === 'pi' || this.backendType === 'acp' ? 'pi' : this.backendType === 'oar' ? 'oar' : 'opencode',
     }
   }
 
@@ -587,7 +673,10 @@ export class FeishuTransport {
     const messageId = ev?.context?.open_message_id
     if (!chatId) return { toast: { type: 'error', content: '缺少 chat 上下文' } }
     this.log.info(`卡片回调 ${JSON.stringify(action)} chat=${chatId.slice(-6)} msg=${messageId || '?'}`)
-    return this.onCardAction({ chatId, userId, action, messageId })
+    if (this.gateAction && !(await this.gateAction({ chatId, userId, action, messageId }))) {
+      return { toast: { type: 'error', content: '无权限' } }
+    }
+    return this.onCardAction({ memberId: this.memberId, chatId, userId, action, messageId })
   }
 
   /**
@@ -625,25 +714,240 @@ export class FeishuTransport {
     return this._send(chatId, 'interactive', JSON.stringify(card), replyTo)
   }
 
-  async patchCard(messageId, card) {
-    const res = await withTimeout(
-      this.client.im.v1.message.patch({
-        path: { message_id: messageId },
-        data: { content: JSON.stringify(card) },
-      }),
-      'patch',
-    )
-    if (res?.code !== 0 && res?.code !== undefined) {
-      throw new Error(`更新卡片失败 code=${res.code} msg=${res.msg}`)
+  /**
+   * 更新卡片。同一张卡片两次更新之间至少隔 patchMinIntervalMs：飞书对单条消息的
+   * 更新有频率限制，流式刷新撞上限会丢帧。间隔内到达的更新合并成最新一份，
+   * 所有等待者在那份真正发出后一起返回，终态卡片因此不会被中间帧覆盖或丢弃。
+   */
+  patchCard(messageId, card) {
+    if (!this.patchMinIntervalMs) return this._patchNow(messageId, card)
+    return new Promise((resolve, reject) => {
+      const pending = this.patchQueue.get(messageId)
+      if (pending) {
+        pending.card = card
+        pending.waiters.push({ resolve, reject })
+        return
+      }
+      const wait = Math.max(0, (this.patchLast.get(messageId) || 0) + this.patchMinIntervalMs - Date.now())
+      const entry = { card, waiters: [{ resolve, reject }], timer: null }
+      this.patchQueue.set(messageId, entry)
+      entry.timer = setTimeout(async () => {
+        this.patchQueue.delete(messageId)
+        this.patchLast.set(messageId, Date.now())
+        if (this.patchLast.size > 500) {
+          const cutoff = Date.now() - 10 * 60_000
+          for (const [k, v] of this.patchLast) if (v < cutoff) this.patchLast.delete(k)
+        }
+        try {
+          const ok = await this._patchNow(messageId, entry.card)
+          for (const w of entry.waiters) w.resolve(ok)
+        } catch (err) {
+          for (const w of entry.waiters) w.reject(err)
+        }
+      }, wait)
+    })
+  }
+
+  async _patchNow(messageId, card) {
+    for (let attempt = 0; ; attempt++) {
+      let res
+      try {
+        res = await withTimeout(
+          this.client.im.v1.message.patch({
+            path: { message_id: messageId },
+            data: { content: JSON.stringify(card) },
+          }),
+          'patch',
+        )
+      } catch (err) {
+        const code = err?.response?.data?.code
+        if (RATE_LIMIT_CODES.has(code) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, (this.patchMinIntervalMs || 500) * (attempt + 1)))
+          continue
+        }
+        throw err
+      }
+      if (res?.code !== 0 && res?.code !== undefined) {
+        if (RATE_LIMIT_CODES.has(res.code) && attempt < 2) {
+          await new Promise((r) => setTimeout(r, (this.patchMinIntervalMs || 500) * (attempt + 1)))
+          continue
+        }
+        throw new Error(`更新卡片失败 code=${res.code} msg=${res.msg}`)
+      }
+      return true
     }
-    return true
   }
 
   async sendText(chatId, text, { replyTo = null } = {}) {
     return this._send(chatId, 'text', JSON.stringify({ text }), replyTo)
   }
 
+  _setWs(state, error = null) {
+    const changed = this.wsState !== state
+    this.wsState = state
+    this.wsError = error
+    if (changed) {
+      try {
+        this.onState?.(state)
+      } catch {
+        /* 通知失败不影响连接 */
+      }
+    }
+  }
+
+  /** @returns {{connected:boolean, state:string, error:object|null, lastEventAt:number|null}} */
+  status() {
+    return {
+      connected: this.wsState === 'connected',
+      state: this.wsState,
+      error: this.wsError,
+      lastEventAt: this.lastEventAt || null,
+    }
+  }
+
+  /** 调飞书 REST：HTTP 4xx 时 SDK 抛 axios 错误，这里统一还原成响应体，调用方只看 code */
+  async api(opts) {
+    try {
+      return await withTimeout(this.client.request(opts), opts.url)
+    } catch (err) {
+      const data = err?.response?.data
+      if (data && typeof data === 'object' && data.code !== undefined) return data
+      throw err
+    }
+  }
+
+  /** 机器人所在的群（分页取完，最多 10 页） */
+  async listChats() {
+    const out = []
+    let pageToken = ''
+    for (let page = 0; page < 10; page++) {
+      const res = await this.api({
+        method: 'GET',
+        url: '/open-apis/im/v1/chats',
+        params: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
+      })
+      if (res?.code !== 0) throw Object.assign(new Error(`读取群列表失败 code=${res?.code} msg=${res?.msg}`), { code: 'feishu_api_error', feishuCode: res?.code })
+      for (const c of res.data?.items || []) {
+        out.push({
+          chatId: c.chat_id,
+          name: c.name || '',
+          avatar: c.avatar || null,
+          memberCount: null,
+          joinedAt: null,
+        })
+      }
+      pageToken = res.data?.page_token || ''
+      if (!res.data?.has_more || !pageToken) break
+    }
+    return out
+  }
+
+  /**
+   * 群成员（人员选择器数据源）。机器人不在群里或群已解散返回 null，
+   * 路由据此回 404 chat_not_found。
+   */
+  async listChatMembers(chatId) {
+    const out = []
+    let pageToken = ''
+    for (let page = 0; page < 20; page++) {
+      const res = await this.api({
+        method: 'GET',
+        url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members`,
+        params: { member_id_type: 'open_id', page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
+      })
+      if (res?.code !== 0) {
+        // 230002 机器人不在群；232009 群已解散；232011 操作者不在群；232033 无权限查看
+        if ([230002, 232009, 232011, 232033].includes(res?.code) || res?.code === 99991672) return null
+        throw Object.assign(new Error(`读取群成员失败 code=${res?.code} msg=${res?.msg}`), { code: 'feishu_api_error', feishuCode: res?.code })
+      }
+      for (const m of res.data?.items || []) {
+        if (!m?.member_id) continue
+        out.push({ openId: m.member_id, name: m.name || '', avatar: null, isBot: false })
+      }
+      pageToken = res.data?.page_token || ''
+      if (!res.data?.has_more || !pageToken) break
+    }
+    return out
+  }
+
+  /** 查一条消息的发送者（机器人发送者给 app_id）。取不到返回 null */
+  async fetchMessageSender(messageId) {
+    const res = await this.api({ method: 'GET', url: `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}` })
+    if (res?.code !== 0) return null
+    const s = res.data?.items?.[0]?.sender
+    return s ? { id: s.id || '', idType: s.id_type || '', senderType: normSenderType(s.sender_type) } : null
+  }
+
+  /**
+   * 拉话题或主聊天流的最近消息，标准化成 {messageId, ts, sender:{id,name,isBot,appId}, kind, text}。
+   * threadId 有值按话题取，否则按群取。接口失败返回空数组，近况是辅助信息，不阻塞主流程。
+   */
+  async fetchRecent({ chatId, threadId = null, limit = 20 } = {}) {
+    if (!chatId && !threadId) return []
+    const res = await this.api({
+      method: 'GET',
+      url: '/open-apis/im/v1/messages',
+      params: {
+        container_id_type: threadId ? 'thread' : 'chat',
+        container_id: threadId || chatId,
+        sort_type: 'ByCreateTimeDesc',
+        page_size: Math.min(50, Math.max(1, limit)),
+      },
+    }).catch(() => null)
+    if (res?.code !== 0) return []
+    const out = []
+    for (const it of res.data?.items || []) {
+      if (it.deleted) continue
+      // 事件里 mentions 是 {key, id:{open_id}, name}，接口里是 {key, id, id_type, name}，归一成事件形状
+      const mentions = (it.mentions || []).map((x) => ({ key: x.key, name: x.name, id: { open_id: x.id_type === 'open_id' ? x.id : '', user_id: x.id_type === 'user_id' ? x.id : '' } }))
+      const flat = flattenContent(it.msg_type, it.body?.content, mentions)
+      if (!flat) continue
+      const isApp = normSenderType(it.sender?.sender_type) === 'app'
+      out.push({
+        messageId: it.message_id,
+        ts: Number(it.create_time) || 0,
+        sender: { id: it.sender?.id || '', name: '', isBot: isApp, appId: isApp ? it.sender?.id || '' : '' },
+        kind: flat.kind,
+        text: flat.text,
+        atMe: Boolean(this.self?.open_id && mentions.some((x) => x.id.open_id === this.self.open_id)),
+      })
+    }
+    return out.reverse()
+  }
+
+  /**
+   * 重启后内存里的近况是空的：首次被 @ 时从接口补一次，每个上下文键只补一次。
+   * 自己发的消息（发送者 app_id 等于本应用）不记，与事件路径同口径。
+   */
+  async backfillTopic(m, self) {
+    const key = contextKeyOf(m)
+    if (this.recentFetched.has(key)) return
+    this.recentFetched.add(key)
+    if (this.recentFetched.size > 512) this.recentFetched.delete(this.recentFetched.values().next().value)
+    if (this.topicLog.snapshot(key, { excludeId: m.message_id, limit: 1 }).length) return
+    const items = await this.fetchRecent({ chatId: m.chat_id, threadId: m.root_id ? m.thread_id || null : null, limit: 20 })
+    if (m.root_id && !m.thread_id) return // 引用回复链没有 thread 容器可查，不拿主聊天流冒充
+    for (const it of items) {
+      if (it.sender.appId && it.sender.appId === this.cfg.appId) continue
+      if (it.messageId === m.message_id) continue
+      this.topicLog.push(key, {
+        messageId: it.messageId,
+        ts: it.ts || Date.now(),
+        senderId: it.sender.id,
+        senderType: it.sender.isBot ? 'app' : 'user',
+        kind: it.kind,
+        text: it.text,
+        atMe: it.atMe,
+      })
+    }
+    void self
+  }
+
   async stop() {
+    for (const e of this.patchQueue.values()) clearTimeout(e.timer)
+    this.patchQueue.clear()
+    this.wsState = 'disconnected'
+    this.onState = null
     await this.ws?.close?.()
   }
 }
