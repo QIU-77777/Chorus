@@ -44,7 +44,7 @@ export async function beginRegistration(api, domain, { signal } = {}) {
     userCode: json.user_code || null,
     verificationUrl,
     expiresInSec: Number(json.expires_in) || 600,
-    intervalSec: Math.max(1, Number(json.interval) || 5),
+    intervalSec: Number(json.interval) > 0 ? Number(json.interval) : 5,
   }
 }
 

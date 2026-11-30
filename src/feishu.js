@@ -377,6 +377,22 @@ export class FeishuTransport {
     text = text.trim()
     if (!text) return
 
+    // 命令判定文本：先在原文里剥掉开头的 @ 占位符（@_user_N），再还原剩余的 @。
+    // 不能在还原成名字之后再剥：机器人名带空格（如「Alice Bot」）时，按空白切分会把名字剥一半，
+    // 「@Alice Bot /help」就认不出命令
+    let cmdRaw = raw.trim()
+    for (let prev = ''; prev !== cmdRaw; ) {
+      prev = cmdRaw
+      const lead = mentions.find((mt) => mt?.key && cmdRaw.startsWith(mt.key))
+      if (lead) cmdRaw = cmdRaw.slice(lead.key.length).trimStart()
+    }
+    let cmdText = cmdRaw
+    for (const mt of mentions) {
+      if (!mt?.key) continue
+      cmdText = cmdText.split(mt.key).join(`@${mt.name || '某人'}`)
+    }
+    cmdText = cmdText.trim().replace(/^(@\S+\s+)+/, '')
+
     /**
      * 群里一条话题 = 一个会话。话题的「根」就是那条被回复的消息：
      *   - 已经在话题里的消息：root_id 指向话题根
@@ -461,7 +477,7 @@ export class FeishuTransport {
       // 「@Lil_P /help」的 text 不再以 / 开头，handler 的命令分流认不出它，
       // 命令会被当普通消息发给模型。text 给模型看（保留 @，语义完整），
       // cmdText 专供 startsWith('/') 判定，两处各取所需
-      cmdText: text.replace(/^(@\S+\s+)+/, ''),
+      cmdText,
       messageId: m.message_id,
       chatType: m.chat_type,
     })

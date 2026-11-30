@@ -35,7 +35,7 @@ const sleepWake = (ms, signal, wake) =>
  * @param {{api?:ReturnType<typeof createFeishuApi>, fetch?:typeof fetch, exec?:Function, permissionPollMs?:number, registrationMinIntervalMs?:number}} [deps]
  */
 export function createSetupFlows(ctx, deps = {}) {
-  const api = deps.api || createFeishuApi({ fetch: deps.fetch })
+  const api = deps.api || createFeishuApi({ fetch: deps.fetch, openBase: deps.openBase, accountsBase: deps.accountsBase })
   const larkCli = createLarkCli(ctx, deps)
   const pollMs = deps.permissionPollMs ?? 5000
 

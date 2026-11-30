@@ -45,6 +45,8 @@ export function createFeishuHub(ctx, deps = {}) {
   const entries = new Map()
   /** 并发的 ensure 合并成一次，避免同一成员建出两个连接对象 */
   const pending = new Map()
+  /** 最近一次连接失败的原因：条目已回收，页面仍要能看到错误 */
+  const lastErrors = new Map()
 
   const log = (id) => ({
     info: (m) => ctx.logger.info(`[飞书 ${id}] ${m}`),
@@ -77,7 +79,7 @@ export function createFeishuHub(ctx, deps = {}) {
     }
     const peers = new PeerBook({ file: join(ctx.layout.memberDir(id), 'peers.json') })
     const logger = log(id)
-    const entry = { conn: null, peers, handlers: null, logged: new Set(), connectError: null, started: false }
+    const entry = { conn: null, peers, handlers: null, logged: new Set(), started: false }
 
     // 热生效字段用 getter 现读 member.json 的内存副本；appId/secret/domain 变化走重启
     const feishu = {
@@ -201,7 +203,7 @@ export function createFeishuHub(ctx, deps = {}) {
       if (entries.get(id)?.started) await disconnect(id)
       const e = await ensure(id)
       e.handlers = handlers
-      e.connectError = null
+      lastErrors.delete(id)
       try {
         const self = await e.conn.resolveSelf()
         // 拿不到机器人自身 open_id 时不能退化成「@ 谁都算」：同群多个机器人会互相抢答
@@ -215,10 +217,8 @@ export function createFeishuHub(ctx, deps = {}) {
         await e.conn.start()
         e.started = true
       } catch (err) {
-        e.connectError = { code: err.code || 'connect_failed', message: err.message || String(err) }
+        lastErrors.set(id, { code: err.code || 'connect_failed', message: err.message || String(err) })
         await disconnect(id)
-        // disconnect 删掉了条目，错误信息要在状态里留一会儿供页面显示
-        entries.set(id, { ...e, started: false, conn: { status: () => ({ connected: false, state: 'error', error: e.connectError, lastEventAt: null }), stop: async () => {} } })
         throw err
       }
     },
@@ -242,9 +242,14 @@ export function createFeishuHub(ctx, deps = {}) {
 
     status(id) {
       const e = entries.get(id)
-      if (!e) return { connected: false, state: 'disconnected', error: null, lastEventAt: null }
+      const failed = lastErrors.get(id)
+      if (!e) {
+        return failed
+          ? { connected: false, state: 'error', error: failed, lastEventAt: null }
+          : { connected: false, state: 'disconnected', error: null, lastEventAt: null }
+      }
       const s = e.conn.status()
-      return { connected: s.connected, state: s.state, error: s.error || e.connectError, lastEventAt: s.lastEventAt ?? null }
+      return { connected: s.connected, state: s.state, error: s.error, lastEventAt: s.lastEventAt ?? null }
     },
 
     async listChats(id) {
