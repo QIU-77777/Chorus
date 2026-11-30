@@ -15,6 +15,8 @@ export function deriveStatus(member, status, agent) {
   if (state === 'stopping') return { key: 'stopping', pulse: true }
   if (state === 'error') {
     const code = String(err?.code || '')
+    // GitHub 身份的问题（令牌失效、未安装等）属于配置，而不是智能体登录
+    if (/^github_/.test(code)) return { key: 'needsConfig', error: err }
     if (LOGIN_CODES.test(code)) return { key: 'needsLogin', error: err }
     if (CONFIG_CODES.test(code)) return { key: 'needsConfig', error: err }
     return { key: 'error', error: err }

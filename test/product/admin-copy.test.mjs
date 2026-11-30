@@ -4,6 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { rawCopy } from '../../admin/public/copy.zh.js'
+import { deriveStatus } from '../../admin/public/core/status.js'
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'admin', 'public')
 const BANNED = /实例|后端|OAR|运行时|backend|runtime/i
@@ -42,4 +43,19 @@ test('代码里引用的文案键都已定义', () => {
 test('页面源码没有残留旧术语（页面文字与注释之外的标识符除外）', () => {
   const html = readFileSync(join(PUBLIC, 'index.html'), 'utf8')
   assert.doesNotMatch(html, BANNED)
+})
+
+test('成员运行状态映射为五种展示状态', () => {
+  const m = {}
+  const st = (state, error, feishu) => ({ state, error, feishu })
+  assert.equal(deriveStatus(m, st('running', null, { connected: true, state: 'connected' })).key, 'running')
+  assert.equal(deriveStatus(m, st('running', null, { connected: false, state: 'connecting' })).key, 'starting')
+  assert.equal(deriveStatus(m, st('running', null, { connected: false, state: 'error', error: { message: 'x' } })).key, 'error')
+  assert.equal(deriveStatus(m, st('stopped')).key, 'stopped')
+  assert.equal(deriveStatus(m, st('stopped'), { state: 'needs_login' }).key, 'needsLogin', '已停止且智能体未登录')
+  assert.equal(deriveStatus(m, st('error', { code: 'auth_required' })).key, 'needsLogin')
+  assert.equal(deriveStatus(m, st('error', { code: 'secret_missing' })).key, 'needsConfig')
+  assert.equal(deriveStatus(m, st('error', { code: 'github_unauthorized' })).key, 'needsConfig')
+  assert.equal(deriveStatus(m, st('error', { code: 'not_implemented' })).key, 'error')
+  assert.equal(deriveStatus(m, st('starting')).key, 'starting')
 })

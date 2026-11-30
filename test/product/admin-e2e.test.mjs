@@ -295,6 +295,13 @@ test('模拟层：成员详情各区块', skip, async () => {
   await sw.uncheck()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.visibleToMembers === false)
   assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
+  // 提示气泡：默认不显示，点击问号后出现说明
+  assert.equal(await page.locator('ocb-hint [popover]:popover-open').count(), 0)
+  await page.locator('ocb-hint button').first().click()
+  await page.locator('ocb-hint [popover]:popover-open').waitFor()
+  await shot(page, '27-hint-popover')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('ocb-hint [popover]:popover-open'))
   await shot(page, '23-member-access')
 
   // 加入群聊

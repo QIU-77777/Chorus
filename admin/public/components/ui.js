@@ -14,7 +14,7 @@ class OcbHint extends OcbElement {
   }
   render() {
     const text = this.getAttribute('text') || ''
-    return html`<button type="button" class="hint-btn" popovertarget="${this.pid}" aria-label="${t.common.moreInfo}">?</button
+    return html`<button type="button" class="hint-btn" popovertarget="${this.pid}" popovertargetaction="show" aria-label="${t.common.moreInfo}">?</button
       ><div id="${this.pid}" popover="auto" class="hint-pop" role="tooltip">${text}</div>`
   }
   afterRender() {
