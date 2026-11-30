@@ -32,7 +32,14 @@
 
 ## 二、Q12 四条验收标准
 
-本仓库与总规格文件（`ocb-product-spec.md`，只含 14 条决策、目录约定与全局禁令）里没有 Q12 的原文，调度线程里也没有找到。下面的表留给 Q12 四条原文逐条填写；表后「端到端能力核对」列出已经用自动测试与本机冒烟验证过的整条链路，填写时直接引用。
+| # | 验收标准 | 对应验证 | 结果 |
+|---|---|---|---|
+| 1 | 干净环境（新建临时 `HOME`）下，一条命令装完，页面扫描出本机智能体，走完向导创建出第一个成员，在真实飞书群里 @ 它并收到流式卡片回复 | 安装与扫描：`smoke:install`、本机冒烟；创建与回复：`e2e-integration`（mock 飞书）；真实飞书群：手动 | 离线与本机已通过；真实飞书群待手动 |
+| 2 | 两个成员同时运行，各自 `gh auth status`、`git commit` 署名、`lark-cli` 身份互不串 | `e2e-integration`「隔离」、`identity-env`、`identity-github` | 已通过（环境层面）；真实 `gh` 与 GitHub App 待手动 |
+| 3 | 旧实例（lil-k、lil-o、lil-p）一键导入后行为不变，现有离线测试套件全部通过 | `migrate.test`、`e2e-integration`「迁移」、`test:product`、`test:bridge` | 已通过（fixture）；真实旧实例待手动 |
+| 4 | 页面用 Playwright 做端到端冒烟，并留截图 | `admin-e2e`，截图在 `docs/product/screenshots/` | 已通过 |
+
+端到端能力核对」列出已经用自动测试与本机冒烟验证过的整条链路，填写时直接引用。
 
 | # | Q12 验收标准（原文待补） | 对应验证 | 结果 |
 |---|---|---|---|
@@ -136,4 +143,3 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ocb-install.ps1"
 
 - 真实飞书的卡片更新频率限制只在 mock 上验证了合并与退避逻辑。
 - 守护进程在 launchd 下被异常终止后的重启行为只验证了命令构造，没有长时间观察。
-- `acceptance.md` 的 Q12 章节需要补原文后重新对照。
