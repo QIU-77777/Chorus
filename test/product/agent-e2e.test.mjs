@@ -112,6 +112,34 @@ test('端到端：权限请求变成卡片，点按钮后回传给智能体；�
   } finally { await s.d.close() }
 })
 
+test('端到端：权限模式 auto——放行清单内的类别自动允许一次，不发卡片；清单外的类别仍发卡片；改回 ask 热生效', async () => {
+  const s = await setup()
+  try {
+    // 假智能体的权限请求类别是 edit
+    const patch = await s.d.api('PATCH', '/api/members/fakebot', { permissions: { mode: 'auto', autoAllowKinds: ['read', 'edit'] } })
+    assert.equal(patch.status, 200, patch.text)
+    assert.equal(patch.json.restartRequired, false, '权限模式热生效')
+    await s.say('perm 自动')
+    const run = await waitFor(() => s.lastRunCard(), { what: '执行卡片' })
+    await waitFor(() => s.finished(run.id), { what: '自动放行后回合结束' })
+    assert.match(cardText(s.latest(run.id)), /已授权:allow-once/)
+    assert.equal(s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length, 0, '自动放行不发权限卡片')
+
+    // 清单里不含 edit：回到发卡片
+    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { autoAllowKinds: ['read'] } })
+    await s.say('perm 清单外')
+    await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')), { what: '清单外的类别发权限卡片' })
+    await s.say('/stop')
+
+    // 默认 ask 与 mode=auto 且清单为空都发卡片
+    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { mode: 'ask' } })
+    const before = s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length
+    await s.say('perm 回到确认')
+    await waitFor(() => s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length > before, { what: 'ask 模式发卡片' })
+    await s.say('/stop')
+  } finally { await s.d.close() }
+})
+
 test('端到端：未登录的智能体给出登录提示；/login 走 authenticate，之后可正常对话', async () => {
   const s = await setup({ FAKE_REQUIRE_AUTH: '1' })
   try {

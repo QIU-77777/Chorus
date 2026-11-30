@@ -20,15 +20,19 @@
 
 ## 模拟层
 
-打开 `/?mock=1`（有成员）或 `/?mock=empty`（无成员），可加 `&delay=毫秒` 控制向导步骤推进速度。`?mock=0` 关闭。`window.__ocbMock` 提供 `setStatus`、`setAgent`、`emit` 等测试入口。正式使用时不会加载模拟层。
+打开 `/?mock=1`（有成员）或 `/?mock=empty`（无成员），可加 `&legacy=1`（多一个迁移导入后未选择智能体的成员）、`&delay=毫秒` 控制向导步骤推进速度。`?mock=0` 关闭。`window.__ocbMock` 提供 `setStatus`、`setAgent`、`emit` 等测试入口。正式使用时不会加载模拟层。
 
 ## 状态映射
 
-契约没有规定 `MemberRuntimeStatus.error.code` 的取值。页面按下列规则归类，其余显示「出错」：
+错误码到页面状态的对照表在契约 `contract.md` §5.3「错误码与页面状态」，`core/status.js` 的 `STATUS_BY_CODE` 与它逐行一致（`test/product/status-map.test.mjs` 比对）。表里没有的码显示「出错」。需要用户处理的状态在成员详情头部给出直达按钮：需配置跳到「工作目录」或「身份」标签页，需登录打开登录对话框。迁移导入后 `agent.registryId='unmapped'` 的成员显示「需配置」，按钮为「选择本地智能体」，在「工作目录」页的下拉框里选择后才能保存与启动。
 
-- 需登录：`auth*` / `login*` / `unauthor*` / `not_logged*`（`github_` 开头的除外），或成员已停止且本地智能体 `state=needs_login`。
-- 需配置：`github_*`、含 `secret_missing` `missing` `config` `invalid_member` `cwd` `permission` `scope` `credential` 的错误码。
-- 运行中但飞书长连接 `connected=false`：`state=error` 显示「出错」，否则显示「启动中」。
+## 设置与常用目录
+
+常用目录保存在守护进程设置 `favoriteDirs` 里；页面启动时若设置为空而浏览器 `localStorage` 的 `ocb.favDirs` 有旧数据，则一次性迁移进设置并删除本地副本。设置页的导入区在结果里按 `startSkipped` 给出下一步提示，卸载过旧服务后出现「恢复旧服务」（`restore-service` 端点）。
+
+## 权限模式
+
+成员详情「权限」页的「权限请求」：默认「每次发卡片确认」；可改为「自动放行以下类型」，类别为读取、搜索、访问网页、思考、编辑（执行命令、删除、移动永远发卡片）。热生效，不需要重启。
 
 ## 测试
 

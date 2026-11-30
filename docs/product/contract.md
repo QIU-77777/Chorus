@@ -544,7 +544,8 @@
 - SSE `agents.updated` 除逐个智能体的 `{registryId, state}` 外，整轮扫描结束时再发一条 `{registryId:'*', state:'scanned', scanId}`。
 - 宿主工具（`send_message`、`list_chats`、`ask_human`）经 ACP `session/new` 的 `mcpServers` 注入：智能体声明支持 http 类 MCP 时给 http 条目，否则给 stdio 条目（`node src/agent/host-mcp-stdio.js`，转发到守护进程内仅监听 127.0.0.1 的服务，路径带每次启动随机的令牌）。环境变量 `OCB_AGENT_HOST_TOOLS=0` 关闭。
 - `HubHandlers.onMessage(msg)` 可选字段：`chatName`（群名，记入绑定供会话列表展示）、`senderName`（发言人显示名，写入消息历史）。
-- `createBridge` 返回的 `handlers.onMessage` 不再做白名单与 @ 判定（FeishuHub 已做）；`onCardAction` 仍按 `member.feishu.allowFrom`（缺省为 `[ownerOpenId]`）校验点按钮的人。Bridge 对出站只依赖 `transport.sendCard(chatId, card, {replyTo})`、`patchCard(messageId, card)`、`sendText(chatId, text, {replyTo})`，前两个的卡片参数是飞书 2.0 卡片 JSON，`sendCard` / `sendText` 返回消息 id 字符串。
+- Bridge（`src/handler.js`）不再做任何放行判定：消息闸门（白名单、@ 判定、成员间可见）与卡片回调的点击者校验（`allowFrom`，缺省 `[ownerOpenId]`）都在协作空间（FeishuHub）完成，到达 handler 的消息与回调都已放行。Bridge 只读标准化消息的 `sender`、`mentionedMe`、`workspace`、`memberId`、`chatName`、`isGroup`，出站只依赖 `WorkspaceTransport`（§6.3）：`sendCard` / `patchCard` / `sendText` / `nameOf` / `label` / `cards`；卡片构造器经 `transport.cards` 取得，handler 不 import `src/cards.js`，源码里不出现 open_id、飞书卡片 JSON 等协作空间私有概念（`test/product/handler-boundary.test.mjs` 检查）。`sendCard` / `sendText` 返回消息 id 字符串。
+- `member.permissions`（§3.2）由 `AcpBackend` 在每次 `permission_request` 到达时现读：`mode:'auto'` 且类别在放行清单内时直接回答「允许一次」，否则走权限卡片。
 
 ### 6.2 IdentityEnv（T2）
 
@@ -573,7 +574,7 @@
 | `status(memberId)` | `{connected, state:'disconnected'\|'connecting'\|'connected'\|'error', error, lastEventAt}`；长连接掉线、重连会触发 `member.status` 事件 |
 | `listChats(memberId)` / `listChatMembers(memberId, chatId)` | §5.8 的数据来源；飞书接口失败 502 `feishu_api_error`，不在群 404 `chat_not_found` |
 
-**标准化消息。** `handlers.onMessage(msg)` 的 `msg` 在契约原字段（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`）之外增加：`memberId`、`workspace:'feishu'`、`sender:{id,name,isBot}`、`mentionedMe`、`chatName`。T1 迁移期间新旧字段同时存在；新代码只读 `sender`、`mentionedMe`，不再读 `userId/isBot/chatType`。`cmdText` 先在原文里剥掉开头的 @ 占位符再还原名字，机器人名带空格（如「Alice Bot」）时命令识别也正确。`handlers.onCardAction({memberId, chatId, userId, action, messageId})`，返回值是飞书卡片回调响应（`{toast}`）。
+**标准化消息。** `handlers.onMessage(msg)` 的 `msg` 在契约原字段（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`）之外增加：`memberId`、`workspace:'feishu'`、`sender:{id,name,isBot}`、`mentionedMe`、`chatName`。`userId`、`isBot`、`chatType` 作为兼容字段保留给飞书层自己的测试，handler 只读 `sender`、`mentionedMe`、`isGroup`、`chatName`。`cmdText` 先在原文里剥掉开头的 @ 占位符再还原名字，机器人名带空格（如「Alice Bot」）时命令识别也正确。`handlers.onCardAction({memberId, chatId, userId, action, messageId})`，返回值是卡片回调响应（`{toast}`）；点击者的放行校验在 hub 内完成（`gateAction`），不通过时直接回「无权限」，不进入 handler。
 
 **WorkspaceTransport**（`hub.transport(id)`）：`sendCard(chatId, card, {replyTo})`、`patchCard(cardId, card)`、`sendText(chatId, text, {replyTo})`、`fetchRecent({chatId, threadId, limit})`（话题近况，标准化条目）、`listChats()`、`listChatMembers(chatId)`、`nameOf(personId)`、`workspace`，以及 **`cards`**：卡片构造器集合（`runCard textCard sessionsCard loginCard permissionCard queuedCard… helpCard statusCard`，即 `src/cards.js` 的导出）。handler 通过 `transport.cards.xxx(...)` 取卡片，不直接 `import src/cards.js`；自建协作空间提供自己的同名构造器。`sendCard` 返回的卡片 id 交给 `patchCard`。`patchCard` 对同一张卡片按最小间隔（1 秒）合并：间隔内到达的更新只发最新一份，所有等待者在它发出后一起返回，终态卡片不会被中间帧覆盖或丢弃；飞书限频错误自动退避重试。handler 自己的刷新节流可保留，二者叠加无副作用。
 

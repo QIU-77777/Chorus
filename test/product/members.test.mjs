@@ -187,3 +187,40 @@ test('HTTP：启动失败记录 error 状态并返回业务错误码（智能体
     assert.equal((await h.api('GET', `/api/members/${id}/status`)).json.error.code, 'agent_unmapped')
   } finally { await h.close() }
 })
+
+test('权限模式：默认 ask；校验取值与可自动放行的类别；合并补丁', async () => {
+  const h = await startTestDaemon()
+  try {
+    const cwd = h.mkdir('work')
+    const staged = await h.api('POST', '/api/secrets/stage', { key: 's', value: 'v' })
+    const base = memberInput(cwd, { feishu: { appId: 'c', appSecretRef: staged.json.ref } })
+    const bad = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'yolo' }, start: false })
+    assert.equal(bad.status, 400)
+    assert.equal(bad.json.field, 'permissions.mode')
+    const bad2 = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'auto', autoAllowKinds: ['execute'] }, start: false })
+    assert.equal(bad2.status, 400, '执行命令不能自动放行')
+    assert.equal(bad2.json.field, 'permissions.autoAllowKinds')
+    const c = await h.api('POST', '/api/members', { ...base, start: false })
+    assert.equal(c.status, 201, c.text)
+    assert.deepEqual(c.json.permissions, { mode: 'ask', autoAllowKinds: [] })
+    const p = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'auto', autoAllowKinds: ['read', 'read', 'edit'] } })
+    assert.deepEqual(p.json.permissions, { mode: 'auto', autoAllowKinds: ['read', 'edit'] })
+    const q = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'ask' } })
+    assert.deepEqual(q.json.permissions, { mode: 'ask', autoAllowKinds: ['read', 'edit'] }, '只改模式时保留清单')
+  } finally { await h.close() }
+})
+
+test('设置 favoriteDirs：绝对路径、不重复、最多 12 个；非法值整体拒绝', async () => {
+  const h = await startTestDaemon()
+  try {
+    assert.deepEqual((await h.api('GET', '/api/settings')).json.favoriteDirs, [])
+    const ok = await h.api('PATCH', '/api/settings', { favoriteDirs: ['/a', '/b'] })
+    assert.deepEqual(ok.json.favoriteDirs, ['/a', '/b'])
+    for (const v of [['rel/path'], ['/a', '/a'], Array.from({ length: 13 }, (_, i) => `/d${i}`), [1], 'x']) {
+      const r = await h.api('PATCH', '/api/settings', { favoriteDirs: v })
+      assert.equal(r.status, 400, JSON.stringify(v))
+      assert.equal(r.json.field, 'favoriteDirs')
+    }
+    assert.deepEqual((await h.api('GET', '/api/settings')).json.favoriteDirs, ['/a', '/b'], '被拒绝的请求不改变已存的值')
+  } finally { await h.close() }
+})

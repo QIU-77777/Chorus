@@ -72,7 +72,8 @@
     "smoke:acp": "node scripts/smoke-acp.mjs",
     "test:feishu-hub": "node --test test/product/feishu-hub.test.mjs test/product/feishu-wizard.test.mjs",
     "test:install": "node --test test/product/install-scripts.test.mjs test/product/install-cli.test.mjs test/product/autostart-platform.test.mjs test/product/pack-manifest.test.mjs test/product/docs-refs.test.mjs",
-    "smoke:install": "node scripts/smoke-install.mjs"
+    "smoke:install": "node scripts/smoke-install.mjs",
+    "test:e2e": "node --test test/product/e2e-integration.test.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",

@@ -17,6 +17,7 @@
  *   error    prompt 返回内部错误
  *   mcp      回复 session/new 时收到的 mcpServers（JSON）
  *   model    回复当前模型
+ *   whoami   回复进程看到的身份相关环境（JSON：pid、cwd、HOME 等），用于断言成员之间的隔离
  *   其他     回复 "echo: <原文>"，分两块流式输出
  */
 import { Readable, Writable } from 'node:stream'
@@ -148,7 +149,10 @@ class FakeAgent {
     const s = this.sessions.get(sessionId)
     if (!s) throw acp.RequestError.resourceNotFound(sessionId)
     s.cancelled = false
-    const text = prompt.map((b) => (b.type === 'text' ? b.text : '')).join('')
+    const full = prompt.map((b) => (b.type === 'text' ? b.text : '')).join('')
+    // 真实桥接给模型的正文带 <profile>/<context> 说明段，里面有 tool、error 等普通词；关键字只在 <task> 段里匹配
+    const task = /<task>([\s\S]*?)<\/task>/.exec(full)
+    const text = task ? task[1] : full
     log({ m: 'prompt', text })
     const usage = { totalTokens: 15, inputTokens: 10, outputTokens: 5 }
 
@@ -195,6 +199,12 @@ class FakeAgent {
 
     if (text.includes('mcp')) {
       await this.#say(sessionId, JSON.stringify(s.mcpServers))
+      return { stopReason: 'end_turn' }
+    }
+    if (text.includes('whoami')) {
+      const keys = ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'GH_CONFIG_DIR', 'LARKSUITE_CLI_CONFIG_DIR', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GH_TOKEN', 'FEISHU_APP_ID', 'FEISHU_APP_SECRET', 'E2E_TOOL_TOKEN', 'PATH']
+      const seen = Object.fromEntries(keys.map((k) => [k, process.env[k] ?? null]))
+      await this.#say(sessionId, `WHOAMI${JSON.stringify({ pid: process.pid, cwd: s.cwd, env: seen, envKeys: Object.keys(process.env).sort() })}`)
       return { stopReason: 'end_turn' }
     }
     if (text.includes('model')) {
