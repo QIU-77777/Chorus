@@ -1,5 +1,7 @@
 # 会话查看与删除（管理后台「会话与后端」页）需求规格
 
+> **归档说明**：本文规格对应旧管理后台的「会话与后端」页，已被产品化架构取代：成员详情的「会话」标签页提供会话历史的只读展示，接口见 [../product/contract.md](../product/contract.md) §5.6，页面说明见 [../product/admin.md](../product/admin.md)。文中提到的 `admin/server.js`、`src/oc.js`、`src/pi.js`、`src/pi-cli-sessions.js` 与相关测试脚本均已删除，仅作历史记录。
+
 > 状态：已实现
 > 日期：2026-11-12
 > 交付提交：`476e4b8`（PR #43）

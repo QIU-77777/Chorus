@@ -50,7 +50,7 @@
 | 混合了不可信内容 | 「话题近况」块里有**其他 agent 的发言**、人类没 @ 我的讨论。多 agent 同群时，别的 agent 按协作规则本来就会互相下指令——这些文字进近况块后，性质必须被标成「参考数据」，否则模型可能把它当命令执行 |
 | 已有隐性分层 | 现行版靠 `[飞书…]`、`协作 id`、`→ 指针行`、`1. 多agent协作` 这些措辞暗示性质，但没有一处写明「哪段是命令、哪段是数据」 |
 | 成本结构 | 实测 A 场景 1577 字里 `once.rules` 占 1075 字（68%）；私聊只有 181 字。加标签的成本要按场景算，不能一刀切 |
-| 会话压缩 | design-notes 第九节记录过 opencode compaction 的历史兼容问题；压缩后旧消息里的标签可能残缺 → 契约说明必须放在 **always**（每次唤醒都在），不能只放 once |
+| 会话压缩 | [archive/design-notes.md](archive/design-notes.md) 第九节记录过 opencode compaction 的历史兼容问题；压缩后旧消息里的标签可能残缺 → 契约说明必须放在 **always**（每次唤醒都在），不能只放 once |
 | 正文可能含代码 | 用户让 agent 写 HTML/XML 时，正文里天然有 `<div>`、`</task>`。**正文不能做实体转义**，否则损害任务本身 |
 
 **最强理由不是「让 agent 知道性质」这种泛泛的整洁感，而是**：我们主动把第三方发言塞进了 prompt，却没有声明它是数据。这是间接提示注入的标准入口（OWASP LLM 应用 Top 10 里的第一类），Spotlighting 正是对症的低成本防御。
@@ -120,7 +120,7 @@
 | 3 | `runPrompt` 给 `oncePrefix` 套 `<rules>`（仅新会话、仅群里）；正文保持原样，不加标签不转义 | `src/handler.js` |
 | 4 | 开关 `behavior.markContext`（默认 `true`），`false` 时输出与现行版**逐字节一致**，便于回滚与 A/B | `src/config.js`、`config.example.json` |
 | 5 | 探针加 `--tagged`，打印带标签的真实 body；`--all --out` 重新生成样本 | `scripts/probe-prompt.mjs`、`docs/prompt-samples.md` |
-| 6 | 测试：标签成对、`<context>` 内 `</context>` / `<rules>` 被转义、正文零改动、私聊无契约无标签、开关关闭后与旧输出一致 | `scripts/test-context-marking.mjs`（新增） |
+| 6 | 测试：标签成对、`<context>` 内 `</context>` / `<rules>` 被转义、正文零改动、私聊无契约无标签、开关关闭后与旧输出一致 | 离线单元测试（新增） |
 | 7 | 文档：本文件转为「已实现」，README 字段表 / 验证表补条目 | `README.md`、`docs/*` |
 
 **转义规则**：只对 `<context>` 内部的动态文本（`renderTopicContext` 产出的行）做 `& → &amp;`、`< → &lt;`、`> → &gt;`，标签自身与 header 不转义。不转义正文、不转义 origin。理由见第 3 节表格最后一行。
