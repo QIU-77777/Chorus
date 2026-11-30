@@ -533,10 +533,10 @@
 | `process.spawnDetached(cmd, args, {cwd, env, logFile})` → `{pid}` | 新进程组，输出追加到 logFile | `detached`，隐藏窗口 |
 | `process.isAlive(pid)` / `terminate(pid, {graceMs})` | SIGTERM 进程组 → 超时 SIGKILL | `taskkill /T`，超时 `/F` |
 | `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT |
-| `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.ocb.daemon.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`schtasks /Create … /SC ONLOGON /RL LIMITED /F` |
+| `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.ocb.daemon.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`powershell -EncodedCommand` 执行 `Register-ScheduledTask`（触发器 AtLogOn 限定当前用户、`RunLevel Limited` 无需提权、`ExecutionTimeLimit` 为 0 以免 72 小时后连带结束守护进程）；删除用 `schtasks /Delete /TN … /F`，状态用 `schtasks /Query` |
 | `openBrowser(url)` | `open` | `rundll32 url.dll,FileProtocolHandler` |
 
-`autostart.install(o, {dryRun:true})` 只返回计划，不写文件、不执行命令。`exec` 可注入（测试用 mock）。
+`autostart.install(o, {dryRun:true})` 只返回计划，不写文件、不执行命令。`autostart.plan()` 返回 `{kind, taskName|label, files, installCommands, uninstallCommands, removeFiles}`，Windows 另含 `script`（注册任务的 PowerShell 源码，供 dry-run 展示；`installCommands` 里是它的 `-EncodedCommand` 形式）。`exec` 可注入（测试用 mock）。
 
 ### 6.5 成员装配顺序（supervisor）
 
@@ -544,7 +544,13 @@
 
 ## 7. CLI
 
-`ocb start [--no-open] [--port N]`：已有守护进程（`daemon.json` 的 pid 存活且 `/healthz` 应答）则只打开页面；否则脱离终端启动 `ocb daemon` 并等待就绪（最多 15 秒），再打开浏览器（URL 含新的一次性令牌）。`--no-open` 只打印链接。`ocb open`、`ocb stop`、`ocb status`（未运行退出码 3）、`ocb --version`。`ocb daemon` 是内部命令，前台运行守护进程。`--home <dir>` 覆盖数据目录。
+`ocb start [--no-open] [--port N]`：已有守护进程（`daemon.json` 的 pid 存活且 `/healthz` 应答）则只打开页面（沿用原端口，忽略 `--port` 并提示）；否则脱离终端启动 `ocb daemon` 并等待就绪（最多 15 秒），再打开浏览器（URL 含新的一次性令牌）。`--no-open` 只打印链接；设置 `openBrowserOnStart=false` 时 `start` 同样不打开浏览器，`open` 总是打开。`ocb open`、`ocb status`（未运行退出码 3）、`ocb --version`。`--home <dir>` 覆盖数据目录。
+
+`ocb stop [--force]`：只有 `/healthz` 应答确认是本程序的守护进程才终止（pid 可能被无关进程复用）；开机之前写入的 `daemon.json` 一定过期，直接清理。进程存活但没有应答时默认不做任何事并退出码 1，用户确认后加 `--force` 强制结束。
+
+`ocb autostart enable|disable|status [--dry-run]`：开启、关闭、查看开机自启（`status` 未开启退出码 3）。守护进程在运行时经它的 `POST /api/system/autostart` 切换（`settings.json` 由守护进程内存副本整体写回，CLI 直接改文件会被覆盖）；未运行时直接调用 Platform 并写设置。`--dry-run` 只打印计划。
+
+`ocb daemon`：内部命令，前台运行守护进程。**单实例**：启动时已有健康的守护进程（pid 存活且 `/healthz` 应答，且不是自己）则打印提示并以退出码 0 退出——开机自启与手动 `start` 同时拉起时，不会出现两条飞书长连接，launchd 的 `KeepAlive` 只在异常退出时重启，也不会反复拉起。
 
 ## 8. 依赖与测试约定
 
