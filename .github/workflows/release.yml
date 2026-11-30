@@ -1,0 +1,52 @@
+name: Release
+
+# 推送 v* 标签时把 npm pack 的产物上传到 GitHub Release。不会执行 npm publish。
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: 标签与 package.json 版本一致
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "标签 ${GITHUB_REF_NAME} 与 package.json 版本 v${version} 不一致" >&2
+            exit 1
+          fi
+
+      - name: 包内容清单测试
+        run: node --test test/product/pack-manifest.test.mjs
+
+      - name: 打包
+        run: |
+          npm pack --ignore-scripts
+          version="$(node -p "require('./package.json').version")"
+          # 固定文件名 ocb.tgz 供安装脚本使用 releases/latest/download/ocb.tgz 下载
+          cp "ocb-${version}.tgz" ocb.tgz
+          sha256sum "ocb-${version}.tgz" > SHA256SUMS
+
+      - name: 上传到 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
+          fi
+          gh release upload "${GITHUB_REF_NAME}" "ocb-${version}.tgz" ocb.tgz SHA256SUMS --clobber

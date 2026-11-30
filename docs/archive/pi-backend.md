@@ -1,5 +1,7 @@
 # pi 后端接入方案
 
+> **归档说明**：pi 原生后端已随产品化删除，执行层统一改为 ACP（pi 通过注册表里的 `pi-acp` 适配器接入）。本文已被当前架构取代，仅作历史记录；文中提到的 `src/pi.js`、`src/oc.js`、`src/index.js` 与 `scripts/` 下的脚本均已删除。当前架构见 [../../README.md](../../README.md) 与 [../product/contract.md](../product/contract.md)。
+
 > 状态：方案 + 实现（第一阶段）
 > 日期：2026-11-05
 > 目标仓库：QIU-77777/CodeBridge

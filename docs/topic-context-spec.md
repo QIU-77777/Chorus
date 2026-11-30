@@ -3,7 +3,7 @@
 > 状态：已实现、已归档
 > 日期：2026-11-11
 > 交付提交：`1e9dad0`
-> 关联实现笔记：[design-notes.md 第十四节](design-notes.md)
+> 关联实现笔记：[design-notes.md 第七节](design-notes.md)
 > 适用范围：飞书 ⇄ 本地 Agent 桥接（opencode / pi 两个后端通用）
 
 ---
@@ -16,7 +16,7 @@
 
 核对代码后确认属实：群消息只有 @ 本机器人（`mentions[]` 含自身 `open_id`）才触发执行；其余消息在 `src/feishu.js` 的 @ 闸门处 `return`，连日志都不记。模型若要知道前期讨论，只能按 `prompts.json` 协作规则第 2 条的指引自己跑 `feishu-cli msg thread-messages` 拉历史——每次都要花若干步工具调用，且模型未必能判断「自己不知情」。
 
-**边界澄清**：本需求解决的是「同一话题内没 @ 我的轮次模型看不到」（话题内盲区）。design-notes 十三节 P0 第 1 项的「跨会话失忆」（新话题 / `/new` 之后「上面那个方案」没有指代对象）是另一件事，仍待做，不在本规格范围。
+**边界澄清**：本需求解决的是「同一话题内没 @ 我的轮次模型看不到」（话题内盲区）。design-notes 十一节 P0 第 1 项的「跨会话失忆」（新话题 / `/new` 之后「上面那个方案」没有指代对象）是另一件事，仍待做，不在本规格范围。
 
 ---
 
@@ -24,13 +24,13 @@
 
 | 事实 | 出处 |
 |---|---|
-| 飞书把群里每条 `im.message.receive_v1` 都推给在群的每个机器人 | design-notes 十二节实测 |
+| 飞书把群里每条 `im.message.receive_v1` 都推给在群的每个机器人 | design-notes 第六节实测 |
 | 桥接在 `mentions[]` 找不到自身 `open_id` 时直接 `return` | `src/feishu.js` @ 闸门 |
-| 话题绑定键 `root:<话题根>`，话题内 @ 我的消息进同一 opencode 会话 | design-notes 十二节、`ctxOf()` |
+| 话题绑定键 `root:<话题根>`，话题内 @ 我的消息进同一 opencode 会话 | design-notes 第六节、`ctxOf()` |
 | 主聊天流里 @ 我的每条消息都是新会话（键是自身 `message_id`） | `ctxOf()` / `src/feishu.js` |
 | 模型被明确告知自己收不到没 @ 的轮次，并被要求按需拉历史 | `prompts.json` `once.rules` 第 2 条（本需求前） |
 
-**问题本质**：数据本来就在手上（事件已到达进程），是在闸门处被丢掉，而不是需要去远端取。闸门本身是对的（design-notes 十二节：多机器人同群时「谁会被唤醒必须是显式的」，隐式订阅会造成五倍噪声），不能为了补上下文去放开它。
+**问题本质**：数据本来就在手上（事件已到达进程），是在闸门处被丢掉，而不是需要去远端取。闸门本身是对的（design-notes 第六节：多机器人同群时「谁会被唤醒必须是显式的」，隐式订阅会造成五倍噪声），不能为了补上下文去放开它。
 
 **影响面**：所有群聊场景的私有上下文；多 agent 协作话题尤甚——人类与别的 agent 的讨论全在盲区里。私聊不受影响（无 @ 闸门，每条消息都进会话）。
 
@@ -145,7 +145,7 @@
 | `prompts.json` | `always.topicContext` 模板头；协作规则第 2 条改写 |
 | `scripts/test-topic-context.mjs` / `package.json` | 52 项测试 + `npm run test:topic-context` |
 | `README.md` | 能力表、群聊规则、字段表、验证表、模块职责 |
-| `docs/design-notes.md` | 第十四节（为什么这么做）、验证表、文件清单、路线图边界澄清；十二节 @ 闸门补注 |
+| `docs/design-notes.md` | 第七节（为什么这么做）、验证表、文件清单、路线图边界澄清；第六节 @ 闸门补注 |
 
 附记：交付提交中同时包含了用户此前在 `prompts.json` 未提交的一句协作规则修订（agent 发消息后可主动维持进程观察群里后续），原文逐字保留。
 
@@ -181,13 +181,13 @@
 |---|---|
 | `f6d414e` | pi 后端的 `childEnv()` 在起子进程前注入本实例凭证；同时写下两句 `identityLine`——当时 opencode **确实没注入**，所以「以机器配置为准」是准确的 |
 | `dad014e` | 提示词外置到 `prompts.json`，两句文案原样搬过去 |
-| `1488d1b` | 补上 opencode 的注入：新增 `scripts/lib/feishu-identity.sh`，由 `scripts/agent/serve.sh`（launchd 路径）与 `scripts/up.sh`（手动路径）在**起 serve 之前**调用，导出 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_DOMAIN` 与 `LARKSUITE_CLI_CONFIG_DIR`；`scripts/test-feishu-identity.mjs`（18 项）守着注入脚本。**但没同步改提示词，也没改 `src/index.js` 的注释** |
+| `1488d1b` | 补上 opencode 的注入：新增启动脚本里的注入步骤：在**起 serve 之前**导出 `FEISHU_APP_ID` / `FEISHU_APP_SECRET` / `FEISHU_DOMAIN` 与 `LARKSUITE_CLI_CONFIG_DIR`，并有离线测试守着。**但没同步改提示词，也没改入口文件里的注释**（这些脚本已随产品化重构删除，现在由身份层在启动智能体前统一注入） |
 
-**桥接进程本身确实不能给 opencode 注入**：opencode 的代理跑在常驻 serve 里，桥接只是 HTTP 客户端，无法向已启动的进程写环境变量。所以注入点挪到启动处，读实例 `config.json` 现取凭证、导出给 serve，serve 里的 bash 工具继承之。这与 README 身份注入一节、[pi-backend.md](pi-backend.md) 第 125 行的描述一致。语义与 pi 相同：**用 CLI 发言就是以本实例应用发出**。
+**桥接进程本身确实不能给 opencode 注入**：opencode 的代理跑在常驻 serve 里，桥接只是 HTTP 客户端，无法向已启动的进程写环境变量。所以注入点挪到启动处，读实例 `config.json` 现取凭证、导出给 serve，serve 里的 bash 工具继承之。这与当时 README 的身份注入一节、[archive/pi-backend.md](archive/pi-backend.md) 的描述一致。语义与 pi 相同：**用 CLI 发言就是以本实例应用发出**。
 
 **但例外提示要保留**：只有经桥接脚本启动的 serve 才被注入；手动 `opencode serve`、桌面 App 自带的 `serve --service` 都沿用机器级配置。`1488d1b` 修的真实事故就是「Lil_P 的代理发出的问候以 Lil_O 的应用到达群里」。所以新文案不是删掉谨慎，而是把「默认不是你的应用」改成「默认已注入，若 serve 由别的方式启动用 `echo $FEISHU_APP_ID` 核对」——把默认假设翻过来，保留可自检的出口。
 
-`src/index.js` 构造 `FeishuTransport` 时那句「opencode 不会注入」的注释已同步修正（代码注释，不属于待替换的提示词文件）。
+入口文件构造 `FeishuTransport` 时那句「opencode 不会注入」的注释已同步修正（代码注释，不属于待替换的提示词文件）。
 
 ### 分工决策
 

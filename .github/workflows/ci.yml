@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+# 同一分支上的新提交取消正在跑的旧任务
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      # 全部测试离线运行：不依赖真实飞书、GitHub 或外部智能体；
+      # 仅 macOS 可用的用例（Keychain、进程组、launchd）在测试里用 skip 条件标注原因。
+      - name: 产品测试
+        run: npm run test:product
+
+      - name: 桥接层测试
+        run: npm run test:bridge
+
+      # npm pack → 临时 prefix 全局安装 → ocb --version / start / healthz / stop。
+      # 在 macOS 上还会用 install.sh 对同一个包再装一遍（Windows 上由 PowerShell 脚本的 dry-run 测试覆盖）。
+      - name: 安装冒烟
+        run: npm run smoke:install
+
+      - name: 包内容清单
+        run: npm pack --dry-run

@@ -3,6 +3,8 @@
  *   node scripts/test-cards.mjs          # 只跑本地断言
  *   node scripts/test-cards.mjs --live   # 额外真实发送 + patch 验证
  */
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import * as Lark from '@larksuiteoapi/node-sdk'
 import { loadConfig } from '../src/config.js'
 import { mdToElements, mdToText } from '../src/md.js'
@@ -791,7 +793,7 @@ if (process.argv.includes('--live')) {
   const { Store } = await import('../src/store.js')
   const { Bridge } = await import('../src/handler.js')
   const { unlinkSync } = await import('node:fs')
-  const path = '/tmp/ocb-names-test-' + Date.now() + '.json'
+  const path = join(tmpdir(), 'ocb-names-test-' + Date.now() + '.json')
 
   // 旧版在 state.json 里缓存名字（平铺 names / contacts 通讯录），已下线：
   // 攒出来的 open_id 用不上，放行名单本来就要人手工维护。启动时清存量
@@ -929,7 +931,7 @@ if (process.argv.includes('--live')) {
   const { Store } = await import('../src/store.js')
   const { Bridge } = await import('../src/handler.js')
   const { unlinkSync } = await import('node:fs')
-  const path = '/tmp/ocb-inflight-test-' + Date.now() + '.json'
+  const path = join(tmpdir(), 'ocb-inflight-test-' + Date.now() + '.json')
 
   const st = new Store(path)
   st.setInflight('ses_z', { cardId: 'om_card', chatId: 'oc_g', replyTo: 'om_1', key: 'root:om_1', directory: '/tmp' })

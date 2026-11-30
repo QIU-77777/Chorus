@@ -116,19 +116,35 @@ export function createWin32Platform(opts = {}) {
     which: (bin, o = {}) => findInPath(bin, { env: o.env || env, extraDirs: userBinDirs(), exts: exts() }),
   }
 
-  /** 计划任务的动作：用隐藏窗口的 PowerShell 调 `ocb start --no-open`，start 本身幂等 */
+  /**
+   * 计划任务：用 PowerShell 的 Register-ScheduledTask 注册，而不是 schtasks /Create /SC ONLOGON。
+   * 后者不指定用户时是「任意用户登录」触发器，普通用户没有管理员权限会得到「拒绝访问」；
+   * 触发器与主体限定为当前用户、RunLevel Limited 后无需提权。
+   * 动作是隐藏窗口的 PowerShell 调 `ocb start --no-open`（start 本身幂等）。
+   * 守护进程是该任务拉起的子进程，任务在它存活期间一直处于「正在运行」，
+   * 所以 ExecutionTimeLimit 必须设为 0（不限时），否则默认 72 小时后任务计划程序会连带结束守护进程。
+   */
   function plan({ nodePath, scriptPath, home }) {
     const q = (s) => `'${String(s).replace(/'/g, "''")}'`
     const inner = `& ${q(nodePath)} ${q(scriptPath)} start --no-open --home ${q(home)}`
-    const tr = `${psExe} -NoProfile -WindowStyle Hidden -Command "${inner.replace(/"/g, '\\"')}"`
+    const actionArgs = `-NoProfile -WindowStyle Hidden -Command "${inner.replace(/"/g, '\\"')}"`
+    const script = [
+      "$ErrorActionPreference = 'Stop'",
+      '$me = [Security.Principal.WindowsIdentity]::GetCurrent().Name',
+      `$action = New-ScheduledTaskAction -Execute ${q(psExe)} -Argument ${q(actionArgs)}`,
+      '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $me',
+      '$principal = New-ScheduledTaskPrincipal -UserId $me -LogonType Interactive -RunLevel Limited',
+      '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0)',
+      `Register-ScheduledTask -TaskName ${q(taskName)} -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null`,
+    ].join('\n')
+    // -EncodedCommand（UTF-16LE base64）避开命令行层的引号转义；script 字段给 dry-run 展示用
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
     return {
       kind: 'schtasks',
       taskName,
       files: [],
-      installCommands: [
-        // /SC ONLOGON：用户登录时运行；/RL LIMITED：不提权；/F：已存在则覆盖（幂等）
-        { cmd: 'schtasks', args: ['/Create', '/TN', taskName, '/TR', tr, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'] },
-      ],
+      script,
+      installCommands: [{ cmd: psExe, args: [...PS_ARGS, '-EncodedCommand', encoded] }],
       uninstallCommands: [{ cmd: 'schtasks', args: ['/Delete', '/TN', taskName, '/F'], ignoreFailure: true }],
       removeFiles: [],
     }
@@ -141,7 +157,7 @@ export function createWin32Platform(opts = {}) {
       if (dryRun) return { dryRun: true, ...p }
       for (const c of p.installCommands) {
         const r = await exec(c.cmd, c.args)
-        if (r.code !== 0 && !c.ignoreFailure) throw new Error(`schtasks 注册失败: ${r.stderr.trim() || r.stdout.trim()}`)
+        if (r.code !== 0 && !c.ignoreFailure) throw new Error(`任务计划程序注册失败: ${r.stderr.trim() || r.stdout.trim() || `退出码 ${r.code}`}`)
       }
       return { dryRun: false, ...p }
     },

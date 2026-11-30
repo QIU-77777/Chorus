@@ -2,8 +2,8 @@
  * macOS 实现：Keychain（security 命令）、launchd LaunchAgent、open。
  */
 import { homedir } from 'node:os'
-import { join } from 'node:path'
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { BRAND, envName } from '../brand.js'
 import {
   defaultExec,
@@ -156,6 +156,12 @@ ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join('\n')}
     }
   }
 
+  /**
+   * 当前进程是否就是这个 LaunchAgent 拉起的守护进程。launchd 给它管理的作业设置
+   * XPC_SERVICE_NAME=<label>。此时对自己执行 bootout 会杀掉正在响应请求的守护进程。
+   */
+  const managedByLaunchd = () => env.XPC_SERVICE_NAME === label
+
   const autostart = {
     plan,
     /**
@@ -165,10 +171,25 @@ ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join('\n')}
     async install(o, { dryRun = false } = {}) {
       const p = plan(o)
       if (dryRun) return { dryRun: true, ...p }
+      // launchd 不会替 StandardOutPath 建父目录，目录缺失时作业直接启动失败
+      mkdirSync(dirname(o.logFile), { recursive: true })
       mkdirSync(launchAgentsDir, { recursive: true })
+      // 幂等：plist 内容未变且已加载就什么都不做。重复开启时 bootout 会杀掉由它拉起的守护进程自身
+      const same = existsSync(plistPath) && readFileSync(plistPath, 'utf8') === p.files[0].content
+      if (same && (await exec('launchctl', ['print', `gui/${uid}/${label}`])).code === 0) return { dryRun: false, unchanged: true, ...p }
+      if (managedByLaunchd()) {
+        // 自己就是该作业：只更新 plist，新内容在下次登录时生效
+        for (const f of p.files) atomicWriteFile(f.path, f.content, { mode: 0o644 })
+        return { dryRun: false, ...p }
+      }
       for (const f of p.files) atomicWriteFile(f.path, f.content, { mode: 0o644 })
       for (const c of p.installCommands) {
-        const r = await exec(c.cmd, c.args)
+        let r = await exec(c.cmd, c.args)
+        // bootout 之后立刻 bootstrap 偶发 I/O error，稍等一次再试
+        if (r.code !== 0 && !c.ignoreFailure && c.args[0] === 'bootstrap') {
+          await sleep(800)
+          r = await exec(c.cmd, c.args)
+        }
         if (r.code !== 0 && !c.ignoreFailure) throw new Error(`launchctl 注册失败: ${r.stderr.trim()}`)
       }
       return { dryRun: false, ...p }
@@ -176,7 +197,8 @@ ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join('\n')}
     async uninstall({ dryRun = false } = {}) {
       const p = plan({ nodePath: '', scriptPath: '', home: '', logFile: '' })
       if (dryRun) return { dryRun: true, commands: p.uninstallCommands, removeFiles: p.removeFiles }
-      for (const c of p.uninstallCommands) await exec(c.cmd, c.args)
+      // 自己就是该作业时不能 bootout（会终止当前进程）：删除 plist，作业在本次登录期间继续运行，下次登录起不再启动
+      if (!managedByLaunchd()) for (const c of p.uninstallCommands) await exec(c.cmd, c.args)
       for (const f of p.removeFiles) {
         if (existsSync(f)) unlinkSync(f)
       }
