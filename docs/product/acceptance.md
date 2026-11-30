@@ -61,7 +61,7 @@
 | `npm run smoke:install` | 打包、全局安装、启停、`install.sh` |
 | `npm run test:e2e` | 联调端到端 |
 
-最近一次结果见交付说明（连续 3 次全绿）。跳过的用例：macOS 以外平台的专有用例、本机没有 `pwsh` 时的 PowerShell 脚本解析。
+`npm run test:product` 连续 3 次：229 个用例，227 通过，0 失败，2 个跳过；`npm run test:bridge` 与 `npm run smoke:install` 全绿。跳过的用例：macOS 以外平台的专有用例、本机没有 `pwsh` 时的 PowerShell 脚本解析。
 
 ## 四、未验证项汇总
 
