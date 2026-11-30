@@ -13,7 +13,7 @@
  */
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 let pass = 0
@@ -31,7 +31,6 @@ function ok(cond, name, extra = '') {
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const { Store } = await import(join(REPO, 'src', 'store.js'))
 const { PiBackend } = await import(join(REPO, 'src', 'pi.js'))
-const { resolveRevealTarget } = await import(join(REPO, 'admin', 'server.js'))
 
 /** 写一份 state.json（模拟桥接自己的落盘或管理后台的修改）。
  *  传对象就序列化；传字符串就原样写（用来构造损坏文件） */
@@ -149,101 +148,6 @@ try {
       [sid]: { id: sid, title: '新标题', location: { directory: '/tmp/x' }, time: { updated: 2 } },
     }))
     ok(await waitFor(() => backend._load()[sid]?.title === '新标题'), '索引被外部改写后缓存同样失效')
-
-    rmSync(dir, { recursive: true, force: true })
-  }
-
-  // ---------- 3. reveal 路径解析 ----------
-  {
-    const dir = mkdtempSync(join(tmpdir(), 'ocb-reveal-'))
-    const sessionDir = join(dir, 'pi-sessions')
-    // cliSessionRoot 显式指到一个不存在的临时路径：不指的话回退查找会扫到
-    // 真机 ~/.pi/agent/sessions，用例变得看机器脸色
-    const cliRoot = join(dir, 'cli-sessions')
-    const piCfg = { backend: { type: 'pi', pi: { cliSessionRoot: cliRoot } } }
-    const ocCfg = { backend: { type: 'opencode' } }
-    const sid = 'pi-bbbb2222'
-    mkdirSync(sessionDir, { recursive: true })
-    writeFileSync(join(sessionDir, `2026-11-12T01-00-00_${sid}.jsonl`), '{"type":"session"}\n')
-    const state = { chats: { 'oc_x': { key: 'oc_x', sessionId: sid } } }
-
-    const file = await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: sid, state })
-    ok(file.kind === 'file' && file.path.endsWith(`_${sid}.jsonl`), 'pi 会话解析到 jsonl 文件', file.path)
-    ok(file.path.startsWith(sessionDir), 'pi 文件在 pi-sessions 目录内')
-
-    const byBinding = await resolveRevealTarget({ dir, cfg: piCfg, target: 'binding', sidOrKey: 'oc_x', state })
-    ok(byBinding.kind === 'file' && byBinding.path === file.path, '绑定行查看解析到它绑定的会话文件')
-
-    // 绑定没有会话：报错（页面按钮此时本就是禁用的）
-    let err = null
-    try {
-      await resolveRevealTarget({ dir, cfg: piCfg, target: 'binding', sidOrKey: 'oc_none', state: { chats: { oc_none: { key: 'oc_none' } } } })
-    } catch (e) { err = e }
-    ok(err?.message === '这个绑定还没有会话', '没有绑定会话时给出可读错误', err?.message)
-
-    // 会话不存在
-    err = null
-    try { await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: 'pi-nope', state }) } catch (e) { err = e }
-    ok(err?.message === '找不到会话 pi-nope 的文件', '找不到会话文件时给出可读错误', err?.message)
-
-    // 空 id
-    err = null
-    try { await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: '  ', state }) } catch (e) { err = e }
-    ok(err?.message === '缺少会话 id', '空会话 id 被拒绝')
-
-    // 终端 pi 的会话：pi-sessions 没有时回退到 cliSessionRoot 找。终端会话按
-    // 工作目录分目录存放，文件名同样是 _<sid>.jsonl
-    mkdirSync(join(cliRoot, '--tmp-work--'), { recursive: true })
-    const cliSid = '01a1b4ac-19da-74ad-8840-96a0a9203dc6'
-    writeFileSync(
-      join(cliRoot, '--tmp-work--', `2026-11-07T06-22-20-122Z_${cliSid}.jsonl`),
-      JSON.stringify({ type: 'session', version: 3, id: cliSid, timestamp: '2026-11-07T06:22:20.122Z', cwd: '/tmp/work' }) + '\n',
-    )
-    const cliFile = await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: cliSid, state })
-    ok(cliFile.kind === 'file' && cliFile.path.endsWith(`_${cliSid}.jsonl`), '终端会话回退到 cliSessionRoot 找到文件', cliFile.path)
-    ok(cliFile.path.startsWith(cliRoot), '终端会话文件在 cliSessionRoot 内')
-
-    // 两处都有同一个 id 时取桥接自建的（id 命名空间不同，实际不会撞；这里钉优先级）
-    const bothSid = 'pi-cccc3333'
-    writeFileSync(join(sessionDir, `2026-11-12T02-00-00_${bothSid}.jsonl`), '{"type":"session"}\n')
-    writeFileSync(join(cliRoot, '--tmp-work--', `2026-11-07T07-00-00_${bothSid}.jsonl`), '{"type":"session"}\n')
-    const both = await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: bothSid, state })
-    ok(both.path.startsWith(sessionDir), '同名会话取桥接自建的 pi-sessions')
-
-    // 两处都没有：仍报找不到
-    err = null
-    try { await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: 'pi-nowhere', state }) } catch (e) { err = e }
-    ok(err?.message === '找不到会话 pi-nowhere 的文件', '两处都没有时报找不到')
-
-    // opencode：解析到数据库目录；会话不存在与 serve 无响应分别报错
-    const dir2 = await resolveRevealTarget({
-      dir, cfg: ocCfg, target: 'session', sidOrKey: 'ses_x', state,
-      sessionExists: async () => ({ data: {} }),
-    })
-    ok(dir2.kind === 'dir' && dir2.path.endsWith('.local/share/opencode'), 'opencode 会话解析到数据库目录', dir2.path)
-
-    err = null
-    try {
-      await resolveRevealTarget({ dir, cfg: ocCfg, target: 'session', sidOrKey: 'ses_gone', state, sessionExists: async () => { throw Object.assign(new Error('x'), { status: 404 }) } })
-    } catch (e) { err = e }
-    ok(err?.message === '会话 ses_gone 不存在', 'serve 404 时报会话不存在', err?.message)
-
-    err = null
-    try {
-      await resolveRevealTarget({ dir, cfg: ocCfg, target: 'session', sidOrKey: 'ses_x', state, sessionExists: async () => { throw new Error('connect ECONNREFUSED') } })
-    } catch (e) { err = e }
-    ok(err?.message.startsWith('serve 无响应'), 'serve 连不上时说明原因', err?.message)
-
-    // serve 有响应但报错（400 等）：如实转述状态码，不说成「无响应」
-    err = null
-    try {
-      await resolveRevealTarget({ dir, cfg: ocCfg, target: 'session', sidOrKey: 'ses_bad', state, sessionExists: async () => { throw Object.assign(new Error('/api/session/ses_bad -> 400'), { status: 400 }) } })
-    } catch (e) { err = e }
-    ok(/serve 返回 400/.test(err?.message || ''), 'serve 返回错误状态码时如实转述', err?.message)
-
-    // 不传 sessionExists（serve 未接线）时也要能给出目录
-    const noCheck = await resolveRevealTarget({ dir, cfg: ocCfg, target: 'session', sidOrKey: 'ses_x', state })
-    ok(noCheck.kind === 'dir', '没接存在性检查时直接给数据库目录')
 
     rmSync(dir, { recursive: true, force: true })
   }

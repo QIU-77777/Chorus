@@ -9,7 +9,6 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "admin": "node admin/server.js",
     "init": "node scripts/init.mjs",
     "test:init": "node scripts/test-init.mjs",
     "test:identity": "node scripts/test-feishu-identity.mjs",
@@ -17,7 +16,6 @@
     "test:pi-cli-sessions": "node scripts/test-pi-cli-sessions.mjs",
     "test:patch": "node scripts/test-patch-order.mjs",
     "test:github": "node scripts/test-github-app.mjs",
-    "test:admin": "node scripts/test-admin.mjs && node scripts/test-admin-api.mjs",
     "test:state-sync": "node scripts/test-state-sync.mjs",
     "test:busy": "node scripts/test-busy.mjs",
     "test:cmd-route": "node scripts/test-cmd-route.mjs",
@@ -49,6 +47,7 @@
     "probe:prompt": "node scripts/probe-prompt.mjs",
     "ocb": "node bin/ocb.js",
     "test:product": "node --test \"test/product/*.test.mjs\"",
+    "test:product:admin": "node --test test/product/admin-e2e.test.mjs test/product/admin-copy.test.mjs",
     "test:product:platform": "node --test test/product/platform.test.mjs"
   },
   "dependencies": {
@@ -64,5 +63,8 @@
     "admin/public",
     "prompts.json",
     "docs/product"
-  ]
+  ],
+  "devDependencies": {
+    "playwright-core": "^1.64.0"
+  }
 }
