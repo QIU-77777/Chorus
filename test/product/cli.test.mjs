@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { tempHome } from './helpers.mjs'
 import { createPlatform } from '../../src/platform/index.js'
 import { BRAND } from '../../src/brand.js'
 
-const BIN = new URL('../../bin/ocb.js', import.meta.url).pathname
+const BIN = fileURLToPath(new URL('../../bin/ocb.js', import.meta.url))
 
 function run(args, env) {
   return spawnSync(process.execPath, [BIN, ...args], { env: { ...process.env, ...env }, encoding: 'utf8', timeout: 30_000 })

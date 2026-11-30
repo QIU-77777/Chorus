@@ -101,7 +101,7 @@ test('两个成员并行构造环境：目录、署名、lark-cli 配置、HOME 
     const lb = JSON.parse(readFileSync(join(b.env.LARKSUITE_CLI_CONFIG_DIR, 'config.json'), 'utf8'))
     assert.deepEqual(la.apps.map((x) => x.appId), ['cli_alice'])
     assert.deepEqual(lb.apps.map((x) => x.appId), ['cli_bob'])
-    assert.equal(statSync(join(a.env.LARKSUITE_CLI_CONFIG_DIR, 'config.json')).mode & 0o777, 0o600)
+    if (process.platform !== 'win32') assert.equal(statSync(join(a.env.LARKSUITE_CLI_CONFIG_DIR, 'config.json')).mode & 0o777, 0o600) // Windows 没有 POSIX 权限位
   } finally { t.cleanup() }
 })
 

@@ -36,7 +36,7 @@ test('创建成员：落盘 member.json、建沙盒目录与会话目录，默�
     assert.ok(statSync(l.memberSessionsDir('alice')).isDirectory())
     const disk = JSON.parse(readFileSync(l.memberJson('alice'), 'utf8'))
     assert.equal(disk.name, 'Alice')
-    assert.equal(statSync(l.memberJson('alice')).mode & 0o777, 0o600)
+    if (process.platform !== 'win32') assert.equal(statSync(l.memberJson('alice')).mode & 0o777, 0o600) // Windows 没有 POSIX 权限位
   } finally { t.cleanup() }
 })
 

@@ -1,12 +1,45 @@
 {
   "name": "ocb",
   "version": "0.1.0",
-  "private": true,
+  "description": "把本地 coding agent 接入飞书群协作：一个常驻守护进程加一个浏览器管理页面",
+  "keywords": [
+    "feishu",
+    "lark",
+    "coding-agent",
+    "acp",
+    "agent-client-protocol",
+    "claude",
+    "codex",
+    "bridge"
+  ],
+  "homepage": "https://github.com/QIU-77777/CodeBridge#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QIU-77777/CodeBridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/QIU-77777/CodeBridge/issues"
+  },
   "type": "module",
-  "description": "把本地 coding agent 接入飞书群协作的守护进程与管理页面",
   "engines": {
     "node": ">=20"
   },
+  "os": [
+    "darwin",
+    "win32"
+  ],
+  "bin": {
+    "ocb": "bin/ocb.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "admin/public",
+    "install",
+    "prompts.json",
+    "!**/*.test.*",
+    "!src/**/*.md"
+  ],
   "scripts": {
     "start": "node bin/ocb.js start",
     "init": "node scripts/init.mjs",
@@ -35,22 +68,14 @@
     "test:cards": "node scripts/test-cards.mjs",
     "test:prompt-ids": "node scripts/test-prompt-ids.mjs",
     "test:bridge": "node scripts/test-busy.mjs && node scripts/test-cmd-route.mjs && node scripts/test-runfail.mjs && node scripts/test-errors.mjs && node scripts/test-topic-context.mjs && node scripts/test-wedge.mjs && node scripts/test-render.mjs && node scripts/test-cards.mjs && node scripts/test-state-sync.mjs && node scripts/test-session-seq.mjs && node scripts/test-patch-order.mjs && node scripts/test-prompt-ids.mjs",
-    "smoke:acp": "node scripts/smoke-acp.mjs"
+    "smoke:acp": "node scripts/smoke-acp.mjs",
+    "test:install": "node --test test/product/install-scripts.test.mjs test/product/install-cli.test.mjs test/product/autostart-platform.test.mjs test/product/pack-manifest.test.mjs test/product/docs-refs.test.mjs",
+    "smoke:install": "node scripts/smoke-install.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",
     "@larksuiteoapi/node-sdk": "^1.76.0"
   },
-  "bin": {
-    "ocb": "bin/ocb.js"
-  },
-  "files": [
-    "bin",
-    "src",
-    "admin/public",
-    "prompts.json",
-    "docs/product"
-  ],
   "devDependencies": {
     "playwright-core": "^1.64.0"
   }
