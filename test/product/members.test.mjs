@@ -172,10 +172,10 @@ test('HTTP：启动成员在模块未实现时记录 error 状态并返回 501�
     const s = await h.api('POST', `/api/members/${id}/start`, {})
     assert.equal(s.status, 501)
     assert.equal(s.json.error, 'not_implemented')
-    assert.equal(s.json.owner, 'T2')
+    assert.ok(['T1', 'T3'].includes(s.json.owner), '启动链上仍是占位的模块（T2 身份层已实现）')
     const st = await h.api('GET', `/api/members/${id}/status`)
     assert.equal(st.json.state, 'error')
-    assert.equal(st.json.error.owner, 'T2')
+    assert.equal(st.json.error.owner, s.json.owner)
     const stop = await h.api('POST', `/api/members/${id}/stop`, {})
     assert.equal(stop.json.state, 'stopped')
   } finally { await h.close() }

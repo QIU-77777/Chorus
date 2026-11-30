@@ -1,39 +1,40 @@
 /**
- * T2 模块：身份层。契约见 docs/product/contract.md §6.2。
+ * T2 模块：身份层。契约见 docs/product/contract.md §6.2、§5.7。
  * @typedef {import('../daemon/context.js').DaemonContext} DaemonContext
  */
-import { NotImplementedError } from '../daemon/api-error.js'
-import { routes } from './routes.js'
+import { join } from 'node:path'
+import { buildRoutes } from './routes.js'
+import { createIdentityEnv } from './identity-env.js'
+import { createSecretsApi } from './secrets.js'
+import { createToolAccounts } from './tool-accounts.js'
+import { createGithubApi } from './github/api.js'
+import { createGithubService } from './github/service.js'
+import { createAppFlows } from './github/app-flow.js'
 
 /**
  * @param {DaemonContext} ctx
+ * @param {{githubApiBase?:string, githubWebBase?:string, fetchImpl?:typeof fetch, githubPollMs?:number, realEnv?:Record<string,string|undefined>, nodePath?:string}} [opts] 测试注入
  * @returns {import('../daemon/context.js').IdentityModule}
  */
-export function createIdentityModule(ctx) {
-  void ctx
-  return {
-    routes,
-    /** @type {import('./identity-env.js').IdentityEnv} */
-    identity: {
-      async buildEnv(member) {
-        void member
-        throw new NotImplementedError('T2', 'IdentityEnv.buildEnv')
-      },
-      async prepareSandbox(member) {
-        void member
-        throw new NotImplementedError('T2', 'IdentityEnv.prepareSandbox')
-      },
-      async describe(member) {
-        void member
-        throw new NotImplementedError('T2', 'IdentityEnv.describe')
-      },
-      secrets: {
-        get: (ref) => ctx.platform.secrets.get(ref),
-        set: (ref, value) => ctx.platform.secrets.set(ref, value),
-        delete: (ref) => ctx.platform.secrets.delete(ref),
-      },
-    },
-    async start() {},
-    async stop() {},
-  }
+export function createIdentityModule(ctx, opts = {}) {
+  const secrets = createSecretsApi({ platform: ctx.platform, flows: ctx.flows })
+  const github = { apiBase: opts.githubApiBase, fetchImpl: opts.fetchImpl }
+  const api = createGithubApi({ apiBase: opts.githubApiBase, fetchImpl: opts.fetchImpl })
+  const identity = createIdentityEnv({
+    platform: ctx.platform,
+    layout: ctx.layout,
+    secrets,
+    logger: ctx.logger,
+    github,
+    ...(opts.realEnv ? { realEnv: opts.realEnv } : {}),
+    ...(opts.nodePath ? { nodePath: opts.nodePath } : {}),
+  })
+  const routes = buildRoutes({
+    identity,
+    toolAccounts: createToolAccounts(ctx, { secrets }),
+    appFlows: createAppFlows(ctx, { api, webBase: opts.githubWebBase, pollMs: opts.githubPollMs }),
+    githubService: createGithubService({ api, secrets }),
+    tokenCachePath: (id) => join(ctx.layout.memberHome(id), '.config', 'ocb', 'github-token.json'),
+  })
+  return { routes, identity, async start() {}, async stop() {} }
 }
