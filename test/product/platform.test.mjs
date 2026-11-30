@@ -37,7 +37,8 @@ test('OCB_HOME：环境变量覆盖，否则取各平台默认', () => {
   assert.equal(createPlatform({ platform: 'win32', env: { OCB_HOME: 'D:\\data' }, homeDir: 'C:\\Users\\u' }).ocbHome(), 'D:\\data')
 })
 
-test('路径与 which：在 PATH 与常见安装目录里找可执行文件', () => {
+// Windows 没有可执行权限位：findInPath 在 Windows 上只看是否为文件，用例里的 chmod 断言不适用
+test('路径与 which：在 PATH 与常见安装目录里找可执行文件', { skip: process.platform === 'win32' ? 'Windows 没有可执行权限位' : false }, () => {
   const t = tempHome()
   try {
     const bin = join(t.dir, 'bin')
@@ -194,21 +195,28 @@ test('Windows DPAPI：加密失败抛错且不落盘', async () => {
   } finally { t.cleanup() }
 })
 
-test('Windows 自启：schtasks 命令构造（dry-run）', async () => {
+test('Windows 自启：Register-ScheduledTask 命令构造（dry-run）', async () => {
   const t = tempHome()
   try {
     const { p, calls } = winPlatform(t)
-    const o = { nodePath: "C:\\Program Files\\nodejs\\node.exe", scriptPath: "C:\\Users\\o'brien\\ocb.js", home: 'C:\\Users\\u\\AppData\\Roaming\\ocb', logFile: 'x' }
+    const o = { nodePath: 'C:\\Program Files\\nodejs\\node.exe', scriptPath: "C:\\Users\\o'brien\\ocb.js", home: 'C:\\Users\\u\\AppData\\Roaming\\ocb', logFile: 'x' }
     const plan = await p.autostart.install(o, { dryRun: true })
     assert.equal(plan.kind, 'schtasks')
     const c = plan.installCommands[0]
-    assert.equal(c.cmd, 'schtasks')
-    assert.deepEqual(c.args.slice(0, 3), ['/Create', '/TN', BRAND.windowsTaskName])
-    assert.ok(c.args.includes('ONLOGON') && c.args.includes('/F') && c.args.includes('LIMITED'))
-    const tr = c.args[c.args.indexOf('/TR') + 1]
-    assert.match(tr, /-WindowStyle Hidden/)
-    assert.ok(tr.includes("o''brien"), '单引号按 PowerShell 规则转义')
-    assert.ok(tr.includes('start --no-open'))
+    assert.equal(c.cmd, 'powershell.exe')
+    assert.deepEqual(c.args.slice(0, 4), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass'])
+    assert.equal(c.args.at(-2), '-EncodedCommand')
+    const script = Buffer.from(c.args.at(-1), 'base64').toString('utf16le')
+    assert.equal(script, plan.script)
+    // 触发器与主体限定当前用户、不提权：普通用户无需管理员权限即可注册
+    assert.match(script, /New-ScheduledTaskTrigger -AtLogOn -User \$me/)
+    assert.match(script, /-LogonType Interactive -RunLevel Limited/)
+    assert.match(script, /-ExecutionTimeLimit \(New-TimeSpan -Seconds 0\)/)
+    assert.ok(script.includes(`-TaskName '${BRAND.windowsTaskName}'`) && script.includes('-Force'))
+    assert.match(script, /-WindowStyle Hidden/)
+    assert.ok(script.includes("o''''brien"), '路径里的单引号逐层按 PowerShell 规则转义')
+    assert.ok(script.includes('start --no-open'))
+    assert.ok(!JSON.stringify(plan).includes('ONLOGON'), '不再使用需要管理员的 schtasks /SC ONLOGON')
     assert.equal(calls.length, 0)
     const un = await p.autostart.uninstall({ dryRun: true })
     assert.deepEqual(un.commands[0].args, ['/Delete', '/TN', BRAND.windowsTaskName, '/F'])
@@ -239,7 +247,7 @@ test('Windows：which 使用 PATHEXT，userBinDirs 含 npm 全局目录', () => 
   } finally { t.cleanup() }
 })
 
-test('atomicWriteJson：不留临时文件，权限 600', () => {
+test('atomicWriteJson：不留临时文件，权限 600', { skip: process.platform === 'win32' ? 'Windows 不使用 POSIX 权限位' : false }, () => {
   const t = tempHome()
   try {
     const f = join(t.dir, 'a', 'b.json')
