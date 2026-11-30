@@ -1,0 +1,182 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, existsSync, statSync, writeFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { MemberRegistry } from '../../src/daemon/members.js'
+import { makeMemberId } from '../../src/daemon/member-schema.js'
+import { createLayout } from '../../src/layout.js'
+import { tempHome, memorySecrets, startTestDaemon, memberInput } from './helpers.mjs'
+
+function reg(t, secrets = memorySecrets()) {
+  return new MemberRegistry({ layout: createLayout(join(t.dir, 'home')), secrets, checkCwd: false })
+}
+const input = (over = {}) => {
+  const scope = over.id || 'alice'
+  return {
+    name: 'Alice',
+    agent: { registryId: 'claude-acp', cwd: '/tmp' },
+    feishu: { appId: 'cli_a', appSecretRef: `secret://${scope}/feishu.appSecret`, ownerOpenId: 'ou_1' },
+    ...over,
+  }
+}
+
+test('创建成员：落盘 member.json、建沙盒目录与会话目录，默认值正确', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    const m = r.create(input())
+    assert.equal(m.id, 'alice')
+    assert.equal(m.enabled, true)
+    assert.deepEqual(m.feishu.allowFrom, ['ou_1'], '默认仅创建者本人')
+    assert.equal(m.feishu.visibleToMembers, false)
+    assert.equal(m.github.mode, 'off')
+    assert.deepEqual(m.toolAccounts, [])
+    const l = r.layout
+    assert.ok(statSync(l.memberHome('alice')).isDirectory())
+    assert.ok(statSync(l.memberSessionsDir('alice')).isDirectory())
+    const disk = JSON.parse(readFileSync(l.memberJson('alice'), 'utf8'))
+    assert.equal(disk.name, 'Alice')
+    assert.equal(statSync(l.memberJson('alice')).mode & 0o777, 0o600)
+  } finally { t.cleanup() }
+})
+
+test('重新载入：从磁盘读回同样的成员，损坏的 member.json 被跳过', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    r.create(input())
+    r.create(input({ name: 'Bob', id: 'bob' }))
+        mkdirSync(r.layout.memberDir('broken'), { recursive: true })
+    writeFileSync(r.layout.memberJson('broken'), '{not json')
+    const r2 = reg(t)
+    assert.deepEqual(r2.list().map((m) => m.id).sort(), ['alice', 'bob'])
+  } finally { t.cleanup() }
+})
+
+test('id 冲突返回 member_exists；非 ASCII 名字生成合法 id', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    r.create(input({ id: 'alice' }))
+    assert.throws(() => r.create(input({ id: 'alice' })), (e) => e.code === 'member_exists' && e.status === 409)
+    const id = makeMemberId('小明', (x) => r.has(x))
+    assert.match(id, /^member-[a-z0-9]{4}$/)
+    const m = r.create(input({ name: '小明', id }))
+    assert.equal(m.id, id)
+  } finally { t.cleanup() }
+})
+
+test('校验：缺字段、非法 id、相对路径、明文密钥、跨成员引用、保留环境变量名', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    const bad = (over, field) => assert.throws(() => r.validate(input({ id: 'x1', ...over })), (e) => e.code === 'invalid_member' && (!field || e.extra.field === field), JSON.stringify(over))
+    bad({ id: 'x1', name: '' }, 'name')
+    bad({ agent: { registryId: 'claude-acp', cwd: 'relative' } }, 'agent.cwd')
+    bad({ feishu: { appId: 'a', appSecretRef: 'plain-secret' } }, 'feishu.appSecretRef')
+    bad({ feishu: { appId: 'a', appSecretRef: 'secret://other/feishu.appSecret' } }, 'feishu.appSecretRef')
+    bad({ feishu: { appId: 'a', appSecretRef: 'secret://x1/s', domain: 'x' } }, 'feishu.domain')
+    bad({ github: { mode: 'pat', pat: { tokenRef: 'ghp_plaintext' } } }, 'github.pat.tokenRef')
+    bad({ github: { mode: 'app', app: { appId: '1' } } })
+    bad({ toolAccounts: [{ name: 'npm', envKey: 'PATH', valueRef: 'secret://x1/npm' }] }, 'toolAccounts[0].envKey')
+    bad({ toolAccounts: [{ name: 'npm', envKey: 'HOME', valueRef: 'secret://x1/npm' }] }, 'toolAccounts[0].envKey')
+    bad({ toolAccounts: [{ name: 'npm', envKey: 'GH_TOKEN', valueRef: 'secret://x1/npm' }] })
+    bad({ toolAccounts: [{ name: 'a', envKey: 'FOO', valueRef: 'secret://x1/a' }, { name: 'a', envKey: 'BAR', valueRef: 'secret://x1/b' }] })
+    assert.throws(() => r.validate({ ...input(), id: 'Bad_ID', feishu: { appId: 'a', appSecretRef: 'secret://alice/s' } }), (e) => e.extra.field === 'id')
+    // 合法的工具账号与 github app
+    assert.doesNotThrow(() => r.validate(input({ id: 'x1', toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://x1/tool.npm' }], github: { mode: 'app', app: { appId: '1', privateKeyRef: 'secret://x1/github.privateKey' } } })))
+  } finally { t.cleanup() }
+})
+
+test('update 使用 JSON Merge Patch：嵌套合并、数组整体替换、id/createdAt 不可改', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    const m0 = r.create(input())
+    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', agent: { model: 'opus' }, feishu: { allowFrom: ['ou_1', 'ou_2'], visibleToMembers: true } })
+    assert.equal(m1.id, 'alice')
+    assert.equal(m1.createdAt, m0.createdAt)
+    assert.equal(m1.agent.model, 'opus')
+    assert.equal(m1.agent.registryId, 'claude-acp')
+    assert.deepEqual(m1.feishu.allowFrom, ['ou_1', 'ou_2'])
+    const m2 = r.update('alice', { agent: { model: null } })
+    assert.equal(m2.agent.model, null)
+    assert.throws(() => r.update('ghost', {}), (e) => e.code === 'member_not_found')
+  } finally { t.cleanup() }
+})
+
+test('remove 删除成员目录并清理名下全部密钥', async () => {
+  const t = tempHome()
+  try {
+    const secrets = memorySecrets()
+    const r = reg(t, secrets)
+    await secrets.set('secret://alice/feishu.appSecret', 's')
+    r.create(input())
+    await r.remove('alice')
+    assert.equal(existsSync(r.layout.memberDir('alice')), false)
+    assert.equal(secrets.map.size, 0)
+    assert.equal(r.has('alice'), false)
+  } finally { t.cleanup() }
+})
+
+test('HTTP：成员 CRUD、密钥暂存过户、restartRequired、删除', async () => {
+  const h = await startTestDaemon()
+  try {
+    const cwd = h.mkdir('work')
+    const staged = await h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'super-secret-value' })
+    assert.equal(staged.status, 200)
+    assert.match(staged.json.ref, /^secret:\/\/_flow-s[0-9a-f]+\/feishu\.appSecret$/)
+    assert.ok(!staged.text.includes('super-secret-value'))
+
+    const created = await h.api('POST', '/api/members', { ...memberInput(cwd, { feishu: { appId: 'cli_x', appSecretRef: staged.json.ref, ownerOpenId: 'ou_me' } }), start: false })
+    assert.equal(created.status, 201, created.text)
+    const id = created.json.id
+    assert.equal(id, 'alice-bot')
+    assert.equal(created.json.feishu.appSecretRef, `secret://${id}/feishu.appSecret`)
+    assert.equal(await h.secrets.get(`secret://${id}/feishu.appSecret`), 'super-secret-value')
+    assert.equal(await h.secrets.get(staged.json.ref), null, '暂存密钥已过户并删除')
+    assert.ok(!readFileSync(h.daemon.ctx.layout.memberJson(id), 'utf8').includes('super-secret-value'), 'member.json 无明文')
+    assert.equal(created.json.status.state, 'stopped')
+
+    // 过期/不存在的暂存引用
+    const stale = await h.api('POST', '/api/members', { ...memberInput(cwd, { name: 'B', feishu: { appId: 'c', appSecretRef: staged.json.ref } }), start: false })
+    assert.equal(stale.status, 400)
+    assert.equal(stale.json.error, 'secret_ref_expired')
+
+    const list = await h.api('GET', '/api/members')
+    assert.equal(list.json.members.length, 1)
+    const one = await h.api('GET', `/api/members/${id}`)
+    assert.equal(one.json.name, 'Alice Bot')
+
+    const patched = await h.api('PATCH', `/api/members/${id}`, { feishu: { allowFrom: ['ou_me', 'ou_2'] } })
+    assert.equal(patched.status, 200)
+    assert.equal(patched.json.restartRequired, false)
+
+    assert.equal((await h.api('GET', '/api/members/nope')).json.error, 'member_not_found')
+    assert.equal((await h.api('POST', '/api/members', { name: '' })).status, 400)
+
+    const del = await h.api('DELETE', `/api/members/${id}`)
+    assert.equal(del.status, 200)
+    assert.equal(await h.secrets.get(`secret://${id}/feishu.appSecret`), null)
+    assert.equal((await h.api('GET', '/api/members')).json.members.length, 0)
+  } finally { await h.close() }
+})
+
+test('HTTP：启动成员在模块未实现时记录 error 状态并返回 501，停止后回到 stopped', async () => {
+  const h = await startTestDaemon()
+  try {
+    const cwd = h.mkdir('work')
+    const staged = await h.api('POST', '/api/secrets/stage', { key: 's', value: 'v' })
+    const c = await h.api('POST', '/api/members', { ...memberInput(cwd, { feishu: { appId: 'c', appSecretRef: staged.json.ref } }), start: false })
+    const id = c.json.id
+    const s = await h.api('POST', `/api/members/${id}/start`, {})
+    assert.equal(s.status, 501)
+    assert.equal(s.json.error, 'not_implemented')
+    assert.equal(s.json.owner, 'T2')
+    const st = await h.api('GET', `/api/members/${id}/status`)
+    assert.equal(st.json.state, 'error')
+    assert.equal(st.json.error.owner, 'T2')
+    const stop = await h.api('POST', `/api/members/${id}/stop`, {})
+    assert.equal(stop.json.state, 'stopped')
+  } finally { await h.close() }
+})

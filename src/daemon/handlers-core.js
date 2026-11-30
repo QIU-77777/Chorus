@@ -1,0 +1,229 @@
+/**
+ * T0 拥有的路由处理函数。键与 src/daemon/routes.js 中 owner=T0 的端点一一对应。
+ */
+import { closeSync, existsSync, openSync, readSync, readdirSync, statSync, fstatSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { BRAND } from '../brand.js'
+import { SECRET_KEY_RE } from '../layout.js'
+import { ApiError, RawResponse, badRequest, redirect, reply, html } from './api-error.js'
+import { clearCookie, parseCookies, sessionCookie } from './auth.js'
+import { makeMemberId } from './member-schema.js'
+
+const need = (cond, code, msg, extra) => {
+  if (!cond) throw badRequest(code, msg, extra)
+}
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/** 只允许站内相对路径，防止开放重定向 */
+export function safeNext(next) {
+  return typeof next === 'string' && /^\/(?![/\\])/.test(next) ? next : '/'
+}
+
+/** 读文件末尾 N 行（最多读 512KB），日志接口用 */
+export function tailFile(path, lines = 200) {
+  if (!existsSync(path)) return []
+  const fd = openSync(path, 'r')
+  try {
+    const size = fstatSync(fd).size
+    const len = Math.min(size, 512 * 1024)
+    const buf = Buffer.alloc(len)
+    readSync(fd, buf, 0, len, size - len)
+    const all = buf.toString('utf8').split('\n')
+    if (len < size) all.shift() // 首行可能被截断
+    if (all.at(-1) === '') all.pop()
+    return all.slice(-lines)
+  } finally {
+    closeSync(fd)
+  }
+}
+
+function linesParam(q) {
+  const n = Number(q.get('lines') || 200)
+  return Number.isInteger(n) && n >= 1 && n <= 2000 ? n : 200
+}
+
+/** 成员对外视图：配置 + 运行状态。密钥引用本身不是机密，原样返回 */
+export function memberView(ctx, m) {
+  return { ...m, status: ctx.supervisor.status(m.id) }
+}
+
+/** 哪些字段变化需要重启成员才能生效（allowFrom / visibleToMembers 由 hub 实时读取，热生效） */
+function needsRestart(before, after) {
+  const j = JSON.stringify
+  return (
+    j(before.agent) !== j(after.agent) ||
+    j(before.github) !== j(after.github) ||
+    j(before.toolAccounts) !== j(after.toolAccounts) ||
+    before.feishu.appId !== after.feishu.appId ||
+    before.feishu.domain !== after.feishu.domain ||
+    before.feishu.appSecretRef !== after.feishu.appSecretRef
+  )
+}
+
+/** @type {Record<string, import('./context.js').RouteHandler>} */
+export const coreHandlers = {
+  'GET /healthz': (_req, ctx) => ({ ok: true, name: BRAND.npmName, version: ctx.version }),
+
+  'GET /auth/exchange': (req, ctx) => {
+    const ok = ctx.auth.consumeToken(req.query.get('token'))
+    if (!ok) {
+      return html(
+        '<!doctype html><meta charset="utf-8"><title>链接已失效</title><body style="font-family:system-ui;padding:3rem"><h1>链接已失效</h1><p>请在终端运行 <code>' +
+          BRAND.command +
+          ' open</code> 重新打开。</p>',
+        403,
+        { 'Cache-Control': 'no-store' },
+      )
+    }
+    const { sid, expiresAt } = ctx.auth.createSession()
+    return redirect(safeNext(req.query.get('next')), {
+      'Set-Cookie': sessionCookie(BRAND.cookieName, sid, expiresAt),
+      'Cache-Control': 'no-store',
+    })
+  },
+
+  'POST /api/auth/logout': (req, ctx) => {
+    ctx.auth.revokeSession(parseCookies(req.raw.headers.cookie)[BRAND.cookieName])
+    return reply(200, { ok: true }, { 'Set-Cookie': clearCookie(BRAND.cookieName) })
+  },
+
+  'GET /api/session': (req, ctx) => {
+    const s = ctx.auth.verifySession(parseCookies(req.raw.headers.cookie)[BRAND.cookieName])
+    return { authenticated: true, expiresAt: new Date(s.expiresAt).toISOString() }
+  },
+
+  'GET /api/events': (req, ctx) => {
+    const topics = (req.query.get('topics') || '').split(',').map((s) => s.trim()).filter(Boolean)
+    return new RawResponse((rq, res) => ctx.events.attach(rq, res, { topics }))
+  },
+
+  'GET /api/system': async (_req, ctx) => ({
+    name: BRAND.displayName,
+    command: BRAND.command,
+    version: ctx.version,
+    platform: ctx.platform.id,
+    node: process.version,
+    pid: process.pid,
+    startedAt: new Date(ctx.startedAt).toISOString(),
+    port: ctx.port(),
+    home: ctx.layout.home,
+    autostart: await ctx.platform.autostart.status(),
+    memberCount: ctx.members.list().length,
+  }),
+
+  'POST /api/system/autostart': async (req, ctx) => {
+    need(isObj(req.body) && typeof req.body.enabled === 'boolean', 'invalid_request', '需要 enabled 布尔值')
+    const dryRun = req.body.dryRun === true
+    const o = {
+      nodePath: process.execPath,
+      scriptPath: ctx.cliPath || process.argv[1],
+      home: ctx.layout.home,
+      logFile: ctx.layout.daemonLog,
+    }
+    const result = req.body.enabled ? await ctx.platform.autostart.install(o, { dryRun }) : await ctx.platform.autostart.uninstall({ dryRun })
+    if (!dryRun) ctx.settings.update({ autostart: req.body.enabled })
+    return { enabled: req.body.enabled, dryRun, plan: dryRun ? result : undefined, autostart: await ctx.platform.autostart.status() }
+  },
+
+  'GET /api/settings': (_req, ctx) => ctx.settings.get(),
+  'PATCH /api/settings': (req, ctx) => ctx.settings.update(req.body),
+
+  'GET /api/logs': (req, ctx) => ({ lines: tailFile(ctx.layout.daemonLog, linesParam(req.query)) }),
+
+  'GET /api/fs/dirs': (req, ctx) => {
+    const raw = req.query.get('path') || homedir()
+    need(isAbsolute(raw), 'invalid_path', '路径必须是绝对路径')
+    const path = resolve(raw)
+    let entries
+    try {
+      need(statSync(path).isDirectory(), 'not_a_directory', `不是目录：${path}`)
+      const showHidden = req.query.get('hidden') === '1'
+      entries = readdirSync(path, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && (showHidden || !d.name.startsWith('.')))
+        .map((d) => ({ name: d.name, path: join(path, d.name) }))
+        .sort((a, b) => a.name.localeCompare(b.name))
+    } catch (err) {
+      if (err instanceof ApiError) throw err
+      throw badRequest('cannot_read_directory', `无法读取目录：${path}`)
+    }
+    const parent = dirname(path)
+    return { path, parent: parent === path ? null : parent, home: ctx.platform.homeDir, entries }
+  },
+
+  'POST /api/secrets/stage': async (req, ctx) => {
+    const { key, value } = req.body || {}
+    need(typeof key === 'string' && SECRET_KEY_RE.test(key), 'invalid_request', 'key 不合法')
+    need(typeof value === 'string' && value.length > 0 && value.length <= 16384, 'invalid_request', 'value 必填且不超过 16KB')
+    const { ref, expiresAt } = await ctx.flows.stage(key, value)
+    return { ref, expiresAt: new Date(expiresAt).toISOString() }
+  },
+
+  'GET /api/flows/:id': (req, ctx) => ctx.flows.get(req.params.id),
+  'DELETE /api/flows/:id': (req, ctx) => ctx.flows.cancel(req.params.id),
+  'POST /api/flows/:id/recheck': (req, ctx) => ctx.flows.recheck(req.params.id),
+  'POST /api/flows/:id/input': (req, ctx) => ctx.flows.input(req.params.id, req.body),
+
+  'GET /api/members': (_req, ctx) => ({ members: ctx.members.list().map((m) => memberView(ctx, m)) }),
+
+  'POST /api/members': async (req, ctx) => {
+    need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
+    const id = req.body.id || makeMemberId(req.body.name, (x) => ctx.members.has(x))
+    if (ctx.members.has(id)) throw new ApiError(409, 'member_exists', `成员已存在：${id}`)
+    // 先校验结构（不触碰密钥），通过后才过户向导暂存的密钥，失败不留孤儿
+    ctx.members.validate({ ...req.body, id })
+    const adopted = await ctx.flows.adoptSecrets({ ...req.body, id }, id)
+    let m
+    try {
+      m = ctx.members.create(adopted)
+    } catch (err) {
+      for (const ref of ctx.members.refsOf(adopted)) await ctx.platform.secrets.delete(ref).catch(() => {})
+      throw err
+    }
+    if (req.body.start !== false && m.enabled) ctx.supervisor.start(m.id).catch(() => {})
+    return reply(201, memberView(ctx, m))
+  },
+
+  'GET /api/members/:id': (req, ctx) => memberView(ctx, ctx.members.require(req.params.id)),
+
+  'PATCH /api/members/:id': async (req, ctx) => {
+    need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
+    const before = ctx.members.require(req.params.id)
+    const patch = await ctx.flows.adoptSecrets(req.body, before.id)
+    const after = ctx.members.update(before.id, patch)
+    const running = ctx.supervisor.isRunning(before.id)
+    return { ...memberView(ctx, after), restartRequired: running && needsRestart(before, after) }
+  },
+
+  'DELETE /api/members/:id': async (req, ctx) => {
+    ctx.members.require(req.params.id)
+    await ctx.supervisor.stop(req.params.id)
+    await ctx.members.remove(req.params.id)
+    ctx.supervisor.runs.delete(req.params.id)
+    return { ok: true }
+  },
+
+  'POST /api/members/:id/start': async (req, ctx) => {
+    ctx.members.require(req.params.id)
+    ctx.members.update(req.params.id, { enabled: true })
+    return ctx.supervisor.start(req.params.id)
+  },
+  'POST /api/members/:id/stop': async (req, ctx) => {
+    ctx.members.require(req.params.id)
+    ctx.members.update(req.params.id, { enabled: false })
+    return ctx.supervisor.stop(req.params.id)
+  },
+  'POST /api/members/:id/restart': async (req, ctx) => {
+    ctx.members.require(req.params.id)
+    return ctx.supervisor.restart(req.params.id)
+  },
+  'GET /api/members/:id/status': (req, ctx) => {
+    ctx.members.require(req.params.id)
+    return ctx.supervisor.status(req.params.id)
+  },
+  'GET /api/members/:id/logs': (req, ctx) => {
+    ctx.members.require(req.params.id)
+    return { lines: tailFile(ctx.layout.memberLog(req.params.id), linesParam(req.query)) }
+  },
+}
+

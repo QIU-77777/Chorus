@@ -1,0 +1,69 @@
+/** 测试公共件：临时 OCB_HOME、内存版 secrets、启动守护进程并带会话 Cookie 的 fetch。 */
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createDaemon } from '../../src/daemon/index.js'
+import { createPlatform } from '../../src/platform/index.js'
+
+export function tempHome(prefix = 'ocb-test-') {
+  const dir = mkdtempSync(join(tmpdir(), prefix))
+  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
+}
+
+/** 内存版 secrets：测试里不碰真实 Keychain */
+export function memorySecrets() {
+  const map = new Map()
+  return {
+    map,
+    async set(ref, v) { map.set(ref, v) },
+    async get(ref) { return map.has(ref) ? map.get(ref) : null },
+    async has(ref) { return map.has(ref) },
+    async delete(ref) { return map.delete(ref) },
+  }
+}
+
+export async function startTestDaemon(extra = {}) {
+  const t = tempHome()
+  const secrets = memorySecrets()
+  const base = createPlatform({ homeDir: t.dir, env: { OCB_HOME: join(t.dir, 'ocb-home') }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+  const platform = { ...base, secrets }
+  const daemon = await createDaemon({ home: join(t.dir, 'ocb-home'), port: 0, platform, publicDir: null, ...extra })
+  await daemon.start()
+  const url = (p) => daemon.origin + p
+  /** 无 Cookie 的请求 */
+  const raw = (p, init = {}) => fetch(url(p), { redirect: 'manual', ...init, headers: { ...(init.headers || {}) } })
+  let cookie = null
+  async function login() {
+    const r = await fetch(daemon.loginUrl(), { redirect: 'manual' })
+    cookie = r.headers.get('set-cookie').split(';')[0]
+    return cookie
+  }
+  await login()
+  /** 带会话 Cookie 的 JSON 请求 */
+  const api = async (method, p, body) => {
+    const r = await fetch(url(p), {
+      method,
+      redirect: 'manual',
+      headers: { cookie, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    })
+    const text = await r.text()
+    let json
+    try { json = text ? JSON.parse(text) : undefined } catch { json = undefined }
+    return { status: r.status, json, text, headers: r.headers }
+  }
+  return {
+    daemon, secrets, home: t.dir, raw, api, login, url,
+    mkdir: (p) => { const d = join(t.dir, p); mkdirSync(d, { recursive: true }); return d },
+    async close() { await daemon.stop(); t.cleanup() },
+  }
+}
+
+export function memberInput(cwd, over = {}) {
+  return {
+    name: 'Alice Bot',
+    agent: { registryId: 'claude-acp', cwd },
+    feishu: { appId: 'cli_test', appSecretRef: 'secret://_flow-x/feishu.appSecret' },
+    ...over,
+  }
+}

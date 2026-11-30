@@ -1,0 +1,179 @@
+/**
+ * Windows 实现：DPAPI（PowerShell）、任务计划程序（schtasks）、taskkill、rundll32 打开浏览器。
+ */
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { BRAND, envName } from '../brand.js'
+import {
+  defaultExec,
+  parseSecretRef,
+  isInternalScope,
+  atomicWriteFile,
+  findInPath,
+  isPidAlive,
+  spawnDetachedProcess,
+  sleep,
+} from './common.js'
+import { createLayout } from '../layout.js'
+
+/** 统一的 PowerShell 启动参数：不加载 profile、不交互 */
+const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
+
+// 加密：明文从 stdin 读入（不进命令行），输出 DPAPI 密文（当前 Windows 用户可解）。
+const PS_ENCRYPT =
+  "$p=[Console]::In.ReadToEnd();$s=ConvertTo-SecureString -String $p -AsPlainText -Force;[Console]::Out.Write((ConvertFrom-SecureString -SecureString $s))"
+// 解密：密文从 stdin 读入，输出明文。统一 UTF-8 以免中文与私钥被代码页破坏。
+const PS_DECRYPT =
+  "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);$c=[Console]::In.ReadToEnd().Trim();$s=ConvertTo-SecureString -String $c;$b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s);try{[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($b))}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)}"
+
+/**
+ * @param {import('./index.js').PlatformOptions} [opts]
+ * @returns {import('./index.js').Platform}
+ */
+export function createWin32Platform(opts = {}) {
+  const env = opts.env || process.env
+  const exec = opts.exec || defaultExec
+  const userHome = opts.homeDir || env.USERPROFILE || homedir()
+  const taskName = opts.windowsTaskName || BRAND.windowsTaskName
+  const psExe = opts.powershell || 'powershell.exe'
+
+  const ocbHome = () => {
+    if (env[envName('HOME')]) return env[envName('HOME')]
+    const appData = env.APPDATA || join(userHome, 'AppData', 'Roaming')
+    return join(appData, BRAND.appDataDirName)
+  }
+
+  /** 密文文件位置：成员在成员目录下，内部作用域在 <home>/secrets/<scope>/ */
+  const secretFile = (ref) => {
+    const { scope, key } = parseSecretRef(ref)
+    const layout = createLayout(opts.ocbHome || ocbHome())
+    const dir = isInternalScope(scope) ? layout.scopedSecretsDir(scope) : layout.memberSecretsDir(scope)
+    return join(dir, `${key}.dpapi`)
+  }
+
+  const secrets = {
+    async set(ref, value) {
+      const file = secretFile(ref)
+      const r = await exec(psExe, [...PS_ARGS, '-Command', PS_ENCRYPT], { input: String(value) })
+      if (r.code !== 0 || !r.stdout.trim()) throw new Error(`DPAPI 加密失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
+      atomicWriteFile(file, r.stdout.trim() + '\n', { mode: 0o600 })
+    },
+    async get(ref) {
+      const file = secretFile(ref)
+      if (!existsSync(file)) return null
+      const cipher = readFileSync(file, 'utf8')
+      const r = await exec(psExe, [...PS_ARGS, '-Command', PS_DECRYPT], { input: cipher })
+      if (r.code !== 0) throw new Error(`DPAPI 解密失败（密文只能由加密它的 Windows 用户解开）: ${r.stderr.trim()}`)
+      return r.stdout
+    },
+    async has(ref) {
+      return existsSync(secretFile(ref))
+    },
+    async delete(ref) {
+      const file = secretFile(ref)
+      if (!existsSync(file)) return false
+      unlinkSync(file)
+      return true
+    },
+  }
+
+  function userBinDirs() {
+    const appData = env.APPDATA || join(userHome, 'AppData', 'Roaming')
+    const local = env.LOCALAPPDATA || join(userHome, 'AppData', 'Local')
+    const programFiles = env.ProgramFiles || 'C:\\Program Files'
+    return [
+      join(appData, 'npm'),
+      join(userHome, '.local', 'bin'),
+      join(userHome, '.bun', 'bin'),
+      join(userHome, '.cargo', 'bin'),
+      join(userHome, 'scoop', 'shims'),
+      join(local, 'Microsoft', 'WinGet', 'Links'),
+      join(local, 'Programs'),
+      join(programFiles, 'nodejs'),
+    ]
+  }
+
+  const exts = () => ['', ...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean)]
+
+  const processApi = {
+    // Windows 没有进程组信号；detached 让子进程脱离控制台，终止时用 taskkill /T 带上子树
+    spawnDetached: (command, args, o) => spawnDetachedProcess(command, args, o),
+    isAlive: isPidAlive,
+    async terminate(pid, { graceMs = 3000 } = {}) {
+      if (!isPidAlive(pid)) return true
+      // 不带 /F：先请求正常结束（对无窗口进程通常无效，所以超时后强杀）
+      await exec('taskkill', ['/PID', String(pid), '/T'])
+      const deadline = Date.now() + graceMs
+      while (Date.now() < deadline) {
+        if (!isPidAlive(pid)) return true
+        await sleep(100)
+      }
+      await exec('taskkill', ['/PID', String(pid), '/T', '/F'])
+      await sleep(200)
+      return !isPidAlive(pid)
+    },
+    which: (bin, o = {}) => findInPath(bin, { env: o.env || env, extraDirs: userBinDirs(), exts: exts() }),
+  }
+
+  /** 计划任务的动作：用隐藏窗口的 PowerShell 调 `ocb start --no-open`，start 本身幂等 */
+  function plan({ nodePath, scriptPath, home }) {
+    const q = (s) => `'${String(s).replace(/'/g, "''")}'`
+    const inner = `& ${q(nodePath)} ${q(scriptPath)} start --no-open --home ${q(home)}`
+    const tr = `${psExe} -NoProfile -WindowStyle Hidden -Command "${inner.replace(/"/g, '\\"')}"`
+    return {
+      kind: 'schtasks',
+      taskName,
+      files: [],
+      installCommands: [
+        // /SC ONLOGON：用户登录时运行；/RL LIMITED：不提权；/F：已存在则覆盖（幂等）
+        { cmd: 'schtasks', args: ['/Create', '/TN', taskName, '/TR', tr, '/SC', 'ONLOGON', '/RL', 'LIMITED', '/F'] },
+      ],
+      uninstallCommands: [{ cmd: 'schtasks', args: ['/Delete', '/TN', taskName, '/F'], ignoreFailure: true }],
+      removeFiles: [],
+    }
+  }
+
+  const autostart = {
+    plan,
+    async install(o, { dryRun = false } = {}) {
+      const p = plan(o)
+      if (dryRun) return { dryRun: true, ...p }
+      for (const c of p.installCommands) {
+        const r = await exec(c.cmd, c.args)
+        if (r.code !== 0 && !c.ignoreFailure) throw new Error(`schtasks 注册失败: ${r.stderr.trim() || r.stdout.trim()}`)
+      }
+      return { dryRun: false, ...p }
+    },
+    async uninstall({ dryRun = false } = {}) {
+      const p = plan({ nodePath: '', scriptPath: '', home: '' })
+      if (dryRun) return { dryRun: true, commands: p.uninstallCommands, removeFiles: [] }
+      for (const c of p.uninstallCommands) await exec(c.cmd, c.args)
+      return { dryRun: false, commands: p.uninstallCommands, removeFiles: [] }
+    },
+    async status() {
+      const r = await exec('schtasks', ['/Query', '/TN', taskName])
+      const installed = r.code === 0
+      return { installed, loaded: installed, path: taskName }
+    },
+  }
+
+  return {
+    id: 'win32',
+    homeDir: userHome,
+    ocbHome,
+    userBinDirs,
+    secrets,
+    process: processApi,
+    autostart,
+    // rundll32 不经过 cmd 解析，URL 里的 & 不会被截断
+    openBrowserCommand: (url) => ({ cmd: 'rundll32', args: ['url.dll,FileProtocolHandler', url] }),
+    async openBrowser(url) {
+      const r = await exec('rundll32', ['url.dll,FileProtocolHandler', url])
+      if (r.code !== 0) throw new Error(`打开浏览器失败: ${r.stderr.trim()}`)
+    },
+  }
+}
+
+// 供测试读取：避免重复定义 PowerShell 脚本
+export const POWERSHELL_SCRIPTS = Object.freeze({ encrypt: PS_ENCRYPT, decrypt: PS_DECRYPT })

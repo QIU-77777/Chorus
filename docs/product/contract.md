@@ -1,0 +1,487 @@
+# OCB 产品化契约（T0 产出，各任务共同遵守）
+
+总规格见 [spec.md](spec.md)。本文是字段级的权威契约。需要变更契约时，通过 contact_supervisor 提出，不要私自修改其他任务负责的接口。
+
+机器可读的对应物：
+
+| 内容 | 代码位置 |
+|---|---|
+| 目录布局 | `src/layout.js` |
+| 品牌与命令名 | `src/brand.js` |
+| 成员校验与默认值 | `src/daemon/member-schema.js` |
+| 路由表 | `src/daemon/routes.js`（`test/product/routes.test.mjs` 逐行比对本文 §5 的端点表） |
+| 模块接口类型 | `src/daemon/context.js`、`src/agent/driver.js`、`src/identity/identity-env.js`、`src/feishu-hub/hub.js`、`src/platform/index.js` |
+
+## 1. 任务边界与文件所有权
+
+| 任务 | 拥有的目录与文件 | 说明 |
+|---|---|---|
+| T0 | `src/brand.js` `src/layout.js` `src/platform/` `src/daemon/` `bin/` `docs/product/` `test/product/` | 骨架与契约。其他任务不改这些文件；需要改动走 supervisor |
+| T1 | `src/agent/`，旧后端的删除（`src/oar*.js` `src/pi.js` `src/oc.js` `admin/oar-runtimes.js` 等），`src/handler.js` 与 `src/backend.js` 的改造 | ACP 后端 |
+| T2 | `src/identity/` | 身份层、GitHub App 流程、工具账号 |
+| T3 | `src/feishu-hub/` | 飞书层 |
+| T4 | `admin/public/` | 前端，零构建 |
+| T5 | `src/migrate/` | 迁移 |
+
+每个模块的路由处理函数放在自己目录的 `routes.js`，导出对象 `routes`，键是 `METHOD /path/:param`，与 §5 完全一致。键缺失时守护进程回 501。T0 里的占位实现已把全部键登记好，各任务把占位替换成真实处理函数即可，不新增、不删除键。
+
+## 2. 目录布局
+
+`OCB_HOME`：环境变量 `OCB_HOME` 优先；否则 macOS `~/.ocb`，Windows `%APPDATA%\ocb`。目录权限 700，文件权限 600（Windows 不做权限位）。所有写 JSON 的地方使用 `atomicWriteJson`（先写临时文件再改名）。
+
+```
+<OCB_HOME>/
+├── daemon.json                 { pid, port, version, startedAt }；守护进程启动时写入，正常退出时删除
+├── settings.json               §4 设置
+├── logs/daemon.log             守护进程日志；超过 5MB 轮转为 daemon.log.1
+├── auth/
+│   ├── pending/<sha256(token)>.json   { expiresAt }  待换取的一次性令牌（CLI 与守护进程都会写）
+│   └── sessions.json           { version:1, sessions:{ <sha256(sid)>: expiresAtMs } }
+├── registry/
+│   ├── registry.json           ACP 注册表缓存（T1 拥有内容）
+│   └── probe.json              本地智能体探测结果缓存（T1 拥有内容）
+├── flows/secrets.json          { version:1, refs:[...] } 向导暂存密钥引用清单，崩溃后启动时据此清扫
+├── imports/                    迁移记录（T5 拥有内容）：imports/<旧实例名>.json
+├── secrets/<scope>/<key>.dpapi 仅 Windows：内部作用域（_flow-*）的 DPAPI 密文
+└── members/<id>/
+    ├── member.json             §3 Member
+    ├── state.json              成员运行态与会话索引（T1 拥有格式，见 §6.1）
+    ├── home/                   成员沙盒 HOME（§6.2）；子进程的 HOME/USERPROFILE/XDG_CONFIG_HOME/GH_CONFIG_DIR/lark-cli 配置目录全部指向这里
+    │   ├── .config/lark-cli/   LARKSUITE_CLI_CONFIG_DIR
+    │   ├── .config/gh/         GH_CONFIG_DIR
+    │   └── .ocb-bin/           gh 包装脚本目录（PATH 前置）
+    ├── sessions/               ACP 会话落盘（会话历史只读展示的数据来源，T1 拥有格式）
+    ├── secrets/<key>.dpapi     仅 Windows：成员密钥的 DPAPI 密文
+    └── logs/member.log         成员日志
+```
+
+目录的代码出处是 `createLayout(home)`。其他模块只通过它取路径。
+
+## 3. 成员数据模型
+
+### 3.1 密钥引用
+
+密钥只存引用，不落明文。引用格式 `secret://<scope>/<key>`：
+
+- `scope`：成员 id，或内部作用域 `_flow-<flowId>`（向导暂存，见 §5.4）。正则 `^(?:[a-z0-9][a-z0-9-]{0,31}|_[a-z0-9-]{1,48})$`。
+- `key`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。约定的 key：`feishu.appSecret`、`github.privateKey`、`github.clientSecret`、`github.webhookSecret`、`github.pat`、`tool.<name>`。
+- macOS：Keychain，service 名 `ocb`（`BRAND.keychainService`），account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
+- Windows：DPAPI 密文文件，位置见 §2。
+- 成员只能引用自己的作用域或 `_flow-` 暂存作用域。校验在 `normalizeMember`。
+
+### 3.2 Member（`members/<id>/member.json`）
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "id": "alice",                       // ^[a-z0-9][a-z0-9-]{0,31}$ ；创建后不可改
+  "name": "Alice",                     // 显示名，1-40 字符
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "enabled": true,                     // 守护进程启动时是否自动拉起
+  "agent": {
+    "registryId": "claude-acp",        // ACP 注册表条目 id
+    "model": null,                     // null = 用智能体自己的默认模型
+    "cwd": "/abs/path",                // 绝对路径，创建时必须存在
+    "extraArgs": []                    // 追加到智能体启动命令的参数
+  },
+  "feishu": {
+    "appId": "cli_xxx",
+    "domain": "feishu",                // "feishu" | "lark"
+    "appSecretRef": "secret://alice/feishu.appSecret",
+    "botOpenId": null,                 // 连接成功后由 T3 回填
+    "botName": null,
+    "ownerOpenId": null,               // 创建者；allowFrom 缺省时取 [ownerOpenId]
+    "allowFrom": ["ou_xxx"],           // 谁能使唤这个成员（open_id）
+    "visibleToMembers": false          // true：其他成员（机器人）可见、可 @ 本成员
+  },
+  "github": {
+    "mode": "off",                     // "off" | "app" | "pat"
+    "gitName": null, "gitEmail": null,
+    "app": null,                       // mode=app 时：
+                                       // { appId, slug, botLogin, installationId,
+                                       //   privateKeyRef, clientSecretRef|null, webhookSecretRef|null }
+    "pat": null                        // mode=pat 时：{ tokenRef, login }
+  },
+  "toolAccounts": [                    // 任意 CLI 凭证，以环境变量注入子进程
+    { "name": "npm", "envKey": "NPM_TOKEN", "valueRef": "secret://alice/tool.npm" }
+  ],
+  "importedFrom": null                 // 迁移来源：{ name, configDir, at }
+}
+```
+
+规则：
+
+- `toolAccounts[].name`：`^[a-z0-9][a-z0-9-]{0,31}$`，成员内唯一。`envKey`：`^[A-Z_][A-Z0-9_]{0,63}$`，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。
+- 成员配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
+- 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
+- 热生效字段：`feishu.allowFrom`、`feishu.visibleToMembers`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
+
+## 4. 设置（`settings.json`）
+
+| 字段 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `port` | `int 1024-65535 \| null` | `null` | 守护进程端口；null 用 `BRAND.defaultPort`(18733)，被占用时由系统分配，实际端口以 `daemon.json` 为准 |
+| `autostart` | bool | false | 开机自启（launchd / 任务计划程序） |
+| `openBrowserOnStart` | bool | true | `ocb start` 是否打开浏览器 |
+| `logLevel` | `debug\|info\|warn\|error` | `info` | |
+| `registryUrl` | https URL | 官方注册表地址 | T1 读取 |
+| `larkCliPath` | `string \| null` | null | 自定义 lark-cli 路径；T3 读取 |
+
+## 5. 守护进程 HTTP API
+
+### 5.1 通用约定
+
+- 只监听 `127.0.0.1`。`Host` 头必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，否则 403 `bad_host`。
+- 认证：浏览器打开 `GET /auth/exchange?token=<一次性令牌>`，令牌 10 分钟有效、只能用一次，成功后下发 Cookie `ocb_sid=<sid>; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000` 并 302 到 `next`（只接受以 `/` 开头的站内路径，默认 `/`）。令牌无效、过期或已用过：403 页面。
+- 令牌来源：守护进程启动后由 `ocb start/open` 写入 `auth/pending/`（CLI 与守护进程同一机制）。
+- 除表中 auth 为 `public`、`state` 的端点外，所有请求需要有效 Cookie，否则 401 `{error:'unauthorized'}`。
+- 写请求（非 GET/HEAD）若带 `Origin` 头，必须与本服务同源，否则 403 `bad_origin`。
+- 请求体与响应体都是 UTF-8 JSON（`Content-Type: application/json`）；请求体上限 1MB，超出 413 `body_too_large`；非法 JSON 400 `invalid_json`。
+- 时间字段一律 ISO-8601 UTC 字符串。
+- 错误响应统一为 `{ "error": "<snake_case 错误码>", "message": "<简体中文说明>", ...附加字段 }`。常用错误码：
+
+| HTTP | error | 含义 |
+|---|---|---|
+| 400 | `invalid_request` / `invalid_json` / `invalid_member` / `invalid_settings` / `invalid_path` | 参数问题；`invalid_member` 与 `invalid_settings` 带 `field` |
+| 400 | `secret_ref_expired` | 向导暂存的密钥已失效，需要重新验证 |
+| 401 | `unauthorized` | 无有效会话 |
+| 403 | `bad_host` / `bad_origin` / `forbidden` | 来源不被允许 |
+| 404 | `not_found` / `member_not_found` / `flow_not_found` | |
+| 405 | `method_not_allowed` | |
+| 409 | `member_exists` / `flow_finished` | |
+| 413 | `body_too_large` | |
+| 500 | `internal_error` / `start_failed` | |
+| 501 | `not_implemented` | 契约已登记、负责任务尚未实现；带 `owner`（`T1`/`T2`/`T3`/`T5`） |
+
+- 各任务自己的错误码用小写蛇形，并在本文件「各模块错误码」登记（见 §5.9）。
+
+### 5.2 端点总表
+
+「负责」列表示处理函数的实现者。`auth`：`session` 要 Cookie；`public` 无需认证；`state` 由处理函数用 flow 的一次性 state 校验（浏览器从 GitHub 重定向回来时 SameSite=Strict 的 Cookie 不会被带上）。`test/product/routes.test.mjs` 解析下表，与 `ROUTES` 逐行比对。
+
+<!-- ENDPOINTS:BEGIN -->
+| 方法 | 路径 | 负责 | auth | 用途 |
+|---|---|---|---|---|
+| GET | `/healthz` | T0 | public | 存活检查：`{ok:true, name, version}` |
+| GET | `/auth/exchange` | T0 | public | 一次性令牌换 Cookie |
+| POST | `/api/auth/logout` | T0 | session | 注销当前会话 |
+| GET | `/api/session` | T0 | session | 会话信息 |
+| GET | `/api/events` | T0 | session | SSE 事件通道 |
+| GET | `/api/system` | T0 | session | 版本、平台、端口、自启状态 |
+| POST | `/api/system/autostart` | T0 | session | 开启/关闭开机自启 |
+| GET | `/api/settings` | T0 | session | 读取设置 |
+| PATCH | `/api/settings` | T0 | session | 修改设置 |
+| GET | `/api/logs` | T0 | session | 守护进程日志尾部 |
+| GET | `/api/fs/dirs` | T0 | session | 目录选择器：列出子目录 |
+| POST | `/api/secrets/stage` | T0 | session | 暂存手填密钥，返回引用 |
+| GET | `/api/flows/:id` | T0 | session | 读取 flow 状态 |
+| DELETE | `/api/flows/:id` | T0 | session | 取消 flow |
+| POST | `/api/flows/:id/recheck` | T0 | session | 立即重新检测 |
+| POST | `/api/flows/:id/input` | T0 | session | 向 flow 提交用户输入 |
+| GET | `/api/members` | T0 | session | 成员列表 |
+| POST | `/api/members` | T0 | session | 创建成员 |
+| GET | `/api/members/:id` | T0 | session | 成员详情 |
+| PATCH | `/api/members/:id` | T0 | session | 修改成员 |
+| DELETE | `/api/members/:id` | T0 | session | 删除成员 |
+| POST | `/api/members/:id/start` | T0 | session | 启动成员 |
+| POST | `/api/members/:id/stop` | T0 | session | 停止成员 |
+| POST | `/api/members/:id/restart` | T0 | session | 重启成员 |
+| GET | `/api/members/:id/status` | T0 | session | 成员运行状态 |
+| GET | `/api/members/:id/logs` | T0 | session | 成员日志尾部 |
+| GET | `/api/agents` | T1 | session | 本地智能体目录 |
+| POST | `/api/agents/scan` | T1 | session | 重新扫描 |
+| GET | `/api/agents/:registryId` | T1 | session | 单个智能体详情与探测结果 |
+| GET | `/api/agents/:registryId/install-guide` | T1 | session | 安装指引 |
+| GET | `/api/agents/:registryId/models` | T1 | session | 可选模型 |
+| POST | `/api/agents/:registryId/login` | T1 | session | 创建登录 flow |
+| GET | `/api/members/:id/sessions` | T1 | session | 会话历史列表（只读） |
+| GET | `/api/members/:id/sessions/:key/messages` | T1 | session | 单个会话的消息（只读） |
+| POST | `/api/members/:id/tool-accounts` | T2 | session | 添加工具账号 |
+| PUT | `/api/members/:id/tool-accounts/:name` | T2 | session | 更新工具账号 |
+| DELETE | `/api/members/:id/tool-accounts/:name` | T2 | session | 删除工具账号 |
+| GET | `/api/members/:id/identity` | T2 | session | 身份注入预览（只含变量名与路径） |
+| POST | `/api/github/app-flows` | T2 | session | 创建 GitHub App 的 flow |
+| GET | `/github/manifest/:flowId` | T2 | session | 浏览器页面：自动提交 Manifest 到 GitHub |
+| GET | `/github/callback` | T2 | state | GitHub 创建 App 后的回调 |
+| GET | `/github/installed` | T2 | state | GitHub App 安装完成后的回调 |
+| POST | `/api/github/credentials/verify` | T2 | session | 校验手填的 App 或 PAT |
+| GET | `/api/members/:id/github` | T2 | session | 成员 GitHub 身份状态 |
+| GET | `/api/members/:id/github/installations` | T2 | session | App 的安装与可访问仓库 |
+| GET | `/api/feishu/requirements` | T3 | session | 所需权限与事件订阅清单 |
+| POST | `/api/feishu/setup-flows` | T3 | session | 创建「扫码创建飞书机器人」flow |
+| POST | `/api/feishu/existing-app/verify` | T3 | session | 校验已有应用的 appId 与 secret，返回 flow |
+| POST | `/api/feishu/permission-checks` | T3 | session | 为某个应用创建权限检测 flow |
+| POST | `/api/feishu/lark-cli/ensure` | T3 | session | 检查并准备 lark-cli |
+| GET | `/api/members/:id/chats` | T3 | session | 机器人所在的群 |
+| GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群成员 |
+| GET | `/api/members/:id/invite` | T3 | session | 把机器人拉进新群的指引 |
+| GET | `/api/migrate/instances` | T5 | session | 探测旧实例 |
+| POST | `/api/migrate/preview` | T5 | session | 导入预览 |
+| POST | `/api/migrate/import` | T5 | session | 导入 |
+| GET | `/api/migrate/imports` | T5 | session | 已导入的记录 |
+| POST | `/api/migrate/instances/:name/uninstall-service` | T5 | session | 用户点击后卸载旧 launchd 服务 |
+<!-- ENDPOINTS:END -->
+
+### 5.3 T0 端点详情
+
+**`GET /healthz`** → `{ok:true, name:'ocb', version}`。
+
+**`GET /api/session`** → `{authenticated:true, expiresAt}`。
+
+**`GET /api/system`** → `{name, command, version, platform:'darwin'|'win32', node, pid, startedAt, port, home, autostart:{installed,loaded,path}, memberCount}`。
+
+**`POST /api/system/autostart`** 请求 `{enabled:boolean, dryRun?:boolean}` → `{enabled, dryRun, plan?, autostart}`。`dryRun:true` 只返回将执行的命令与文件，不执行。
+
+**`GET/PATCH /api/settings`**：见 §4。PATCH 只接受已知键，任何值不合法整体拒绝（400 `invalid_settings`，带 `field`）；返回完整设置。
+
+**`GET /api/logs?lines=200`** → `{lines:string[]}`（`lines` 1-2000）。**`GET /api/members/:id/logs`** 同。
+
+**`GET /api/fs/dirs?path=<绝对路径>&hidden=0|1`** → `{path, parent:string|null, home, entries:[{name, path}]}`。只列目录，默认不含以点开头的目录。路径缺省为用户主目录。
+
+**`POST /api/secrets/stage`** 请求 `{key, value}` → `{ref, expiresAt}`。`ref` 形如 `secret://_flow-s<hex>/<key>`，30 分钟有效。用于「已有应用」手填 appSecret、PAT 等：前端提交明文一次，之后创建成员时只传 `ref`。
+
+**成员**
+
+`MemberView` = Member（§3.2）加 `status: MemberRuntimeStatus`。
+
+`MemberRuntimeStatus`：
+
+```jsonc
+{
+  "id": "alice",
+  "state": "stopped",     // stopped | starting | running | stopping | error
+  "since": "ISO-8601",
+  "error": null,          // { code, message, owner? }：state=error 时存在
+  "feishu": null          // running 时为 FeishuHub.status(id)：{connected, state, error}
+}
+```
+
+- `GET /api/members` → `{members: MemberView[]}`（按创建时间升序）。
+- `POST /api/members`：请求体是 Member 去掉 `schemaVersion/createdAt/updatedAt/importedFrom` 的创建载荷，外加 `start?:boolean`（默认 true）。`id` 缺省时由 `name` 生成（非 ASCII 名字生成 `member-xxxx`）。`feishu.appSecretRef`、`github.*Ref`、`toolAccounts[].valueRef` 可以是 `_flow-` 暂存引用，创建时由守护进程过户到 `secret://<id>/<同名 key>`。先校验后过户，校验失败不会产生孤儿密钥。返回 201 `MemberView`；成员启动是异步的，状态通过 SSE `member.status` 与 `GET /status` 得到。
+- `PATCH /api/members/:id`：JSON Merge Patch，返回 `MemberView & {restartRequired:boolean}`。可含暂存引用，同样会过户。
+- `DELETE /api/members/:id`：先停止，再删除成员目录与名下全部密钥。→ `{ok:true}`。
+- `POST .../start`：写 `enabled:true` 后启动；失败时返回对应错误（模块未实现为 501，带 `owner`）并把状态置为 `error`。`.../stop`：写 `enabled:false` 后停止。`.../restart`。三者都返回 `MemberRuntimeStatus`。
+
+**Flow**（§5.4）：`GET/DELETE /api/flows/:id`、`POST /api/flows/:id/recheck`、`POST /api/flows/:id/input`（请求体由各 flow kind 定义）。
+
+### 5.4 向导类长流程：flow 模式
+
+所有向导类长流程（扫码建应用、GitHub App 创建、智能体登录、已有应用校验、权限检测、迁移导入）使用同一模式：
+
+1. `POST` 某个创建端点 → **202** + `Flow`。
+2. 前端轮询 `GET /api/flows/:id`（建议 1.5 秒）或订阅 SSE `flow.updated`。
+3. 终态 `done` / `failed` / `cancelled` 后，flow 在 30 分钟内仍可读取，之后消失（404 `flow_not_found`）。flow 总有效期默认 60 分钟。
+
+`Flow`：
+
+```jsonc
+{
+  "id": "fl1a2b3c…",          // "fl" + 18 位小写十六进制
+  "kind": "feishu.setup",     // 各 kind 见 §5.5-§5.8
+  "state": "pending",         // pending | running | awaiting_user | done | failed | cancelled
+  "step": "init",             // 步骤标识，取值由 kind 定义
+  "data": {},                 // 展示数据（二维码链接、权限清单…）；不含密钥
+  "result": null,             // done 时的结果；密钥只以引用出现
+  "error": null,              // failed 时 { code, message }
+  "createdAt": "ISO", "updatedAt": "ISO", "expiresAt": "ISO"
+}
+```
+
+- `awaiting_user`：流程在等用户在浏览器、飞书或 GitHub 里操作；前端显示 `data` 里的指引并继续轮询。
+- `POST /api/flows/:id/recheck`：立即重新检测一次（如权限是否已配好），返回最新 Flow；kind 不支持时 400 `flow_no_recheck`。
+- `POST /api/flows/:id/input`：向 flow 提交用户输入；kind 不接受时 400 `flow_no_input`；已结束 409 `flow_finished`。
+- `DELETE /api/flows/:id`：取消（触发 `signal` 中止、清理暂存密钥）；已结束的 flow 原样返回。
+- 密钥暂存：flow 拿到的密钥用 `handle.storeSecret(key, value)` 存入作用域 `_flow-<flowId>`，result 里只放引用。创建成员时引用被过户（§5.3）。flow 终止或过期后未被过户的暂存密钥会被删除；守护进程崩溃遗留的由启动清扫处理（`flows/secrets.json`）。
+- 实现者使用 `ctx.flows.start({kind, owner, params, run, onRecheck?, onInput?})`，`run(handle)` 里调 `handle.update({state, step, data})`、`handle.succeed(result)`、`handle.fail(code, message)`，并监听 `handle.signal`。run 抛出的错误自动变成 `failed`，错误码取 `err.code`（缺省 `flow_failed`）。
+
+### 5.5 SSE：`GET /api/events`
+
+- `?topics=flow,member` 可选，只接收这些前缀的事件。
+- 首条事件 `hello`：`{lastEventId, resync}`。`resync:true` 表示断线期间有事件已不在缓冲区，前端应重新拉取列表。
+- 重连带 `Last-Event-ID` 时回放缓冲区（最近 200 条）里更新的事件。每 15 秒一条注释心跳。
+- 事件类型（`event:` 字段；`data:` 为 JSON）：
+
+| type | data |
+|---|---|
+| `member.created` / `member.updated` / `member.removed` | `{id}` |
+| `member.status` | `{id, status: MemberRuntimeStatus}` |
+| `flow.updated` | `{flow: Flow}` |
+| `agents.updated` | `{registryId, state}`（T1 发出：探测状态变化） |
+| `member.message` | `{id, chatId?, sessionKey, role, summary}`（T1 可选，用于详情页实时会话） |
+
+模块发事件：`ctx.events.emit(type, data)`；data 不得含密钥明文。
+
+### 5.6 T1 端点（本地智能体与会话历史）
+
+**`AgentCatalogEntry`**（`GET /api/agents` → `{agents: AgentCatalogEntry[], scannedAt, registryFetchedAt}`）：
+
+```jsonc
+{
+  "registryId": "claude-acp",
+  "name": "Claude Code", "description": "…", "icon": "https://…|null",
+  "state": "ready",            // ready 可添加 | needs_login 去登录 | not_installed 未安装 | error
+  "installed": true, "loggedIn": true,   // loggedIn 无法判断时为 null
+  "version": "1.2.3|null", "binPath": "/…|null",
+  "authMethods": [{"id":"…","name":"…","type":"agent|terminal|env_var"}],
+  "loginCapability": "acp|terminal|none",   // acp：可走 ACP authenticate；terminal：需要终端；none：页面只显示「可用 / 需登录」
+  "distribution": ["npx","uvx","binary"],
+  "installGuide": {"command":"npm i -g …|null","url":"https://…|null"},
+  "group": "available|login|more"      // 页面分组：可添加 / 去登录 / 折叠在「更多」
+}
+```
+
+- `GET /api/agents/:registryId` → 单个 `AgentCatalogEntry`，未知 id 404 `not_found`。
+- `POST /api/agents/scan` → 202 `{scanId}`；结果通过 SSE `agents.updated` 与随后的 `GET /api/agents` 获得。
+- `GET /api/agents/:registryId/install-guide` → `{command, url, steps:string[]}`。
+- `GET /api/agents/:registryId/models` → `{models:[{id,name}], default:string|null}`；agent 不提供模型列表时 `models:[]`。
+- `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`。
+- `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount, readonly:boolean, imported:boolean}], nextCursor|null}`。迁移而来、无法在 ACP 下恢复的旧会话 `readonly:true, imported:true`。
+- `GET /api/members/:id/sessions/:key/messages?limit=100&before=…` → `{messages:[{id, role:'user'|'assistant'|'system', text, senderName|null, at, toolSummary|null}], nextBefore|null}`。`:key` 需要 URL 编码。
+
+### 5.7 T2 端点（身份）
+
+- `POST /api/members/:id/tool-accounts` 请求 `{name, envKey, value}` → 201 `{name, envKey, valueRef}`。处理函数把 `value` 写入 `secret://<id>/tool.<name>`，更新 member.json（经 `ctx.members.update`），返回后 `restartRequired` 由前端按成员状态提示。`PUT .../:name` 请求 `{envKey?, value?}`；`DELETE` 同时删除密钥。保留变量名返回 400 `invalid_member`（`field:'toolAccounts[i].envKey'`）。
+- `GET /api/members/:id/identity` → IdentityEnv.describe 的结果（§6.2）。
+- `POST /api/github/credentials/verify` 请求 `{mode:'pat', token}` 或 `{mode:'app', appId, privateKey, installationId?}` → `{ok:boolean, login?, botLogin?, installations?:[…], error?:{code,message}, stagedRefs:{token?|privateKey?}}`。明文只进入请求体并立即暂存，响应只回引用。
+- `POST /api/github/app-flows`（App Manifest 流程）请求 `{appName, owner:{type:'user'|'org', login?}, memberId?}` → 202 `Flow`（kind `github.app`）。步骤与 `data`：
+  1. `awaiting_user` / `step:'open_manifest'`：`data:{openUrl}`，`openUrl` 是本机的 `GET /github/manifest/:flowId`（该页面自动 POST manifest 到 GitHub；manifest 的 `redirect_url` 指向本机 `/github/callback`，`setup_url` 指向 `/github/installed`，均带一次性 `state`）。
+  2. 用户在 GitHub 确认后浏览器回到 `/github/callback?code=…&state=…`。服务端用 `state` 找到 flow，换取凭证，密钥经 `storeSecret` 暂存，页面显示「已创建，请回到 OCB」。
+  3. `awaiting_user` / `step:'install'`：`data:{installUrl, appSlug, botLogin}`，引导用户选择安装仓库；`GET /github/installed?installation_id=…&state=…` 回调后进入检测。
+  4. `step:'verify'`：检测安装与可访问仓库；`recheck` 可手动触发。
+  5. `done`：`result:{github:{mode:'app', app:{appId, slug, botLogin, installationId, privateKeyRef, clientSecretRef, webhookSecretRef}, gitName, gitEmail}, repositories:[{fullName}]}`，可直接作为成员创建载荷的 `github` 字段。
+- `GET /api/members/:id/github` → `{mode, botLogin|null, installationId|null, tokenValid:boolean|null, checkedAt|null, error|null}`；`GET .../github/installations` → `{installations:[{id, account, repositorySelection:'all'|'selected', repositories:[{fullName}]}]}`。
+- `/github/*` 的 `state` 路由：校验失败返回 400 HTML 页面，不泄漏 flow 信息。
+
+### 5.8 T3 端点（飞书）
+
+- `GET /api/feishu/requirements` → `{scopes:[{scope, reason}], events:[{event, reason}], callbacks:[…], copyText:string}`。`copyText` 是可一键复制的完整权限与事件清单文本。
+- `POST /api/feishu/lark-cli/ensure` → 202 `Flow`（kind `feishu.cli`），`result:{path, version, managed:boolean}`。
+- `POST /api/feishu/setup-flows`（扫码创建机器人，决策 6）请求 `{domain?:'feishu'|'lark', name?:string}` → 202 `Flow`（kind `feishu.setup`）。`step` 序列：
+  1. `cli`：确保 lark-cli 可用（必要时下载或安装）。
+  2. `scan`（`awaiting_user`）：`data:{verificationUrl, qrText|null, userCode|null, expiresAt}`；守护进程运行 `lark-cli config init --new`，从输出取出链接，用户在浏览器里完成创建。
+  3. `permissions`：自动配置权限与事件订阅。成功则直接进入 `verify`；无法自动开启时进入 `awaiting_user` / `step:'permissions'`，`data:{missingScopes:[…], missingEvents:[…], copyText, consoleUrl}`（当前应用的直达链接），前端提示用户复制并配置；flow 在后台每 5 秒检测，也可 `recheck`，配好后自动前进。
+  4. `verify`：连接测试，取 `botOpenId`、`botName`。
+  5. `done`：`result:{appId, domain, appSecretRef, botOpenId, botName, ownerOpenId|null}`。`appSecretRef` 为 `_flow-` 暂存引用。
+- `POST /api/feishu/existing-app/verify` 请求 `{appId, appSecret?, appSecretRef?, domain?}`（二选一；明文只在此请求出现，立即暂存）→ 202 `Flow`（kind `feishu.verify`）：校验凭证 → 检测权限与事件（同 `permissions` 步骤）→ `done`，`result` 同上。
+- `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`），`result:{ok:boolean, missingScopes, missingEvents}`。
+- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null}]}`；成员必须在运行，否则 409 `member_not_running`。
+- `GET /api/members/:id/chats/:chatId/members` → `{members:[{openId, name, avatar|null, isBot:boolean}]}`，用于白名单人员选择器；不在该群 404 `chat_not_found`。
+- `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`，指引用户在飞书里把机器人拉进新群。
+
+### 5.9 T5 端点（迁移）
+
+- `GET /api/migrate/instances` → `{instances:[{name, configDir, hasFeishu, hasGithub, allowlistCount, sessionCount, service:{label, loaded:boolean, running:boolean}|null, imported:boolean}]}`。只读旧目录（`~/.config/opencode-feishu-bridge`、`-lil-k`、`-lil-o`、`-lil-p`）。
+- `POST /api/migrate/preview` 请求 `{names:string[]}` → `{items:[{name, member:{…预览成员载荷，密钥以「将导入」标记，不含明文}, warnings:string[], sessions:{chats:number, threads:number}}]}`。
+- `POST /api/migrate/import` 请求 `{names:string[], start?:boolean}` → 202 `Flow`（kind `migrate.import`），`result:{members:[{id, name}], skipped:[{name, reason}]}`。导入过程只读旧目录，不停止、不修改旧进程。
+- `GET /api/migrate/imports` → `{imports:[{name, memberId, at}]}`。
+- `POST /api/migrate/instances/:name/uninstall-service` → `{ok:true, removed:[…]}`。只在用户点击后调用；开发与测试期间不执行。
+
+### 5.10 各模块错误码登记
+
+各任务在这里追加自己新增的错误码（含 HTTP 状态与含义）。T0 预置：
+
+| error | HTTP | 来源 | 含义 |
+|---|---|---|---|
+| `member_not_running` | 409 | T3 | 成员未运行，无法查询群与人员 |
+| `chat_not_found` | 404 | T3 | 机器人不在该群 |
+| `login_unsupported` | 400 | T1 | 该智能体不支持页面内登录 |
+| `login_timeout` | — | T1 | flow 失败码 |
+| `flow_no_recheck` / `flow_no_input` | 400 | T0 | flow 不支持该操作 |
+
+## 6. 内部模块接口
+
+守护进程把 `DaemonContext`（`src/daemon/context.js`）传给每个模块工厂 `createXxxModule(ctx)`。模块通过 `ctx` 取得 `platform`、`events`、`flows`、`members`、`settings`、`logger`、`layout`，以及其他模块（`ctx.modules.agent` 等，只在运行期调用，不在工厂内调用）。
+
+每个模块返回：
+
+```js
+{ routes, start(), stop(), ...模块专有接口 }   // routes 的键见 §5.2
+```
+
+### 6.1 AgentDriver（T1）
+
+`ctx.modules.agent`：
+
+```js
+{
+  routes, start(), stop(),
+  createDriver(member) → AgentDriver,
+  createBridge({member, driver, transport}) → Promise<{handlers: HubHandlers, stop(): Promise<void>}>,
+  catalog() → Promise<AgentCatalogEntry[]>
+}
+```
+
+`AgentDriver`（`src/agent/driver.js` 有完整 JSDoc）：
+
+| 成员 | 说明 |
+|---|---|
+| `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
+| `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult` |
+| `login({methodId, signal, onInteraction})` | 走 ACP `authenticate`；`onInteraction({url?, code?, message?})` 回调给 flow 展示 |
+| `start(member, {env})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd` |
+| `stop()` | 终止子进程（经 `platform.process.terminate`） |
+| `prompt({sessionKey, text, cwd?, resume?})` | 一轮对话，resolve 时 `{stopReason}`；忙时按「排队，或取消当前回合后重发」处理（决策 4） |
+| `cancel(sessionKey)` | 取消当前回合 |
+| `answerPermission(permissionRequestId, optionId\|null)` | 回答 `session/request_permission`；`null` 表示取消 |
+
+`HubHandlers`（T3 的 hub 回调，由 `createBridge` 返回）：`onMessage(msg)`、`onCardAction(ctx)`。`msg` 的字段沿用现有 `src/feishu.js` 传给 `Bridge.onMessage` 的对象（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`），并增加 `memberId`。
+
+成员会话索引与运行态放 `members/<id>/state.json`，格式由 T1 定义并在本文件追加说明。T1 删除旧后端后，`src/handler.js` 的依赖由 T1 改造；新旧代码不得互相引用对方的启动路径（旧 `src/index.js`、`admin/server.js` 不被 `src/daemon/` 引用）。
+
+### 6.2 IdentityEnv（T2）
+
+`ctx.modules.identity.identity`（`src/identity/identity-env.js`）：
+
+| 方法 | 说明 |
+|---|---|
+| `buildEnv(member)` → `{env, redactions}` | 返回子进程完整环境。基线只包含最小必要变量（`PATH`、`LANG`、`TERM`、`SHELL` 等白名单），不整体复制守护进程环境。注入：`HOME`/`USERPROFILE` → `members/<id>/home`；`XDG_CONFIG_HOME`、`GH_CONFIG_DIR`、`LARKSUITE_CLI_CONFIG_DIR`；飞书 `FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`；GitHub 四路（`GH_TOKEN`、`GIT_AUTHOR_*/GIT_COMMITTER_*`、`GIT_CONFIG_*` 凭证助手、PATH 前置 gh 包装脚本，沿用 `src/github-identity.js`）；工具账号 `envKey=value`；各智能体登录目录白名单透传（数据文件放 `src/identity/`）。`redactions` 是需要从日志里抹掉的明文值。只在启动子进程前解密，不改守护进程自己的环境 |
+| `prepareSandbox(member)` → `{home, created}` | 幂等地建立沙盒目录、lark-cli 配置、白名单符号链接 |
+| `describe(member)` → object | 供 `GET /api/members/:id/identity`：`{home, env:[{key, source:'feishu'|'github'|'tool:<name>'|'sandbox'|'passthrough', secret:boolean}], passthrough:[{path}], github:{mode, botLogin}}`，只含变量名与路径，不含值 |
+| `secrets.get/set/delete(ref)` | 薄封装 `platform.secrets` |
+
+约束：`buildEnv` 对任一密钥读取失败时抛出带 `code`（如 `secret_missing`）的错误，由 supervisor 记入状态；不得静默降级为守护进程自身环境。
+
+### 6.3 FeishuHub（T3）
+
+`ctx.modules.feishuHub.hub`（`src/feishu-hub/hub.js`）：
+
+| 方法 | 说明 |
+|---|---|
+| `connect(member, handlers)` | 为成员建立独立长连接；消息闸门（allowFrom、@我、`visibleToMembers`、去重）在 hub 内完成，通过闸门的消息调 `handlers.onMessage`。重复 connect 先断开旧连接 |
+| `disconnect(memberId)` | 关闭长连接，幂等 |
+| `transport(memberId)` | Bridge 用的发送端：`sendCard sendText patchCard …`，语义同现有 `FeishuTransport` |
+| `status(memberId)` | `{connected, state, error}` |
+| `listChats(memberId)` / `listChatMembers(memberId, chatId)` | §5.8 的数据来源 |
+
+连接成功后，hub 通过 `ctx.members.update(id, {feishu:{botOpenId, botName}})` 回填机器人信息，状态变化通过 `ctx.events.emit('member.status', …)`（supervisor 统一发出，hub 只需维护 `status()`）。
+
+### 6.4 Platform（T0 实现，其他任务只调用）
+
+`createPlatform(opts)`（`src/platform/index.js`）。
+
+| 成员 | darwin | win32 |
+|---|---|---|
+| `ocbHome()` | `OCB_HOME` 或 `~/.ocb` | `OCB_HOME` 或 `%APPDATA%\ocb` |
+| `secrets.set/get/has/delete(ref)` | `security -i`（值经 stdin、base64）/ `find-generic-password -w` / `delete-generic-password`；not found → `get` 返回 null | PowerShell DPAPI：`ConvertFrom-SecureString` 加密，密文文件落 §2 位置 |
+| `process.spawnDetached(cmd, args, {cwd, env, logFile})` → `{pid}` | 新进程组，输出追加到 logFile | `detached`，隐藏窗口 |
+| `process.isAlive(pid)` / `terminate(pid, {graceMs})` | SIGTERM 进程组 → 超时 SIGKILL | `taskkill /T`，超时 `/F` |
+| `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT |
+| `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.ocb.daemon.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`schtasks /Create … /SC ONLOGON /RL LIMITED /F` |
+| `openBrowser(url)` | `open` | `rundll32 url.dll,FileProtocolHandler` |
+
+`autostart.install(o, {dryRun:true})` 只返回计划，不写文件、不执行命令。`exec` 可注入（测试用 mock）。
+
+### 6.5 成员装配顺序（supervisor）
+
+`start(id)`：`identity.prepareSandbox` → `identity.buildEnv` → `agent.createDriver` → `driver.start(member,{env})` → `agent.createBridge({member, driver, transport: hub.transport(id)})` → `hub.connect(member, bridge.handlers)`。任一步失败：按相反顺序回收已完成的步骤，状态置为 `error` 并记录 `{code, message, owner?}`，错误向调用方抛出。`stop(id)` 按相反顺序。同一成员的启停串行化。守护进程启动后在后台拉起所有 `enabled` 成员，单个失败不影响其他成员；退出时先 `stopAll`。
+
+## 7. CLI
+
+`ocb start [--no-open] [--port N]`：已有守护进程（`daemon.json` 的 pid 存活且 `/healthz` 应答）则只打开页面；否则脱离终端启动 `ocb daemon` 并等待就绪（最多 15 秒），再打开浏览器（URL 含新的一次性令牌）。`--no-open` 只打印链接。`ocb open`、`ocb stop`、`ocb status`（未运行退出码 3）、`ocb --version`。`ocb daemon` 是内部命令，前台运行守护进程。`--home <dir>` 覆盖数据目录。
+
+## 8. 依赖与测试约定
+
+- 新增代码不引用旧启动路径（`src/index.js`、`admin/server.js`）。
+- 所有测试使用临时 `OCB_HOME`；测试里密钥存储用内存实现（`test/product/helpers.mjs` 的 `memorySecrets`），只有 `platform.test.mjs` 的 Keychain 往返用临时 service 名真实读写并清理。
+- `npm run test:product` 运行 `test/product/*.test.mjs`。各任务的新测试放进 `test/product/` 并以 `.test.mjs` 结尾即被自动纳入。

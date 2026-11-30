@@ -1,9 +1,9 @@
 {
-  "name": "opencode-feishu-bridge",
+  "name": "ocb",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "飞书机器人桥接本地 opencode serve，支持多会话切换与流式输出",
+  "description": "把本地 coding agent 接入飞书群协作的守护进程与管理页面",
   "engines": {
     "node": ">=20"
   },
@@ -46,10 +46,23 @@
     "down": "bash scripts/down.sh",
     "probe:names": "node scripts/probe-names.mjs",
     "probe:msg": "node scripts/probe-msg.mjs",
-    "probe:prompt": "node scripts/probe-prompt.mjs"
+    "probe:prompt": "node scripts/probe-prompt.mjs",
+    "ocb": "node bin/ocb.js",
+    "test:product": "node --test \"test/product/*.test.mjs\"",
+    "test:product:platform": "node --test test/product/platform.test.mjs"
   },
   "dependencies": {
     "@botiverse/oar": "^0.118.0",
     "@larksuiteoapi/node-sdk": "^1.76.0"
-  }
+  },
+  "bin": {
+    "ocb": "bin/ocb.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "admin/public",
+    "prompts.json",
+    "docs/product"
+  ]
 }
