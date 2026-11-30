@@ -1,0 +1,6 @@
+{
+  "backend": { "type": "oar", "oar": { "runtime": "dsh", "env": { "MY_API_KEY": "FIXTURE-API-KEY", "HOME": "/x" } } },
+  "feishu": { "appId": "cli_fixture_x", "appSecret": "FIXTURE-SECRET-X", "domain": "lark", "allowlist": [], "listen": [], "botOpenId": "" },
+  "opencode": { "defaultDirectory": "/nonexistent/workdir" },
+  "github": { "mode": "app", "appId": "9", "installationId": "9", "privateKeyPath": "missing.pem" }
+}

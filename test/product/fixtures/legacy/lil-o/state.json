@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "chats": {
+    "oc_chat_o1": { "key": "oc_chat_o1", "chatId": "oc_chat_o1", "sessionId": "ses_fixture01", "directory": "{{WORK}}", "agent": "build", "updatedAt": 1760000200000 }
+  }
+}

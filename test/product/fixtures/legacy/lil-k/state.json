@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "chats": {
+    "oc_chat_k1": { "key": "oc_chat_k1", "chatId": "oc_chat_k1", "sessionId": "oar-aaaa1111", "directory": "{{WORK}}", "chatName": "项目群", "updatedAt": 1760000000000 },
+    "root:om_thread_k1": { "key": "root:om_thread_k1", "chatId": "oc_chat_k1", "replyTo": "om_thread_k1", "sessionId": "oar-bbbb2222", "directory": "{{WORK}}", "updatedAt": 1760000100000 },
+    "root:om_thread_k2": { "key": "root:om_thread_k2", "chatId": "oc_chat_k1", "replyTo": "om_thread_k2", "directory": "/nonexistent/dir", "updatedAt": 1750000000000 }
+  },
+  "queue": {}, "inflight": {}, "sessionSeq": { "day": "20260101", "n": 3 }
+}
