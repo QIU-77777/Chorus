@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import { ROUTES, OWNER_MODULE, compileRoute, matchRoute } from '../../src/daemon/routes.js'
 import { startTestDaemon } from './helpers.mjs'
 
+/** 已有真实实现的任务：它们的端点不再是 501 占位，由各自的测试覆盖 */
+const IMPLEMENTED_OWNERS = new Set(['T2'])
+
 const contract = readFileSync(new URL('../../docs/product/contract.md', import.meta.url), 'utf8')
 const table = contract.split('<!-- ENDPOINTS:BEGIN -->')[1].split('<!-- ENDPOINTS:END -->')[0]
 const rows = [...table.matchAll(/^\| (GET|POST|PUT|PATCH|DELETE) \| `([^`]+)` \| (T\d) \| (\w+) \|/gm)].map((m) => ({ method: m[1], path: m[2], owner: m[3], auth: m[4] }))
@@ -35,13 +38,13 @@ test('占位端点返回 501 not_implemented 并带 owner；T0 端点不是 501'
   try {
     for (const r of ROUTES) {
       const path = r.path.replace(/:([A-Za-z]+)/g, (_, n) => (n === 'id' ? 'someone' : n === 'flowId' ? 'flx' : 'x'))
-      if (r.owner === 'T0' || r.auth !== 'session') continue
+      if (r.owner === 'T0' || IMPLEMENTED_OWNERS.has(r.owner) || r.auth !== 'session') continue
       const res = await h.api(r.method, path, r.method === 'GET' || r.method === 'DELETE' ? undefined : {})
       assert.equal(res.status, 501, r.key)
       assert.deepEqual(res.json, { error: 'not_implemented', message: res.json.message, owner: r.owner }, r.key)
     }
     // public / state 路由的占位：无需 Cookie 也走到 501，而不是 401
-    for (const r of ROUTES.filter((x) => x.auth === 'state')) {
+    for (const r of ROUTES.filter((x) => x.auth === 'state' && !IMPLEMENTED_OWNERS.has(x.owner))) {
       const res = await h.raw(r.path)
       assert.equal(res.status, 501, r.key)
       assert.equal((await res.json()).owner, r.owner)

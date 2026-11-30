@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "about": "各 ACP 智能体自己的登录数据白名单，键是官方注册表条目 id。沙盒 HOME 被替换后，智能体读不到真实 ~ 下的登录状态，这里列出需要从真实 HOME 透传进沙盒的项。links 的 path 相对 HOME，目录用符号链接（Windows 用目录联接），文件按 符号链接 → 硬链接 → 复制 的顺序回退。真实路径不存在时跳过。keychain 为 true 表示登录状态存放在系统钥匙串，macOS 上透传 Library/Keychains 让沙盒内的 security 与系统接口找到登录钥匙串。env 是智能体支持的、用环境变量提供登录的变量名，守护进程环境里存在时才透传。confidence：verified 表示已在本机目录或进程里核对；documented 表示来自该智能体官方文档或源码；inferred 表示依据同类产品推断，需要在有该智能体的机器上复核。新增条目时在 evidence 写清依据。",
+  "agents": {
+    "claude-acp": {
+      "links": [{ "path": ".claude", "kind": "dir" }, { "path": ".claude.json", "kind": "file" }],
+      "keychain": true,
+      "env": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN"],
+      "confidence": "documented",
+      "evidence": "Claude Code 的登录在 Linux 与 Windows 是 ~/.claude/.credentials.json，在 macOS 是钥匙串条目 \"Claude Code-credentials\"；全局配置在 ~/.claude.json（本机存在）。不设置 CLAUDE_CONFIG_DIR：设置后钥匙串条目名会追加目录哈希，读不到原登录。"
+    },
+    "codex-acp": {
+      "links": [{ "path": ".codex", "kind": "dir" }],
+      "keychain": true,
+      "env": ["OPENAI_API_KEY", "CODEX_API_KEY"],
+      "confidence": "verified",
+      "evidence": "本机 ~/.codex 存在；Codex 登录写在 $CODEX_HOME/auth.json，默认 CODEX_HOME 为 ~/.codex，凭证存储方式可配置为文件或系统钥匙串。"
+    },
+    "gemini": {
+      "links": [{ "path": ".gemini", "kind": "dir" }],
+      "keychain": false,
+      "env": ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI", "GOOGLE_CLOUD_PROJECT", "GOOGLE_CLOUD_LOCATION"],
+      "confidence": "documented",
+      "evidence": "gemini-cli 源码 packages/core/src/config/storage.ts：全局目录为 ~/.gemini，OAuth 凭证文件名 oauth_creds.json，API 密钥可写在 ~/.gemini/.env。"
+    },
+    "qwen-code": {
+      "links": [{ "path": ".qwen", "kind": "dir" }],
+      "keychain": false,
+      "env": [],
+      "confidence": "documented",
+      "evidence": "qwen-code 源码 packages/core/src/qwen/sharedTokenManager.ts：QWEN_DIR=.qwen，凭证文件 oauth_creds.json。"
+    },
+    "kimi": {
+      "links": [{ "path": ".kimi", "kind": "dir" }],
+      "keychain": false,
+      "env": [],
+      "confidence": "documented",
+      "evidence": "Kimi Code CLI 文档 Data Locations：所有运行数据在 ~/.kimi（可由 KIMI_SHARE_DIR 覆盖），其中 credentials/ 保存登录凭证。"
+    },
+    "kimi-code": {
+      "links": [{ "path": ".kimi-code", "kind": "dir" }],
+      "keychain": false,
+      "env": [],
+      "confidence": "verified",
+      "evidence": "本机 ~/.kimi-code 存在，含 config.toml、sessions、device_id 等运行数据。"
+    },
+    "grok-build": {
+      "links": [{ "path": ".grok", "kind": "dir" }],
+      "keychain": false,
+      "env": ["GROK_DEPLOYMENT_KEY", "XAI_API_KEY"],
+      "confidence": "documented",
+      "evidence": "xai-org/grok-build 文档 02-authentication.md：grok login 把凭证写入 ~/.grok/auth.json，GROK_HOME 可改位置；GROK_DEPLOYMENT_KEY 优先于文件。"
+    },
+    "pi-acp": {
+      "links": [{ "path": ".pi/agent", "kind": "dir" }],
+      "keychain": false,
+      "env": [],
+      "confidence": "verified",
+      "evidence": "本机 ~/.pi/agent/auth.json 存在；pi 的登录与模型配置都在 ~/.pi/agent。"
+    },
+    "opencode": {
+      "links": [{ "path": ".local/share/opencode/auth.json", "kind": "file" }, { "path": ".config/opencode", "kind": "dir" }],
+      "keychain": false,
+      "env": [],
+      "confidence": "verified",
+      "evidence": "本机 ~/.local/share/opencode/auth.json 存在，配置在 ~/.config/opencode。同目录的 opencode.db 保存会话，不透传，避免多个成员共用同一份会话库。"
+    },
+    "cursor": {
+      "links": [{ "path": ".cursor", "kind": "dir" }],
+      "keychain": true,
+      "env": ["CURSOR_API_KEY"],
+      "confidence": "documented",
+      "evidence": "Cursor CLI 文档 Configuration：全局配置 ~/.cursor/cli-config.json（Windows 为 %USERPROFILE%\\.cursor）；Authentication：浏览器登录结果保存在系统凭证库，CURSOR_API_KEY 可替代登录。"
+    },
+    "codebuddy-code": {
+      "links": [{ "path": ".codebuddy", "kind": "dir" }],
+      "keychain": true,
+      "env": [],
+      "confidence": "inferred",
+      "evidence": "本机 ~/.codebuddy 存在（settings.json、diagnostics、logs），但未找到凭证位置的官方说明；与同类 CLI 一样按配置目录加系统钥匙串处理。"
+    },
+    "devin": {
+      "links": [
+        { "path": ".local/share/devin", "kind": "dir", "os": ["darwin"] },
+        { "path": ".config/devin", "kind": "dir", "os": ["darwin"] }
+      ],
+      "keychain": false,
+      "env": [],
+      "confidence": "verified",
+      "evidence": "本机 ~/.local/share/devin/credentials.toml 与 ~/.config/devin/config.json 存在。Windows 上的位置未核对，暂不透传。"
+    },
+    "github-copilot-cli": {
+      "links": [{ "path": ".copilot", "kind": "dir" }],
+      "keychain": true,
+      "env": ["COPILOT_GITHUB_TOKEN"],
+      "confidence": "documented",
+      "evidence": "本机 ~/.copilot/config.json 存在；Copilot CLI 把 OAuth 令牌存入系统凭证库，不可用时写入该目录的 config.json。不透传 GH_TOKEN 与 GITHUB_TOKEN，它们归 GitHub 身份层管理。"
+    },
+    "cline": {
+      "links": [{ "path": ".cline", "kind": "dir" }],
+      "keychain": false,
+      "env": [],
+      "confidence": "inferred",
+      "evidence": "本机 ~/.cline 存在（apps、data、tasks）；Cline 的密钥文件位于 data 子目录，依据目录结构推断。"
+    },
+    "amp-acp": {
+      "links": [{ "path": ".local/share/amp", "kind": "dir" }],
+      "keychain": false,
+      "env": ["AMP_API_KEY"],
+      "confidence": "inferred",
+      "evidence": "Amp CLI 按 XDG 数据目录保存 secrets.json；AMP_API_KEY 可替代登录。依据 Amp 手册，需在装有 Amp 的机器上复核。"
+    },
+    "auggie": {
+      "links": [{ "path": ".augment", "kind": "dir" }],
+      "keychain": false,
+      "env": ["AUGMENT_SESSION_AUTH"],
+      "confidence": "inferred",
+      "evidence": "Auggie 登录后把会话写入 ~/.augment/session.json；AUGMENT_SESSION_AUTH 可替代登录。依据 Augment 文档，需在装有 Auggie 的机器上复核。"
+    },
+    "goose": {
+      "links": [{ "path": ".config/goose", "kind": "dir", "os": ["darwin"] }],
+      "keychain": true,
+      "env": [],
+      "confidence": "inferred",
+      "evidence": "Goose 的提供方密钥默认存入系统钥匙串，配置在 ~/.config/goose。Windows 配置目录未核对，暂不透传。"
+    },
+    "mistral-vibe": {
+      "links": [{ "path": ".vibe", "kind": "dir" }],
+      "keychain": false,
+      "env": ["MISTRAL_API_KEY"],
+      "confidence": "inferred",
+      "evidence": "Mistral Vibe 的配置与密钥保存在 ~/.vibe（含 .env）。依据项目文档，需在装有 Vibe 的机器上复核。"
+    },
+    "factory-droid": {
+      "links": [{ "path": ".factory", "kind": "dir" }],
+      "keychain": false,
+      "env": ["FACTORY_API_KEY"],
+      "confidence": "inferred",
+      "evidence": "Factory droid 的配置与登录在 ~/.factory，FACTORY_API_KEY 可替代登录。依据官方文档，需在装有 droid 的机器上复核。"
+    }
+  }
+}
