@@ -7,6 +7,7 @@ import { startTestDaemon } from './helpers.mjs'
 import { createAgentModule } from '../../src/agent/index.js'
 import { AgentCatalog } from '../../src/agent/catalog.js'
 import { RegistryStore } from '../../src/agent/registry.js'
+import * as cards from '../../src/cards.js'
 
 export const FAKE_AGENT = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-acp-agent.mjs')
 
@@ -53,6 +54,10 @@ export function fakeHub() {
   const connections = new Map()
   const out = { cards: [], patches: [], texts: [], seq: 0 }
   const transport = {
+    workspace: 'feishu',
+    label: '飞书',
+    cards,
+    nameOf: () => '',
     sendCard: async (chatId, card, o = {}) => {
       const id = `card-${++out.seq}`
       out.cards.push({ id, chatId, card, replyTo: o.replyTo || null })

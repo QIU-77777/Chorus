@@ -197,7 +197,16 @@ export const coreHandlers = {
 
   'DELETE /api/members/:id': async (req, ctx) => {
     ctx.members.require(req.params.id)
+    const member = ctx.members.require(req.params.id)
     await ctx.supervisor.stop(req.params.id)
+    // 先摘除沙盒里指向真实登录目录的透传链接，再递归删除成员目录：
+    // Windows 上递归删除会沿目录联接进入真实目录，把用户自己的登录凭据删掉
+    try {
+      ctx.modules.identity.identity.teardownSandbox?.(member)
+    } catch (err) {
+      ctx.logger.warn(`摘除成员 ${member.id} 沙盒链接失败：${err.message}`)
+      throw new ApiError(500, 'teardown_failed', `无法安全清理成员沙盒，已取消删除：${err.message}`)
+    }
     await ctx.members.remove(req.params.id)
     ctx.supervisor.runs.delete(req.params.id)
     return { ok: true }

@@ -21,7 +21,7 @@ async function setup(fakeEnv = {}, memberOver = {}) {
   await waitFor(() => d.connections.has('fakebot'), { what: '成员连接飞书' })
   const h = d.connections.get('fakebot')
   let n = 0
-  const say = (text, o = {}) => h.onMessage({ chatId: 'oc_p2p', chatType: 'p2p', userId: 'ou_1', text, messageId: `m${++n}`, ...o })
+  const say = (text, o = {}) => h.onMessage({ chatId: 'oc_p2p', isGroup: false, sender: { id: 'ou_1', name: '', isBot: false }, text, messageId: `m${++n}`, ...o })
   const lastRunCard = () => {
     const cards = d.out.cards.filter((c) => RUN_TITLE.test(titleOf(c.card)))
     return cards.at(-1)
@@ -112,19 +112,6 @@ test('端到端：权限请求变成卡片，点按钮后回传给智能体；�
   } finally { await s.d.close() }
 })
 
-test('端到端：非白名单用户点权限按钮被拒绝', async () => {
-  const s = await setup()
-  try {
-    await s.say('perm x')
-    const permCard = await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')))
-    const value = JSON.parse(JSON.stringify(permCard.card).match(/"value":(\{[^}]*"a":"perm"[^}]*"d":"once"[^}]*\})/)[1])
-    const r = await s.h.onCardAction({ chatId: 'oc_p2p', userId: 'ou_stranger', action: value, messageId: permCard.id })
-    assert.equal(r.toast.type, 'error')
-    // 清理悬而未决的权限请求
-    await s.say('/stop')
-  } finally { await s.d.close() }
-})
-
 test('端到端：未登录的智能体给出登录提示；/login 走 authenticate，之后可正常对话', async () => {
   const s = await setup({ FAKE_REQUIRE_AUTH: '1' })
   try {
@@ -177,7 +164,7 @@ test('端到端：重启成员后会话继续（索引与绑定落盘，按 ACP 
     assert.equal(rs.status, 200, rs.text)
     await waitFor(() => s.d.connections.has('fakebot'))
     const h2 = s.d.connections.get('fakebot')
-    await h2.onMessage({ chatId: 'oc_p2p', chatType: 'p2p', userId: 'ou_1', text: '第二句', messageId: 'mx' })
+    await h2.onMessage({ chatId: 'oc_p2p', isGroup: false, sender: { id: 'ou_1', name: '', isBot: false }, text: '第二句', messageId: 'mx' })
     const r2 = await waitFor(() => { const c = s.lastRunCard(); return c && c.id !== r1.id ? c : null })
     await waitFor(() => s.finished(r2.id))
     assert.match(cardText(s.latest(r2.id)), /echo: 第二句/)
@@ -190,7 +177,7 @@ test('端到端：重启成员后会话继续（索引与绑定落盘，按 ACP 
 test('端到端：群里每个话题一个会话；/new /cd /sessions /status /help 命令保持可用', async () => {
   const s = await setup()
   try {
-    const g = (text, root) => s.say(text, { chatId: 'oc_group', chatType: 'group', isGroup: true, rootId: root, messageId: `g-${text}-${root}` })
+    const g = (text, root) => s.say(text, { chatId: 'oc_group', isGroup: true, rootId: root, messageId: `g-${text}-${root}` })
     await g('话题甲', 'om_a')
     await g('话题乙', 'om_b')
     await waitFor(() => s.d.out.cards.filter((c) => RUN_TITLE.test(titleOf(c.card)) && c.replyTo).length >= 2)

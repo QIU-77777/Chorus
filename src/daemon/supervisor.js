@@ -81,14 +81,16 @@ export class MemberSupervisor {
         await modules.feishuHub.hub.connect(member, r.bridge.handlers)
       } catch (err) {
         await this.#teardown(id)
+        // 只认小写蛇形的业务错误码（secret_missing、bot_identity_unknown…）；ENOENT 这类系统错误码归入 start_failed，
+        // 否则页面状态判断会被 Node 的内部码污染
         const e = {
-          code: err instanceof ApiError ? err.code : 'start_failed',
+          code: typeof err?.code === 'string' && /^[a-z][a-z0-9_]*$/.test(err.code) ? err.code : 'start_failed',
           message: err?.message || String(err),
           ...(err?.owner ? { owner: err.owner } : {}),
         }
         this.#set(id, 'error', e)
         ctx.logger.warn(`成员 ${id} 启动失败: ${e.message}`)
-        throw err instanceof ApiError ? err : new ApiError(500, 'start_failed', e.message)
+        throw err instanceof ApiError ? err : new ApiError(e.code === 'start_failed' ? 500 : 409, e.code, e.message)
       }
       this.#set(id, 'running')
       return this.status(id)
