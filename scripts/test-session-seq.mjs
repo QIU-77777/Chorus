@@ -18,6 +18,15 @@ const REPO = fileURLToPath(new URL('..', import.meta.url))
 const { Store } = await import(`${REPO}src/store.js`)
 const { Bridge, dayStamp } = await import(`${REPO}src/handler.js`)
 
+/** 读盘失败时返回空对象，让断言给出可读的失败而不是抛出 */
+function readJson(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'))
+  } catch {
+    return {}
+  }
+}
+
 let pass = 0
 let fail = 0
 function ok(cond, name, extra = '') {
@@ -56,7 +65,7 @@ const root = mkdtempSync(join(tmpdir(), 'ocb-seq-'))
   st.nextSessionSeq('20261109')
   // 不等防抖定时器，直接读盘：占号必须当场落盘，否则这中间进程被杀，
   // 重启会把同一个号再发一次，撞上已建成的同名会话
-  const onDisk = JSON.parse(readFileSync(path, 'utf8'))
+  const onDisk = readJson(path)
   ok(onDisk.sessionSeq?.day === '20261109' && onDisk.sessionSeq?.n === 2, '占号后立即落盘', JSON.stringify(onDisk.sessionSeq))
 
   const st2 = new Store(path)
@@ -87,7 +96,7 @@ function makeBridge(store, behavior = {}) {
   const b = new Bridge({
     oc,
     store,
-    config: { behavior, feishu: {}, opencode: {} },
+    config: { behavior, feishu: {}, agent: {} },
     transport: {},
     logger: quiet,
   })
@@ -132,12 +141,12 @@ function makeBridge(store, behavior = {}) {
       return { id: `ses_${created.length}`, title, location: { directory: '/tmp' } }
     },
   }
-  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, opencode: {} }, transport: {}, logger: quiet })
+  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, agent: {} }, transport: {}, logger: quiet })
   const mk = (k) => ({ key: `root:${k}`, chatId: 'oc_1', replyTo: k })
   await Promise.all([b.createAndBind(mk('om_a'), '/tmp'), b.createAndBind(mk('om_b'), '/tmp')])
   const nums = created.map((t) => Number(t.match(/新建会话(\d+)$/)[1])).sort((x, y) => x - y)
   ok(nums[0] === 1 && nums[1] === 2, '创建请求重叠时号仍然是 1、2', created.join(' | '))
-  const onDisk = JSON.parse(readFileSync(path, 'utf8'))
+  const onDisk = readJson(path)
   ok(onDisk.sessionSeq?.n === 2, '落盘计数器记到 2', JSON.stringify(onDisk.sessionSeq))
 }
 
@@ -174,7 +183,7 @@ function makeBridge(store, behavior = {}) {
       return { id: 'ses_ok', title, location: { directory: '/tmp' } }
     },
   }
-  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, opencode: {} }, transport: {}, logger: quiet })
+  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, agent: {} }, transport: {}, logger: quiet })
   const ctx = { key: 'root:om_1', chatId: 'oc_1', replyTo: 'om_1' }
   let threw = false
   try {

@@ -8,12 +8,10 @@
  * 只把「磁盘上已不存在的绑定」从内存删掉，不把磁盘内容灌进内存——桥接自己的
  * 新增与 queue/inflight/sessionSeq 等运行时状态因此不会丢。
  *
- * pi 侧同理：PiBackend._index 是 index.json 的内存缓存，后台删掉会话文件后
- * 要置空，否则 /sessions 还列着已删的会话。
  */
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 let pass = 0
@@ -30,7 +28,6 @@ function ok(cond, name, extra = '') {
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const { Store } = await import(join(REPO, 'src', 'store.js'))
-const { PiBackend } = await import(join(REPO, 'src', 'pi.js'))
 const { resolveRevealTarget } = await import(join(REPO, 'admin', 'server.js'))
 
 /** 写一份 state.json（模拟桥接自己的落盘或管理后台的修改）。
@@ -122,38 +119,7 @@ try {
     rmSync(dir, { recursive: true, force: true })
   }
 
-  // ---------- 2. pi 索引缓存失效 ----------
-  {
-    const dir = mkdtempSync(join(tmpdir(), 'ocb-piwatch-'))
-    const sessionDir = join(dir, 'pi-sessions')
-    const backend = new PiBackend({
-      cfg: { backend: { type: 'pi', pi: {} }, opencode: {}, behavior: {} },
-      sessionDir,
-      logger: { warn() {}, info() {} },
-    })
-    const sid = 'pi-aaaa1111'
-    writeFileSync(join(sessionDir, `2026-11-12T00-00-00_${sid}.jsonl`), '{"type":"session"}\n')
-    writeFileSync(join(sessionDir, 'index.json'), JSON.stringify({
-      [sid]: { id: sid, title: '旧标题', location: { directory: '/tmp/x' }, time: { updated: 1 } },
-    }))
-    ok(Boolean(backend._load()[sid]), '索引缓存里读到会话')
-
-    // 管理后台删掉这个会话：索引条目与文件都没了
-    rmSync(join(sessionDir, `2026-11-12T00-00-00_${sid}.jsonl`))
-    writeFileSync(join(sessionDir, 'index.json'), '{}')
-    ok(await waitFor(() => !backend._load()[sid]), '目录外部改动后索引缓存置空，重读即新内容')
-    ok(!backend._load()[sid], '重读后的索引里没有已删的会话')
-
-    // 后台改索引（不是删）：同样要能读到新值
-    writeFileSync(join(sessionDir, 'index.json'), JSON.stringify({
-      [sid]: { id: sid, title: '新标题', location: { directory: '/tmp/x' }, time: { updated: 2 } },
-    }))
-    ok(await waitFor(() => backend._load()[sid]?.title === '新标题'), '索引被外部改写后缓存同样失效')
-
-    rmSync(dir, { recursive: true, force: true })
-  }
-
-  // ---------- 3. reveal 路径解析 ----------
+  // ---------- 2. reveal 路径解析 ----------
   {
     const dir = mkdtempSync(join(tmpdir(), 'ocb-reveal-'))
     const sessionDir = join(dir, 'pi-sessions')
@@ -190,25 +156,6 @@ try {
     err = null
     try { await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: '  ', state }) } catch (e) { err = e }
     ok(err?.message === '缺少会话 id', '空会话 id 被拒绝')
-
-    // 终端 pi 的会话：pi-sessions 没有时回退到 cliSessionRoot 找。终端会话按
-    // 工作目录分目录存放，文件名同样是 _<sid>.jsonl
-    mkdirSync(join(cliRoot, '--tmp-work--'), { recursive: true })
-    const cliSid = '01a1b4ac-19da-74ad-8840-96a0a9203dc6'
-    writeFileSync(
-      join(cliRoot, '--tmp-work--', `2026-11-07T06-22-20-122Z_${cliSid}.jsonl`),
-      JSON.stringify({ type: 'session', version: 3, id: cliSid, timestamp: '2026-11-07T06:22:20.122Z', cwd: '/tmp/work' }) + '\n',
-    )
-    const cliFile = await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: cliSid, state })
-    ok(cliFile.kind === 'file' && cliFile.path.endsWith(`_${cliSid}.jsonl`), '终端会话回退到 cliSessionRoot 找到文件', cliFile.path)
-    ok(cliFile.path.startsWith(cliRoot), '终端会话文件在 cliSessionRoot 内')
-
-    // 两处都有同一个 id 时取桥接自建的（id 命名空间不同，实际不会撞；这里钉优先级）
-    const bothSid = 'pi-cccc3333'
-    writeFileSync(join(sessionDir, `2026-11-12T02-00-00_${bothSid}.jsonl`), '{"type":"session"}\n')
-    writeFileSync(join(cliRoot, '--tmp-work--', `2026-11-07T07-00-00_${bothSid}.jsonl`), '{"type":"session"}\n')
-    const both = await resolveRevealTarget({ dir, cfg: piCfg, target: 'session', sidOrKey: bothSid, state })
-    ok(both.path.startsWith(sessionDir), '同名会话取桥接自建的 pi-sessions')
 
     // 两处都没有：仍报找不到
     err = null

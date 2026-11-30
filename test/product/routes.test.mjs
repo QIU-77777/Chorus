@@ -30,12 +30,15 @@ test('每个非 T0 模块的占位 routes 覆盖契约里它负责的全部端�
   } finally { await h.close() }
 })
 
+/** 负责任务已经交付真实实现的端点不再是 501 占位；任务合入后在这里登记 */
+const IMPLEMENTED = new Set(['T1'])
+
 test('占位端点返回 501 not_implemented 并带 owner；T0 端点不是 501', async () => {
   const h = await startTestDaemon()
   try {
     for (const r of ROUTES) {
       const path = r.path.replace(/:([A-Za-z]+)/g, (_, n) => (n === 'id' ? 'someone' : n === 'flowId' ? 'flx' : 'x'))
-      if (r.owner === 'T0' || r.auth !== 'session') continue
+      if (r.owner === 'T0' || IMPLEMENTED.has(r.owner) || r.auth !== 'session') continue
       const res = await h.api(r.method, path, r.method === 'GET' || r.method === 'DELETE' ? undefined : {})
       assert.equal(res.status, 501, r.key)
       assert.deepEqual(res.json, { error: 'not_implemented', message: res.json.message, owner: r.owner }, r.key)

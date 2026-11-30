@@ -1,29 +1,12 @@
 /**
- * 本地 coding agent 扫描。
- *
- * 配置流程的第一步：把本机装了哪些受支持的 coding agent 扫出来，用户在页面里
- * 只做选择，不用猜有没有装、装在哪。后端清单因此不再是写死的两个单选项，
- * 而是带可用性、版本与解析路径的数据。
- *
- * oar 是第三类：它自己不是 harness，是一套接口驱动多个 harness。扫它不跑版本
- * 命令，而是问 OAR 的注册表里哪些运行时在本机装着呢（复用 oar-runtimes.js 的
- * 探测），把已安装数量带进选项标签，用户选之前就知道能选到什么。
- *
- * 探测各自复用既有实现，不写第二套：
- *   - opencode：src/which-opencode.js 的 resolveOpencode——桌面版 OpenCode.app
- *     自带的 CLI 优先（与桌面版共用一个数据库），PATH 兜底；
- *   - pi：admin/instances.js 的 resolveBin 覆盖常见用户 bin 目录，PATH 扫描
- *     兜底。两者合起来才覆盖「装在任意位置」的真实情况。
- *
- * 版本号起一次 `--version` 拿，5 秒超时；拿不到版本不改变可用性判定——
- * 能跑但报不出版本的 CLI 仍然是能跑的。
+ * 旧管理页的本地命令行扫描（整体由新管理页替换前的过渡实现）。
+ * 只扫 opencode 与 pi 两个命令行是否在本机；执行层改由 ACP 驱动后，
+ * 桥接不再与它们直接对话，这里仅供旧页面显示。
  */
 import { spawn } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { resolveOpencode, SOURCE_LABEL } from '../src/which-opencode.js'
 import { resolveBin, USER_BIN_DIRS } from './instances.js'
-import { probeOarRuntimes } from './oar-runtimes.js'
 
 /** 受支持的后端。顺序即页面选项顺序 */
 const SCANNERS = {
@@ -32,9 +15,8 @@ const SCANNERS = {
 }
 
 const BACKEND_META = {
-  opencode: { summary: '常驻 serve，流式输出' },
-  pi: { summary: '长驻 RPC 进程，流式输出，支持 steer' },
-  oar: { summary: '一套接口驱动多个编码 agent 运行时' },
+  opencode: { summary: 'opencode 命令行' },
+  pi: { summary: 'pi 命令行' },
 }
 
 /** 起一次 `bin --version`，超时或失败返回空串 */
@@ -91,25 +73,11 @@ function whichOnPath(name, env = process.env) {
 }
 
 async function scanOpencode() {
-  const hit = resolveOpencode()
-  if (!hit) {
-    return {
-      type: 'opencode',
-      available: false,
-      bin: '',
-      version: '',
-      detail: '',
-      reason: '本机没有 opencode：桌面版 OpenCode.app 自带的 CLI 和 PATH 里都没有。装上桌面版，或在启动环境里给出 CLI 路径',
-    }
+  const bin = resolveBin('opencode') || whichOnPath('opencode')
+  if (!bin) {
+    return { type: 'opencode', available: false, bin: '', version: '', detail: '', reason: '本机没有 opencode：PATH 与常见用户 bin 目录都没有' }
   }
-  return {
-    type: 'opencode',
-    available: true,
-    bin: hit.bin,
-    version: hit.version || (await versionOf(hit.bin)),
-    detail: SOURCE_LABEL[hit.source] || hit.source,
-    reason: '',
-  }
+  return { type: 'opencode', available: true, bin, version: await versionOf(bin), detail: 'PATH 或常见用户 bin 目录', reason: '' }
 }
 
 async function scanPi() {
@@ -136,40 +104,6 @@ async function scanPi() {
 }
 
 /**
- * oar 后端：问 OAR 的注册表里哪些运行时本机装着。
- *
- * 不跑版本命令——那要一个个起进程；探测已经做过一次（orient 一次快照问遍），
- * 这里只把结果换算成选项要的形状：有任何一个已安装就算可用，版本字段放已安装
- * 数量，让用户选之前就知道能选到什么。
- */
-async function scanOar() {
-  let installed = 0
-  let total = 0
-  let detail = ''
-  try {
-    const probe = await probeOarRuntimes()
-    total = (probe.runtimes || []).length
-    installed = (probe.runtimes || []).filter((r) => r.installed).length
-    detail = installed
-      ? `已安装 ${installed} 个：${(probe.runtimes || [])
-          .filter((r) => r.installed)
-          .map((r) => r.name || r.id)
-          .join('、')}`
-      : '本机还没有已安装的运行时，选 opencode 或 pi'
-  } catch (err) {
-    return {
-      type: 'oar',
-      available: false,
-      bin: '',
-      version: '',
-      detail: '',
-      reason: `OAR 探测失败：${err?.message || err}。装好任一 harness 后再选`,
-    }
-  }
-  return { type: 'oar', available: installed > 0, bin: '', version: String(installed), detail, reason: '' }
-}
-
-/**
  * 扫本机受支持的 coding agent。页面打开配置页与新建弹窗时调用。
  * 代价是两次 `--version`（各自 5 秒超时），通常一秒内完成。
  *
@@ -180,6 +114,5 @@ export async function scanBackends() {
   for (const type of Object.keys(SCANNERS)) {
     out.push({ ...BACKEND_META[type], ...(await SCANNERS[type]()) })
   }
-  out.push({ ...BACKEND_META.oar, ...(await scanOar()) })
   return out
 }

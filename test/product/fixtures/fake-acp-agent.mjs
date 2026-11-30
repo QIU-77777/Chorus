@@ -1,0 +1,213 @@
+#!/usr/bin/env node
+/**
+ * 假 ACP 智能体：用官方 SDK 说 ACP 协议，行为由环境变量与提示词里的关键字控制。
+ *
+ * 环境变量
+ *   FAKE_STATE_DIR      会话持久化目录（跨进程重启时 loadSession / resumeSession 靠它）
+ *   FAKE_REQUIRE_AUTH   =1：未认证时 session/new 返回 AUTH_REQUIRED；认证状态存在 FAKE_AUTH_FILE（缺省 FAKE_STATE_DIR/authed）
+ *   FAKE_AUTH           agent（默认，authMethods 为 agent 类型）| terminal（终端类型）| none
+ *   FAKE_RESUME         =1：声明 sessionCapabilities.resume；否则只声明 loadSession
+ *   FAKE_BANNER         =1：启动时往 stdout 打印一行非 JSON 横幅
+ *   FAKE_LOG            把收到的关键请求以 JSON 行追加到这个文件（测试断言用）
+ * 提示词关键字
+ *   slow     分 20 块慢速输出，期间响应 session/cancel
+ *   tool     先发 tool_call，再发 tool_call_update(completed)
+ *   perm     发 session/request_permission，按用户选择继续或拒绝
+ *   crash    直接以退出码 7 退出
+ *   error    prompt 返回内部错误
+ *   mcp      回复 session/new 时收到的 mcpServers（JSON）
+ *   model    回复当前模型
+ *   其他     回复 "echo: <原文>"，分两块流式输出
+ */
+import { Readable, Writable } from 'node:stream'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import * as acp from '@agentclientprotocol/sdk'
+
+const stateDir = process.env.FAKE_STATE_DIR || ''
+const requireAuth = process.env.FAKE_REQUIRE_AUTH === '1'
+const authMode = process.env.FAKE_AUTH || 'agent'
+const log = (o) => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + '\n')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+if (process.env.FAKE_BANNER === '1') process.stdout.write('fake-acp-agent starting up (not json)\n')
+
+// 登录状态独立于会话目录：真实智能体的登录目录由所有成员共享，会话目录按成员隔离
+const authedFile = process.env.FAKE_AUTH_FILE || (stateDir && join(stateDir, 'authed'))
+const isAuthed = () => !requireAuth || (authedFile && existsSync(authedFile))
+const sessFile = (id) => join(stateDir, `session-${id}.json`)
+const MODELS = [
+  { value: 'fake-small', name: 'Fake Small' },
+  { value: 'fake-large', name: 'Fake Large' },
+]
+
+class FakeAgent {
+  constructor(conn) {
+    this.conn = conn
+    this.sessions = new Map()
+    this.seq = 0
+  }
+
+  async initialize() {
+    const authMethods =
+      authMode === 'none'
+        ? []
+        : authMode === 'terminal'
+          ? [{ id: 'fake-terminal', name: '终端登录', type: 'terminal', args: ['--login'], env: {} }]
+          : [{ id: 'fake-login', name: '假登录' }]
+    return {
+      protocolVersion: acp.PROTOCOL_VERSION,
+      agentInfo: { name: 'fake-acp-agent', title: 'Fake Agent', version: '9.9.9' },
+      agentCapabilities: {
+        loadSession: true,
+        mcpCapabilities: { http: process.env.FAKE_HTTP_MCP === '1' },
+        sessionCapabilities: { ...(process.env.FAKE_RESUME === '1' ? { resume: {} } : {}), delete: {} },
+      },
+      authMethods,
+    }
+  }
+
+  async authenticate({ methodId }) {
+    log({ m: 'authenticate', methodId })
+    if (authedFile) {
+      mkdirSync(dirname(authedFile), { recursive: true })
+      writeFileSync(authedFile, '1')
+    }
+    return {}
+  }
+
+  #open(id, params) {
+    const s = { id, cwd: params.cwd, model: 'fake-small', cancelled: false, mcpServers: params.mcpServers || [] }
+    this.sessions.set(id, s)
+    if (stateDir) {
+      mkdirSync(stateDir, { recursive: true })
+      writeFileSync(sessFile(id), JSON.stringify({ id, cwd: params.cwd }))
+    }
+    return s
+  }
+
+  #configOptions(s) {
+    return [{ id: 'model', name: '模型', category: 'model', type: 'select', currentValue: s.model, options: MODELS }]
+  }
+
+  async newSession(params) {
+    if (!isAuthed()) throw acp.RequestError.authRequired()
+    const id = `fake-${process.pid}-${++this.seq}`
+    const s = this.#open(id, params)
+    log({ m: 'newSession', cwd: params.cwd, mcpServers: params.mcpServers })
+    return { sessionId: id, configOptions: this.#configOptions(s) }
+  }
+
+  async #restore(params, replay) {
+    if (!isAuthed()) throw acp.RequestError.authRequired()
+    if (!stateDir || !existsSync(sessFile(params.sessionId))) throw acp.RequestError.resourceNotFound(params.sessionId)
+    const s = this.#open(params.sessionId, params)
+    if (replay) {
+      // load 会把历史重放给客户端；客户端必须把它当作旧内容丢弃
+      await this.conn.sessionUpdate({ sessionId: s.id, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: 'REPLAYED-USER' } } })
+      await this.conn.sessionUpdate({ sessionId: s.id, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'REPLAYED-AGENT' } } })
+    }
+    return s
+  }
+
+  async loadSession(params) {
+    log({ m: 'loadSession', sessionId: params.sessionId })
+    const s = await this.#restore(params, true)
+    return { configOptions: this.#configOptions(s) }
+  }
+
+  async resumeSession(params) {
+    log({ m: 'resumeSession', sessionId: params.sessionId })
+    const s = await this.#restore(params, false)
+    return { configOptions: this.#configOptions(s) }
+  }
+
+  async setSessionConfigOption({ sessionId, configId, value }) {
+    const s = this.sessions.get(sessionId)
+    if (s && configId === 'model') s.model = value
+    log({ m: 'setConfigOption', configId, value })
+    return { configOptions: s ? this.#configOptions(s) : [] }
+  }
+
+  async deleteSession({ sessionId }) {
+    this.sessions.delete(sessionId)
+    return {}
+  }
+
+  async cancel({ sessionId }) {
+    const s = this.sessions.get(sessionId)
+    if (s) s.cancelled = true
+    log({ m: 'cancel', sessionId })
+  }
+
+  #say(sessionId, text, kind = 'agent_message_chunk', messageId) {
+    return this.conn.sessionUpdate({ sessionId, update: { sessionUpdate: kind, content: { type: 'text', text }, ...(messageId ? { messageId } : {}) } })
+  }
+
+  async prompt({ sessionId, prompt }) {
+    const s = this.sessions.get(sessionId)
+    if (!s) throw acp.RequestError.resourceNotFound(sessionId)
+    s.cancelled = false
+    const text = prompt.map((b) => (b.type === 'text' ? b.text : '')).join('')
+    log({ m: 'prompt', text })
+    const usage = { totalTokens: 15, inputTokens: 10, outputTokens: 5 }
+
+    if (text.includes('crash')) process.exit(7)
+    if (text.includes('error')) throw acp.RequestError.internalError(undefined, '假智能体内部错误')
+
+    if (text.includes('slow')) {
+      await this.#say(sessionId, '开始慢速输出。', 'agent_thought_chunk')
+      for (let i = 0; i < 20; i++) {
+        if (s.cancelled) return { stopReason: 'cancelled' }
+        await this.#say(sessionId, `块${i} `)
+        await sleep(60)
+      }
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('tool')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 't1', title: '运行 ls', kind: 'execute', status: 'in_progress', rawInput: { command: 'ls -la' } },
+      })
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'file-a\nfile-b' } }] },
+      })
+      await this.#say(sessionId, '工具已执行完毕。')
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('perm')) {
+      const r = await this.conn.requestPermission({
+        sessionId,
+        toolCall: { toolCallId: 't2', title: '写入 /tmp/x', kind: 'edit', locations: [{ path: '/tmp/x' }], rawInput: { command: 'echo hi > /tmp/x' } },
+        options: [
+          { optionId: 'allow-once', name: '允许一次', kind: 'allow_once' },
+          { optionId: 'allow-always', name: '总是允许', kind: 'allow_always' },
+          { optionId: 'reject-once', name: '拒绝', kind: 'reject_once' },
+        ],
+      })
+      if (r.outcome.outcome === 'cancelled') return { stopReason: 'cancelled' }
+      await this.#say(sessionId, r.outcome.optionId.startsWith('allow') ? `已授权:${r.outcome.optionId}` : `被拒绝:${r.outcome.optionId}`)
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('mcp')) {
+      await this.#say(sessionId, JSON.stringify(s.mcpServers))
+      return { stopReason: 'end_turn' }
+    }
+    if (text.includes('model')) {
+      await this.#say(sessionId, `model=${s.model}`)
+      return { stopReason: 'end_turn' }
+    }
+
+    await this.#say(sessionId, 'echo: ', 'agent_message_chunk', 'm1')
+    await sleep(20)
+    await this.#say(sessionId, text, 'agent_message_chunk', 'm1')
+    return { stopReason: 'end_turn', usage }
+  }
+}
+
+const stream = acp.ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin))
+new acp.AgentSideConnection((conn) => new FakeAgent(conn), stream)

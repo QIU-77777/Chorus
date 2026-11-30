@@ -1,6 +1,6 @@
 /**
- * 把 opencode 的 SSE 事件聚合成可渲染的运行态。
- * 事件来源：GET /api/event（v2 全局事件流）
+ * 把智能体事件聚合成可渲染的运行态。
+ * 事件来源：src/agent/events.js 把 AgentDriver 的 ACP 事件翻译成 session.* 一族。
  */
 
 const TOOL_LABEL = {
@@ -16,6 +16,9 @@ const TOOL_LABEL = {
   webfetch: '抓取网页',
   websearch: '联网搜索',
   task: '子任务',
+  delete: '删除文件',
+  move: '移动文件',
+  think: '思考',
 }
 
 export class RunState {
@@ -227,6 +230,7 @@ export function describeToolInput(name, input) {
   if (input.pattern) return input.pattern
   if (input.query) return input.query
   if (input.url) return input.url
+  if (input.title) return input.title
   const first = Object.values(input).find((v) => typeof v === 'string')
   return first || ''
 }

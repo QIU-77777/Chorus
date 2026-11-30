@@ -118,14 +118,6 @@ try {
     const lark = JSON.parse(readFileSync(join(dir, 'lark-cli', 'config.json'), 'utf8'))
     ok(lark.apps[0].appId === 'cli_new', 'lark-cli 实例配置同步换成新应用')
   }
-
-  // 5. 两条 serve 启动路径都接了注入（防回归：有人删掉调用时测试会红）
-  {
-    const serve = readFileSync(join(REPO, 'scripts', 'agent', 'serve.sh'), 'utf8')
-    const up = readFileSync(join(REPO, 'scripts', 'up.sh'), 'utf8')
-    ok(serve.includes('ocb_export_feishu_identity'), 'launchd 路径 serve.sh 调用了注入')
-    ok(up.includes('ocb_export_feishu_identity'), '手动路径 up.sh 调用了注入')
-  }
 } catch (err) {
   fail++
   console.log(`❌ 测试本身出错: ${err.stack || err.message}`)

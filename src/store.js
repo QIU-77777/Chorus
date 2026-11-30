@@ -1,16 +1,18 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, watch } from 'node:fs'
 import { dirname } from 'node:path'
-import { STATE_PATH } from './config.js'
 
 const VERSION = 1
 
 /**
- * chat_id -> { sessionId, directory, model, agent, updatedAt }
- * 这是桥接唯一的真相来源：飞书侧会话绑定完全由这里决定，
- * 不依赖 opencode 的 TUI 状态（v2 的 /api/session/active 只反映界面选中项）。
+ * 一个成员的运行态：members/<id>/state.json（格式见 docs/product/contract.md §6.1）。
+ *
+ * chats: 绑定键 -> { key, chatId, replyTo, sessionId, directory, updatedAt }
+ * 这是桥接唯一的真相来源：飞书侧会话绑定完全由这里决定。
+ * queue / inflight / sessionSeq 是忙等队列、未收尾卡片与会话序号。
  */
 export class Store {
-  constructor(path = STATE_PATH) {
+  constructor(path) {
+    if (!path) throw new Error('Store 需要显式指定 state.json 路径')
     this.path = path
     this.data = { version: VERSION, chats: {} }
     this.timer = null
@@ -275,6 +277,17 @@ export class Store {
     list.unshift(item)
     this.scheduleSave()
     return item
+  }
+
+  /** 落盘并停止目录监听。成员停止时调用，避免监听器与定时器残留 */
+  close() {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    this.flush()
+    this.watcher?.close()
+    this.watcher = null
   }
 
   scheduleSave() {

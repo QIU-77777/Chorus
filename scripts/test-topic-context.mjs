@@ -306,7 +306,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   }
   const cfg = {
     feishu: { allowlist: [], names: {} },
-    opencode: { defaultDirectory: '/tmp', defaultModel: '' },
+    agent: { defaultDirectory: '/tmp', defaultModel: '' },
     behavior: { streamIntervalMs: 1800, maxParallel: 0, idleTimeoutMs: 0, maxBodyChars: 6000 },
   }
   const bridge = new Bridge({ oc, store, config: cfg, transport, capabilities: { type: 'opencode' } })

@@ -329,19 +329,11 @@ try {
   // 配置页与新建弹窗的后端选项全部来自这一次扫描，字段契约在这里钉住
   const { scanBackends } = await import(join(REPO, 'admin', 'backends.js'))
   const scanned = await scanBackends()
-  ok(Array.isArray(scanned) && scanned.length === 3, '扫描返回三个受支持的后端')
+  ok(Array.isArray(scanned) && scanned.length === 2, '扫描返回两个命令行')
   ok(
-    scanned.map((b) => b.type).join(',') === 'opencode,pi,oar',
-    '后端顺序固定：opencode、pi、oar',
+    scanned.map((b) => b.type).join(',') === 'opencode,pi',
+    '顺序固定：opencode、pi',
     scanned.map((b) => b.type).join(','),
-  )
-  // oar 不是 harness，是驱动多个 harness 的接口层：它的可用性看本机装了几个
-  // 运行时，版本字段放已安装数量（探测慢，这里不断言具体数字，只断言形状）
-  const oarEntry = scanned.find((b) => b.type === 'oar')
-  ok(
-    typeof oarEntry.available === 'boolean' && /^\d*$/.test(String(oarEntry.version)),
-    'oar 项的可用性是布尔、版本字段是已安装数量',
-    JSON.stringify(oarEntry),
   )
   for (const b of scanned) {
     ok(
@@ -351,15 +343,6 @@ try {
       `${b.type} 条目字段完整`,
       JSON.stringify(b).slice(0, 160),
     )
-    // oar 没有可执行文件：可用时 detail 列已安装的运行时名字，承担 bin 那角的说明
-    if (b.type === 'oar') {
-      ok(
-        b.available ? b.detail.length > 0 : b.reason.length > 0,
-        b.available ? 'oar 可用时列出已安装的运行时' : 'oar 不可用时给出原因',
-        JSON.stringify(b).slice(0, 160),
-      )
-      continue
-    }
     ok(
       b.available ? b.bin.length > 0 : b.reason.length > 0,
       b.available ? `${b.type} 可用时给出解析路径` : `${b.type} 不可用时给出原因`,
@@ -750,7 +733,6 @@ try {
     ok(/cliSessionFilePath\(cliRoot, sid\)/.test(serverSrc), 'reveal 的 pi 分支回退查找 cliSessionRoot')
     ok(/scanCliSessionsCached\(cliRoot\)/.test(serverSrc), 'pi 会话列表合并终端会话')
     ok(/终端 pi 的会话，不在桥接目录里/.test(serverSrc), '终端会话删除拒删并指路')
-    ok(/pi-cli-sessions\.js/.test(serverSrc), '终端会话读取走共享模块（与桥接同一份实现）')
     ok(/CLI_SCAN_TTL_MS/.test(serverSrc), '终端会话扫描带 10 秒缓存（与桥接同一节奏，重度用户不拖慢页面）')
     // DELETE 也必须过写操作防护：曾经 WRITE_METHODS 只有 POST/PUT/PATCH，
     // 解除绑定不带自定义头也能打过去，等于跨站表单挡不住这半边
@@ -765,11 +747,6 @@ try {
     ok(/this\.knownKeys/.test(storeSrc), '同步用 knownKeys 区分外部删除与未落盘新增')
     ok(/flush\(\)[\s\S]*?syncExternalDeletes\(\)/.test(storeSrc), 'flush 落盘前先同步外部删除')
     ok(/unref/.test(storeSrc), '监听器 unref，不拖住进程退出')
-    const piSrc = await import('node:fs').then((fs) =>
-      fs.readFileSync(join(REPO, 'src', 'pi.js'), 'utf8'),
-    )
-    ok(/_ensureWatch\(\)/.test(piSrc), 'PiBackend 有索引缓存失效监听')
-    ok(/this\._index = null/.test(piSrc), '目录外部改动时索引缓存置空')
   }
 } catch (err) {
   fail++
