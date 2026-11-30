@@ -8,6 +8,9 @@ import { loadConfig } from '../src/config.js'
 import { mdToElements, mdToText } from '../src/md.js'
 import { runCard, textCard, sessionsCard, permissionCard, statusCard, helpCard } from '../src/cards.js'
 import { RunState } from '../src/render.js'
+import * as _cards from '../src/cards.js'
+/** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
+const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 
 let pass = 0
 let fail = 0
@@ -206,7 +209,7 @@ for (const [name, card] of Object.entries({
     oc: {},
     store: {},
     config: { behavior: { idleTimeoutMs: 900000 } },
-    transport: {},
+    transport: { ...T },
     logger: { info() {}, warn() {}, error() {} },
   })
   const flushed = []
@@ -233,7 +236,7 @@ for (const [name, card] of Object.entries({
   const mkB = (idleTimeoutMs) =>
     new Bridge({
       oc: {}, store: {}, config: { behavior: { idleTimeoutMs } },
-      transport: {}, capabilities: { type: 'acp' },
+      transport: { ...T }, capabilities: { type: 'acp' },
       logger: { info() {}, warn() {}, error() {} },
     })
   ok(mkB(300000).watchdogIdleMs() === 300000, '事件静默阈值取配置值')
@@ -271,7 +274,7 @@ for (const [name, card] of Object.entries({
   // 她又不是卡住了」
   ok(DEFAULTS.behavior.idleTimeoutMs === 5 * 60 * 1000, '默认空闲阈值 5 分钟')
   ok(/5 分钟/.test((() => {
-    const b2 = new Bridge({ oc: {}, store: {}, config: { behavior: { idleTimeoutMs: 300000 } }, transport: {}, logger: { info() {}, warn() {}, error() {} } })
+    const b2 = new Bridge({ oc: {}, store: {}, config: { behavior: { idleTimeoutMs: 300000 } }, transport: { ...T }, logger: { info() {}, warn() {}, error() {} } })
     const s = new RunState('ses_x')
     s.status = 'running'
     s.updatedAt = Date.now() - 6 * 60 * 1000
@@ -332,20 +335,20 @@ if (process.argv.includes('--live')) {
     oc: {},
     store: {},
     config: { behavior: { maxParallel: 2, idleTimeoutMs: 0 } },
-    transport: {},
+    transport: { ...T },
     logger: { info() {}, warn() {}, error() {} },
   })
 
-  const p2p = b.ctxOf({ chatId: 'oc_dm', chatType: 'p2p', messageId: 'om_1' })
+  const p2p = b.ctxOf({ chatId: 'oc_dm', isGroup: false, messageId: 'om_1' })
   ok(p2p.key === 'oc_dm' && p2p.replyTo === null, '私聊：键仍是 chat_id，不发到话题')
 
-  const fresh = b.ctxOf({ chatId: 'oc_g', chatType: 'group', messageId: 'om_1' })
+  const fresh = b.ctxOf({ chatId: 'oc_g', isGroup: true, messageId: 'om_1' })
   ok(fresh.key === 'root:om_1' && fresh.replyTo === 'om_1', '群里新 @ 的消息：它自己就是新话题的根')
 
-  const inThread = b.ctxOf({ chatId: 'oc_g', chatType: 'group', messageId: 'om_2', rootId: 'om_1', threadId: 'omt_1' })
+  const inThread = b.ctxOf({ chatId: 'oc_g', isGroup: true, messageId: 'om_2', rootId: 'om_1', threadId: 'omt_1' })
   ok(inThread.key === fresh.key, '同一话题里的后续消息落到同一个键（开话题后不用改绑）')
 
-  const other = b.ctxOf({ chatId: 'oc_g', chatType: 'group', messageId: 'om_3' })
+  const other = b.ctxOf({ chatId: 'oc_g', isGroup: true, messageId: 'om_3' })
   ok(other.key !== fresh.key, '群里另起一条 @ 是另一个键 → 另一个会话，可以并行')
 }
 
@@ -358,6 +361,7 @@ if (process.argv.includes('--live')) {
     store: { get: () => ({ sessionId: 'ses_me', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_9' }) },
     config: { behavior: { maxParallel: 1 }, agent: { defaultDirectory: '/tmp' } },
     transport: {
+      ...T,
       sendText: async (chatId, text, opt) => sent.push({ chatId, text, opt }),
       sendCard: async () => 'card_x',
     },
@@ -368,7 +372,7 @@ if (process.argv.includes('--live')) {
   busy.status = 'running'
   b.runs.set('ses_busy', { state: busy, cardId: 'c0', meta: {} })
 
-  const msg = { chatId: 'oc_g', chatType: 'group', messageId: 'om_9', text: '干活' }
+  const msg = { chatId: 'oc_g', isGroup: true, messageId: 'om_9', text: '干活' }
   await b.runPrompt(msg, b.ctxOf(msg))
 
   ok(sent.length === 1 && /上限/.test(sent[0].text), '超过 maxParallel 时拒绝并说明上限', JSON.stringify(sent))
@@ -393,6 +397,7 @@ if (process.argv.includes('--live')) {
     store: { get: () => ({ directory: '/tmp', chatId: 'oc_g', replyTo: 'om_9' }), set() {} },
     config: { behavior: { maxParallel: 1 }, agent: { defaultDirectory: '/tmp' } },
     transport: {
+      ...T,
       sendText: async (chatId, text, opt) => sent.push({ chatId, text, opt }),
       sendCard: async () => 'card_x',
     },
@@ -403,7 +408,7 @@ if (process.argv.includes('--live')) {
   busy.status = 'running'
   b.runs.set('ses_busy', { state: busy, cardId: 'c0', meta: {} })
 
-  const msg = { chatId: 'oc_g', chatType: 'group', messageId: 'om_9', text: '干活' }
+  const msg = { chatId: 'oc_g', isGroup: true, messageId: 'om_9', text: '干活' }
   await b.runPrompt(msg, b.ctxOf(msg))
 
   ok(/上限/.test(sent[0]?.text || ''), '上限满时仍然拒绝')
@@ -700,7 +705,7 @@ if (process.argv.includes('--live')) {
     },
     store: { get: () => ({ sessionId: 'ses_x', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' }), set() {} },
     config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
-    transport: { sendCard: async () => 'card_1', sendText: async () => {} },
+    transport: { ...T, sendCard: async () => 'card_1', sendText: async () => {} },
     logger: { info() {}, warn() {}, error() {} },
   })
   const msg = {
@@ -739,7 +744,7 @@ if (process.argv.includes('--live')) {
         nextSessionSeq: () => 1,
       },
       config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
-      transport: { sendCard: async () => 'card_1', sendText: async () => {} },
+      transport: { ...T, sendCard: async () => 'card_1', sendText: async () => {} },
       logger: { info() {}, warn() {}, error() {} },
     })
     return { b, sent }
@@ -803,12 +808,13 @@ if (process.argv.includes('--live')) {
   const b = new Bridge({
     oc: {},
     store: st2,
-    config: { behavior: {}, feishu: { names: { ou_x: '声明名' } } },
-    transport: {},
+    config: { behavior: {} },
+    transport: { ...T, nameOf: (id) => (id === 'ou_x' ? '通讯录名' : '') },
     logger: { info() {}, warn() {}, error() {} },
   })
-  ok(b.nameOf('ou_x') === '声明名', '配置里的 feishu.names 就是显示名')
-  ok(b.nameOf('ou_nobody') === '', '没有声明就为空，标注退回只显示 open_id')
+  ok(b.senderLabel({ id: 'ou_x', name: '', isBot: false }) === '通讯录名', '发言人没带名字时问协作空间通讯录')
+  ok(b.senderLabel({ id: 'ou_x', name: '自带名', isBot: false }) === '自带名', '发言人自带的名字优先')
+  ok(b.senderLabel({ id: 'ou_nobody', name: '', isBot: false }) === 'ou_nobody', '都没有名字就退回稳定标识')
 
   unlinkSync(path)
 }
@@ -944,7 +950,7 @@ if (process.argv.includes('--live')) {
       clearInflight: (sid) => cleared.push(sid),
     },
     config: { behavior: {} },
-    transport: { patchCard: async (id, card) => calls.push({ id, card }) },
+    transport: { ...T, patchCard: async (id, card) => calls.push({ id, card }) },
     logger: { info() {}, warn() {}, error() {} },
   })
   await b.reconcileInflight()
@@ -959,7 +965,7 @@ if (process.argv.includes('--live')) {
     oc: {},
     store: { get: () => null, set() {}, inflightList: () => [], clearInflight() {} },
     config: { behavior: {} },
-    transport: { patchCard: async () => { throw new Error('不该被调用') } },
+    transport: { ...T, patchCard: async () => { throw new Error('不该被调用') } },
     logger: { info() {}, warn() {}, error() {} },
   })
   await b2.reconcileInflight()
@@ -979,7 +985,7 @@ if (process.argv.includes('--live')) {
       oc: { interrupt: async () => true },
       store: { get: () => ({ directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' }), set() {}, clearInflight() {} },
       config: { behavior: { streamIntervalMs: 0 }, feishu: { allowlist: [] } },
-      transport: { patchCard: async (id, card) => patches.push({ id, card }), sendCard: async () => 'x' },
+      transport: { ...T, patchCard: async (id, card) => patches.push({ id, card }), sendCard: async () => 'x' },
       logger: { info() {}, warn() {}, error() {} },
     })
     if (withRun) {

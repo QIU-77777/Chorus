@@ -2,18 +2,6 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { RunState } from './render.js'
-import {
-  helpCard,
-  loginCard,
-  permissionCard,
-  runCard,
-  sessionsCard,
-  statusCard,
-  textCard,
-  queuedCard,
-  queuedSentCard,
-  queuedDroppedCard,
-} from './cards.js'
 import { truncate } from './render.js'
 import { renderXmlBody } from './prompt-layout.js'
 import { LoginSession } from './agent/login-session.js'
@@ -32,8 +20,9 @@ export class Bridge {
    * @param {import('./agent/backend.js').AcpBackend} opts.oc  智能体后端（历史变量名，保持不变）
    * @param {import('./store.js').Store} opts.store
    * @param {object} opts.config  由 src/agent/bridge-config.js 合成
-   * @param {object} opts.transport  出站：sendCard / patchCard / sendText。Bridge 只依赖这三个方法与
-   *   HubHandlers.onMessage 传进来的标准化消息，不接触飞书 SDK
+   * @param {object} opts.transport  WorkspaceTransport（契约 §6.3），协作空间的发送端：
+   *   sendCard / patchCard / sendText / nameOf / cards。Bridge 只依赖它与 HubHandlers.onMessage 传进来的
+   *   标准化消息（sender / mentionedMe / workspace / memberId / chatName…），不接触任何协作空间的私有概念
    */
   constructor({ oc, store, config, transport, capabilities = {}, logger = console }) {
     // oc 是历史变量名：现在是 ACP 后端（src/agent/backend.js），
@@ -54,6 +43,16 @@ export class Bridge {
     this.pendingAsks = new Map()
     this.serverInfo = null
     this.lastEnv = null
+  }
+
+  /** 协作空间的显示名，用于会话默认标题 */
+  get wsLabel() {
+    return this.t.label || '协作'
+  }
+
+  /** 卡片构造器由协作空间提供：换协作空间时卡片样式跟着换，handler 不用改 */
+  get cards() {
+    return this.t.cards
   }
 
   // ---------- 生命周期 ----------
@@ -85,14 +84,14 @@ export class Bridge {
     this.watchdog = setInterval(() => this.checkIdle(idleMs), tick)
     this.watchdog.unref?.()
 
-    // 上一个进程可能死在半路，飞书上留着没收尾的卡片，先统一标注掉
+    // 上一个进程可能死在半路，协作空间里留着没收尾的卡片，先统一标注掉
     await this.reconcileInflight()
   }
 
   /**
    * 把上次进程遗留的「执行中」卡片标成已中断。
    *
-   * run 状态只活在内存里，进程一换就没了，但飞书上那张卡片还在，会永远停在
+   * run 状态只活在内存里，进程一换就没了，但协作空间里那张卡片还在，会永远停在
    * 「正在等待模型响应… 耗时 8s」。启动时拿 state.json 里的 inflight 记录补一刀。
    * 失败不影响启动 —— 卡片大不了继续僵尸，不能因为一条旧卡片起不来服务。
    */
@@ -110,7 +109,7 @@ export class Bridge {
         try {
           await this.t.patchCard(
             it.cardId,
-            runCard(st, {
+            this.cards.runCard(st, {
               directory: it.directory,
               model: it.model,
               title: it.title,
@@ -174,7 +173,7 @@ export class Bridge {
         Promise.resolve(this.oc.interrupt?.(sid)).catch(() => {})
       }
     }
-    // 安全网：终态已到但终态 patch 始终没完成（飞书 SDK 请求挂死过），
+    // 安全网：终态已到但终态 patch 始终没完成（传输层请求挂死过），
     // runs 表项和 inflight 记录会永远堆着。超过 2 分钟直接收殓状态——
     // 卡片可能停在旧样子，但桥接的状态是干净的，重启也能 reconcile
     const WEDGE_MS = 2 * 60_000
@@ -264,7 +263,7 @@ export class Bridge {
     if (!sid) return
     const chat = this.store.chatsBySession(sid)[0]
     if (!chat) return
-    const card = permissionCard({
+    const card = this.cards.permissionCard({
       request: { ...req, id: req?.id || ev.data?.requestID, sessionID: sid },
       sessionTitle: this.shortSessionTitle(sid),
       k: chat.key || chat.chatId,
@@ -296,13 +295,13 @@ export class Bridge {
    * 刷新卡片。同一张卡的多次更新串行发出。
    *
    * 为什么必须串行：终态事件和最后一条文本事件常常在同一时刻到达——回合收尾时
-   * 连发 usage / succeeded 等事件，每个都触发一次立即刷新。旧实现每次都直接发起一次 patch，两个请求同时在途，飞书侧
+   * 连发 usage / succeeded 等事件，每个都触发一次立即刷新。旧实现每次都直接发起一次 patch，两个请求同时在途，对端
    * 的生效顺序没有保证。真实事故：任务早已完成，「已完成」快照先到、「执行中」
    * 快照后到，卡片永远停在「⏳ 执行中」，正文却是完整答案，用户完全看不出任务
    * 已经结束。串行之后终态一定最后生效。
    *
    * 在途期间到达的刷新只标记 patchDue，由在途那次收尾时带上最新快照再发一次：
-   * 同一时刻积压的多次刷新合并成一次 patch，飞书侧 QPS 压力也小一个量级。
+   * 同一时刻积压的多次刷新合并成一次 patch，对端 QPS 压力也小一个量级。
    */
   flushRun(sid) {
     const run = this.runs.get(sid)
@@ -321,7 +320,7 @@ export class Bridge {
       while (run?.cardId && run.patchDue) {
         run.patchDue = false
         run.lastFlush = Date.now()
-        const card = runCard(run.state, {
+        const card = this.cards.runCard(run.state, {
           ...run.meta,
           maxBodyChars: this.cfg.behavior.maxBodyChars,
           showReasoning: this.cfg.behavior.showReasoning,
@@ -330,7 +329,7 @@ export class Bridge {
         try {
           await this.t.patchCard(run.cardId, card)
         } catch (err) {
-          // 飞书 patch 有 QPS 和「内容未变化」限制，失败不致命
+          // patch 有 QPS 和「内容未变化」限制，失败不致命
           this.log.warn?.(`卡片更新失败: ${err.message}`)
         }
         if (['done', 'failed', 'aborted'].includes(run.state.status)) this._finalizeRun(sid, run)
@@ -389,7 +388,7 @@ export class Bridge {
     const msg = this.store.dequeue(key)
     if (!msg) return
     // 翻新排队卡片：它还挂着「已加入队列」和两个按钮，而消息已经发出去了
-    this.refreshQueuedCard(msg, queuedSentCard)
+    this.refreshQueuedCard(msg, this.cards.queuedSentCard)
     const ctx = { key, chatId: msg.chatId, replyTo: msg.replyTo || null }
     try {
       await this.runPrompt(msg, ctx)
@@ -427,7 +426,7 @@ export class Bridge {
     if (!item?.cardId) return
     const card = build({
       preview: item.text,
-      from: this.nameOf(item.userId) || item.userId,
+      from: this.senderLabel(item.sender),
     })
     this.t
       .patchCard(item.cardId, card)
@@ -437,34 +436,13 @@ export class Bridge {
   // ---------- 消息入口 ----------
 
   /**
-   * 卡片回调的放行判定。两个名单的并集，都来自成员配置（每次现读，热生效）：
-   *
-   *   feishu.allowlist —— 手写的例外清单，人类也走这里；
-   *   feishu.listen    —— 单向放行名单。语义是「它的 @ 能到达我」：A 的
-   *                       listen 里有 B，则 B 的 @ 能唤醒 A；A 的 @ 能不能
-   *                       唤醒 B，看 B 自己的配置。
-   *
-   * 消息闸门（白名单、@ 判定、成员间可见）在 FeishuHub 内完成，onMessage 收到的
-   * 都是已放行的消息；这里只给卡片回调用——点按钮的人同样要在白名单里。
+   * 发言人的显示名：优先用标准化消息自带的名字，其次问协作空间的通讯录，最后退回稳定标识。
+   * 放行闸门（谁能使唤成员、@ 判定、成员间可见、卡片回调的点击者）都在协作空间那一层完成，
+   * 这里收到的消息与卡片回调都已经放行。
    */
-  isAllowed(userId) {
-    const allow = this.cfg.feishu.allowlist || []
-    const listen = this.cfg.feishu.listen || []
-    if (!allow.length && !listen.length) return true
-    return allow.includes(userId) || listen.includes(userId)
-  }
-
-  /**
-   * open_id -> 显示名。唯一来源是配置里的 feishu.names（人工声明）。
-   *
-   * 之所以只有这一条路，是因为飞书没有「open_id 反查名字」的接口 ——
-   * contact 接口对机器人 open_id 直接返回 41050 no user authority。以前还
-   * 从「被 @ 攒下的通讯录」里找，那份缓存已下线：攒得越多越像一份查不到
-   * 重点的档案，而放行名单本来就要人手工维护，顺手把名字一起声明了。
-   */
-  nameOf(openId) {
-    if (!openId) return ''
-    return this.cfg.feishu?.names?.[openId] || ''
+  senderLabel(sender) {
+    if (!sender) return ''
+    return sender.name || this.t.nameOf?.(sender.id) || sender.id || ''
   }
 
   dedupe(messageId) {
@@ -485,7 +463,7 @@ export class Bridge {
    *   replyTo  —— 有值就往这个消息下面回（群里进话题），私聊为空
    */
   ctxOf(msg) {
-    if (msg.chatType !== 'group') {
+    if (!msg.isGroup) {
       return { key: msg.chatId, chatId: msg.chatId, replyTo: null }
     }
     const rootId = msg.rootId || msg.messageId
@@ -500,7 +478,7 @@ export class Bridge {
    */
   _scopeKey(msg) {
     // 私聊没有话题：thread 段恒为空，与宿主工具（ask_human）按 chat_id 算出的键一致
-    if (msg.chatType !== 'group') return `chat:${msg.chatId}|thread:`
+    if (!msg.isGroup) return `chat:${msg.chatId}|thread:`
     return `chat:${msg.chatId}|thread:${msg.rootId || ''}`
   }
 
@@ -533,9 +511,9 @@ export class Bridge {
     }
 
     const ctx = this.ctxOf(msg)
-    // 群名只用于管理页的会话列表展示；hub 给了就记在绑定上
+    // 群名只用于管理页的会话列表展示；协作空间给了就记在绑定上
     if (msg.chatName && this.store.get(ctx.key)?.chatName !== msg.chatName) this.store.set(ctx.key, { chatName: msg.chatName })
-    // 命令分流用 cmdText（feishu.js 剥掉开头 @ 的版本），不用 text：
+    // 命令分流用 cmdText（协作空间剥掉开头 @ 的版本），不用 text：
     // @ 占位符全部还原之后，群里「@Lil_P /help」的 text 不再以 / 开头，
     // 拿 text 判定会把命令当普通消息发给模型。老调用方没有 cmdText 时
     // 退回 text，行为与改动前一致
@@ -566,7 +544,7 @@ export class Bridge {
       // 回一张卡片告诉用户排在第几位。队列在任务收尾后自动排空
       const item = {
         text: msg.text,
-        userId: msg.userId,
+        sender: msg.sender,
         messageId: msg.messageId,
         origin: msg.origin,
         oncePrefix: msg.oncePrefix,
@@ -576,7 +554,6 @@ export class Bridge {
         // xml 布局快照也要跟着排队：出队重放时仍按入队那一刻的身份、来源
         // 和近况拼 body，不能拿后来变化的字段
         layout: msg.layout,
-        isBot: msg.isBot,
         isGroup: msg.isGroup,
         chatId: ctx.chatId,
         replyTo: ctx.replyTo,
@@ -586,9 +563,9 @@ export class Bridge {
       const position = this.store.enqueue(ctx.key, { ...item, qid })
       const cardId = await this.t.sendCard(
         ctx.chatId,
-        queuedCard({
+        this.cards.queuedCard({
           preview: msg.text,
-          from: this.nameOf(msg.userId) || msg.userId,
+          from: this.senderLabel(msg.sender),
           qid,
           position,
           k: ctx.key,
@@ -661,7 +638,7 @@ export class Bridge {
     this.runs.set(session.id, run)
 
     try {
-      const cardId = await this.t.sendCard(ctx.chatId, runCard(state, meta), { replyTo: ctx.replyTo })
+      const cardId = await this.t.sendCard(ctx.chatId, this.cards.runCard(state, meta), { replyTo: ctx.replyTo })
       run.cardId = cardId
       run.lastFlush = Date.now()
       // 卡片一发出去就落盘：进程要是这时候被杀，下次启动才知道该收尾哪张卡
@@ -681,7 +658,7 @@ export class Bridge {
     }
 
     try {
-      await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.nameOf(msg.userId) || msg.senderName || null })
+      await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.senderLabel(msg.sender) || null })
     } catch (err) {
       state.status = 'failed'
       state.error = { message: err.message }
@@ -701,7 +678,7 @@ export class Bridge {
     switch (name) {
       case 'help':
       case '?':
-        return this.t.sendCard(ctx.chatId, helpCard(this.caps), { replyTo: ctx.replyTo })
+        return this.t.sendCard(ctx.chatId, this.cards.helpCard(this.caps), { replyTo: ctx.replyTo })
 
       case 'new':
         return this.cmdNew(ctx, arg)
@@ -756,7 +733,7 @@ export class Bridge {
     const session = await this.createAndBind(ctx, dir)
     return this.t.sendCard(
       ctx.chatId,
-      textCard(
+      this.cards.textCard(
         '🆕 新会话已绑定',
         [
           `**会话** \`${session.id}\``,
@@ -768,7 +745,7 @@ export class Bridge {
           .filter(Boolean)
           .join('\n'),
         'green',
-        [buttonListNew(ctx)],
+        [this.cards.sessionsButton(ctx)],
       ),
       { replyTo: ctx.replyTo },
     )
@@ -785,7 +762,7 @@ export class Bridge {
       cached = { sessions: filtered, expires: Date.now() + 15_000 }
       this.sessionCache.set(ctx.key, cached)
     }
-    const card = sessionsCard({
+    const card = this.cards.sessionsCard({
       sessions: cached.sessions,
       currentId: binding?.sessionId,
       directory: dir,
@@ -832,7 +809,7 @@ export class Bridge {
     })
     return this.t.sendCard(
       ctx.chatId,
-      textCard(
+      this.cards.textCard(
         '✅ 已切换会话',
         [
           `**会话** \`${session.id}\``,
@@ -873,7 +850,7 @@ export class Bridge {
     const health = await this.oc.health().catch((e) => ({ ok: false, error: e.message }))
     return this.t.sendCard(
       ctx.chatId,
-      statusCard({
+      this.cards.statusCard({
         session,
         binding,
         directory: this.lastEnv?.directory,
@@ -968,7 +945,7 @@ export class Bridge {
     this.loginScope = { chatId: ctx.chatId, threadId: ctx.replyTo || '' }
 
     // 卡片先落地，登录过程在它上面 patch：人看到的是一张卡在变，不是一堆新消息
-    this.loginCardId = (await this.t.sendCard(ctx.chatId, loginCard(session.state, { label, k: ctx.key, rt: ctx.replyTo || '' }), { replyTo: ctx.replyTo })) || null
+    this.loginCardId = (await this.t.sendCard(ctx.chatId, this.cards.loginCard(session.state, { label, k: ctx.key, rt: ctx.replyTo || '' }), { replyTo: ctx.replyTo })) || null
 
     const result = await session.start()
     if (this.loginSession === session) this.loginSession = null
@@ -982,7 +959,7 @@ export class Bridge {
     if (!this.loginCardId) return
     const label = this.caps.label || '本地智能体'
     try {
-      await this.t.patchCard(this.loginCardId, loginCard(session.state, { label, k: this.loginNavKey || '', rt: this.loginNavRt || '' }))
+      await this.t.patchCard(this.loginCardId, this.cards.loginCard(session.state, { label, k: this.loginNavKey || '', rt: this.loginNavRt || '' }))
     } catch (err) {
       this.log.warn?.('登录卡片更新失败: ' + (err?.message || err))
     }
@@ -995,7 +972,7 @@ export class Bridge {
   // ---------- 向人提问（ask_human 工具用） ----------
 
   /**
-   * 给一个飞书会话提一个问题，等到回答或超时。
+   * 给一个会话提一个问题，等到回答或超时。
    *
    * 一个会话同时只等一个回答：第二个问题会顶掉第一个（第一个拿到超时）。
    * 回答不挑人——群里任何人答都算，这本来就是把决定权交回给群里。
@@ -1003,7 +980,7 @@ export class Bridge {
    * @returns {Promise<string|null>} 回答的文本；超时返回 null
    */
   /**
-   * 给一个飞书会话提一个问题，等到回答或超时。
+   * 给一个会话提一个问题，等到回答或超时。
    *
    * 一个作用域同时只等一个回答：第二个问题会顶掉第一个（第一个拿到超时）。
    * 回答不挑人——群里任何人答都算，这本来就是把决定权交回给群里。
@@ -1024,7 +1001,7 @@ export class Bridge {
     })
   }
 
-  /** 传输层到了之后把飞书能力交给后端：宿主工具在这一刻才能起 */
+  /** 传输层到了之后把协作空间能力交给后端：宿主工具在这一刻才能起 */
   attachHostTools() {
     this.oc.setHost?.({
       transport: this.t,
@@ -1051,7 +1028,7 @@ export class Bridge {
       const lines = agents.map((a, i) => `${i + 1}. \`${a.id}\` ${a.description || ''}`)
       return this.t.sendCard(
         ctx.chatId,
-        textCard('🧩 Agent 列表', lines.join('\n') + '\n\n用 `/agent <名字>` 切换', 'violet'),
+        this.cards.textCard('🧩 Agent 列表', lines.join('\n') + '\n\n用 `/agent <名字>` 切换', 'violet'),
         { replyTo: ctx.replyTo },
       )
     }
@@ -1069,14 +1046,13 @@ export class Bridge {
    * 卡片回调。
    *
    * 两条铁律：
-   * 1. 响应体里**只返回 toast**，不带 card。飞书对 card 字段格式要求极严
-   *    （必须 {type:'raw',data:{...}}），稍偏就 200672「响应体格式错误」。
+   * 1. 响应体里**只返回 toast**，不带 card：卡片回调响应的 card 字段格式要求极严，
+   *    稍偏就整体报错。
    * 2. **不动历史消息**。点按钮产生的结果一律新发一条卡片，
    *    绝不 patch 原来那条回复——否则用户的历史答案会被顶掉。
    *    唯一例外：会话列表内部的翻页，patch 的是列表卡片自己。
    */
-  async onCardAction({ chatId, userId, action, messageId }) {
-    if (!this.isAllowed(userId)) return { toast: { type: 'error', content: '无权限' } }
+  async onCardAction({ chatId, action, messageId }) {
     const a = action || {}
 
     // 绑定键从按钮 value 里带过来（cards.js 的 nav）；
@@ -1115,7 +1091,7 @@ export class Bridge {
           const s = await this.createAndBind(ctx, dir)
           return replyNew(
             { type: 'success', content: '已新建会话' },
-            textCard('🆕 新会话已绑定', `**会话** \`${s.id}\`\n**目录** \`${shortDir(dir)}\`\n\n直接发消息开始。`, 'green'),
+            this.cards.textCard('🆕 新会话已绑定', `**会话** \`${s.id}\`\n**目录** \`${shortDir(dir)}\`\n\n直接发消息开始。`, 'green'),
           )
         }
         case 'sessions': {
@@ -1125,7 +1101,7 @@ export class Bridge {
           const all = await this.oc.listSessions({ limit: '100', force: true })
           const filtered = all.filter((s) => (s.location?.directory || '') === dir)
           this.sessionCache.set(key, { sessions: filtered, expires: Date.now() + 15_000 })
-          const card = sessionsCard({
+          const card = this.cards.sessionsCard({
             sessions: filtered,
             currentId: b?.sessionId,
             directory: dir,
@@ -1148,7 +1124,7 @@ export class Bridge {
           })
           return replyNew(
             { type: 'success', content: `已切换到 ${truncate(session.title || session.id, 20)}` },
-            textCard('✅ 已切换会话', `**${session.title || '(无标题)'}**\n\`${session.id}\`\n\n后续消息将进入这个会话。`, 'green'),
+            this.cards.textCard('✅ 已切换会话', `**${session.title || '(无标题)'}**\n\`${session.id}\`\n\n后续消息将进入这个会话。`, 'green'),
           )
         }
         case 'abort': {
@@ -1181,9 +1157,9 @@ export class Bridge {
             await this.t
               .patchCard(
                 messageId,
-                runCard(st, {
+                this.cards.runCard(st, {
                   directory: binding?.directory,
-                  title: '飞书',
+                  title: this.caps.label || '智能体',
                   key,
                   rootId: replyTo,
                   isGroup: Boolean(replyTo),
@@ -1207,7 +1183,7 @@ export class Bridge {
           }
           await this.oc.replyPermission(a.s, a.r, a.d)
           const label = a.d === 'reject' ? '已拒绝' : a.d === 'always' ? '已允许（永久）' : '已允许一次'
-          return replyNew({ type: 'success', content: label }, textCard('🔐 授权已处理', label, a.d === 'reject' ? 'red' : 'green'))
+          return replyNew({ type: 'success', content: label }, this.cards.textCard('🔐 授权已处理', label, a.d === 'reject' ? 'red' : 'green'))
         }
         case 'steer': {
           // 中止当前改发：ACP 不能往正在跑的回合里注入消息，所以把这条提到队首、
@@ -1221,7 +1197,7 @@ export class Bridge {
           this.scheduleDrainIfIdle(key)
           return replyNew(
             { type: 'success', content: stopped ? '已中止当前任务' : '当前任务已结束' },
-            textCard(
+            this.cards.textCard(
               '🛑 中止当前任务',
               [`**改发** ${truncate(p.text, 120)}`, '', '当前任务已中止，这条消息接着发送。'].join('\n'),
               'red',
@@ -1233,7 +1209,7 @@ export class Bridge {
           const p = this.store.removeQueued(key, a.q)
           if (!p) return { toast: { type: 'error', content: '这条消息不在队列里（可能已经发出）' } }
           // 翻新那张「已加入队列」：消息已经取消，按钮也该撤掉
-          this.refreshQueuedCard(p, queuedDroppedCard)
+          this.refreshQueuedCard(p, this.cards.queuedDroppedCard)
           return { toast: { type: 'info', content: '已取消，消息没有发送' } }
         }
         case 'noop':
@@ -1252,13 +1228,13 @@ export class Bridge {
   async createAndBind(ctx, directory) {
     // 不指定模型：每个 agent harness 用它本机配置里的默认模型。桥接不保存、
     // 不传入任何模型选择，换模型只改 harness 自己的配置文件
-    // 会话默认名：飞书·YYYYMMDD·新建会话n。n 按天从 1 开始，只增不减——
+    // 会话默认名：<协作空间名>·YYYYMMDD·新建会话n。n 按天从 1 开始，只增不减——
     // 删会话、改会话名都不回收序号（按现存同名会话数推会把发过的号再发
     // 出去，与历史重名），计数器在 store 里落盘，见 Store.nextSessionSeq。
     // 先同步占号再发起创建：两个话题同时新建不会撞号；后端创建失败会跳过
     // 一个号，跳号无害
     const day = dayStamp()
-    const title = `飞书·${day}·新建会话${this.store.nextSessionSeq(day)}`
+    const title = `${this.wsLabel}·${day}·新建会话${this.store.nextSessionSeq(day)}`
     const session = await this.oc.createSession({ title, directory })
     this.store.set(ctx.key, {
       sessionId: session.id,
@@ -1293,7 +1269,7 @@ export class Bridge {
 
   shortSessionTitle(sid) {
     const binding = this.store.chatsBySession(sid)[0]
-    return binding ? `飞书会话 ${binding.chatId.slice(-6)}` : sid
+    return binding ? `${this.wsLabel}会话 ${binding.chatId.slice(-6)}` : sid
   }
 }
 
@@ -1301,13 +1277,6 @@ function shortDir(dir) {
   if (!dir) return '—'
   const home = process.env.HOME || ''
   return home && dir.startsWith(home) ? '~' + dir.slice(home.length) : dir
-}
-
-function buttonListNew(ctx) {
-  const value = { a: 'sessions' }
-  if (ctx?.key) value.k = ctx.key
-  if (ctx?.replyTo) value.rt = ctx.replyTo
-  return { tag: 'button', text: { tag: 'plain_text', content: '查看会话' }, type: 'default', value }
 }
 
 /** 会话模型 {providerID,id} → 显示文本；providerID 为空时只显示 id */

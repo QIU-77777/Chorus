@@ -12,6 +12,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
+import * as _cards from '../src/cards.js'
+/** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
+const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 
 let pass = 0
@@ -49,6 +52,7 @@ function makeHarness({ interruptOk = true, caps = { type: 'acp', label: '测试�
   const sent = []
   const patched = []
   const transport = {
+    ...T,
     sendCard: async (chatId, card, opts) => {
       sent.push({ kind: 'card', chatId, card, opts })
       return `card-${sent.length}`
@@ -100,7 +104,7 @@ try {
   {
     const h = makeHarness()
     const key = busyRun(h, 'chat-busy')
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_x', text: '帮我改个 bug', messageId: 'm1', chatType: 'p2p' })
+    await h.bridge.onMessage({ chatId: key, sender: { id: 'ou_x', name: '', isBot: false }, text: '帮我改个 bug', messageId: 'm1' })
     const last = h.sent[h.sent.length - 1]
     ok(last?.kind === 'card', '忙等时回的是交互卡片，不是纯文本提示')
     ok(last?.card?.header?.title?.content?.includes('已加入队列'), '卡片标题说明已加入队列')
@@ -130,8 +134,8 @@ try {
   {
     const h = makeHarness()
     const key = busyRun(h, 'chat-two')
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_x', text: '第一条', messageId: 'm-a', chatType: 'p2p' })
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_x', text: '第二条', messageId: 'm-b', chatType: 'p2p' })
+    await h.bridge.onMessage({ chatId: key, sender: { id: 'ou_x', name: '', isBot: false }, text: '第一条', messageId: 'm-a' })
+    await h.bridge.onMessage({ chatId: key, sender: { id: 'ou_x', name: '', isBot: false }, text: '第二条', messageId: 'm-b' })
     ok(h.store.queueLength(key) === 2, '两条消息都进了队列，按到达顺序')
     ok(h.store.dequeue(key)?.text === '第一条', '先到的排在前面')
     ok(h.store.dequeue(key)?.text === '第二条', '后到的排在后面')
@@ -145,7 +149,7 @@ try {
   {
     const h = makeHarness()
     const key = busyRun(h, 'chat-hint')
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_x', text: '帮我跑个测试', messageId: 'm-ns', chatType: 'p2p' })
+    await h.bridge.onMessage({ chatId: key, sender: { id: 'ou_x', name: '', isBot: false }, text: '帮我跑个测试', messageId: 'm-ns' })
     const last = h.sent[h.sent.length - 1]
     const btnLabels = []
     const walk = (o) => {
@@ -164,8 +168,8 @@ try {
   {
     const h = makeHarness()
     const key = busyRun(h, 'chat-s')
-    h.store.enqueue(key, { text: '排队已久的', userId: 'ou_x', messageId: 'm0', chatId: key })
-    h.store.enqueue(key, { text: '插队消息', userId: 'ou_x', messageId: 'm3', chatId: key })
+    h.store.enqueue(key, { text: '排队已久的', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm0', chatId: key })
+    h.store.enqueue(key, { text: '插队消息', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm3', chatId: key })
     const qid = h.store.data.queue[key][1].qid
     const r = await h.bridge.onCardAction({ chatId: key, userId: 'ou_x', action: { a: 'steer', k: key, q: qid }, messageId: 'c1' })
     ok(r?.toast?.content?.includes('已中止当前任务'), '提示说已中止当前任务', JSON.stringify(r))
@@ -180,7 +184,7 @@ try {
     const h = makeHarness({ interruptOk: false })
     const key = 'chat-s-done'
     h.store.set(key, { sessionId: 'ses_gone', chatId: key, directory: '/tmp' })
-    h.store.enqueue(key, { text: '该发了', userId: 'ou_x', messageId: 'm-f', chatId: key })
+    h.store.enqueue(key, { text: '该发了', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm-f', chatId: key })
     const qid = h.store.data.queue[key][0].qid
     const r = await h.bridge.onCardAction({ chatId: key, userId: 'ou_x', action: { a: 'steer', k: key, q: qid }, messageId: 'c1' })
     ok(r?.toast?.content?.includes('当前任务已结束'), '任务已结束时提示明确', JSON.stringify(r))
@@ -193,17 +197,16 @@ try {
     await h.bridge.onMessage({
       chatId: 'oc_group',
       rootId: 'om_bot_root',
-      userId: 'ou_bot_p',
+      sender: { id: 'ou_bot_p', name: '', isBot: true },
       text: 'Lil_O 顺便看下这个',
       messageId: 'm-bot-1',
-      chatType: 'group',
-      isBot: true,
+      isGroup: true,
     })
     ok(h.prompts.length === 0, 'bot 的 @ 没有被注入当前回合')
     ok(h.store.queueLength(key) === 1, 'bot 的 @ 进队列，等当前回合结束')
     ok(h.sent[h.sent.length - 1]?.kind === 'card', 'bot 的 @ 同样回排队卡片')
     const queued = h.store.data.queue[key][0]
-    ok(queued.isBot === true, '排队项带 isBot')
+    ok(queued.sender?.isBot === true, '排队项带 sender（含 isBot）')
   }
 
   // 3g. 不忙时 bot 的 @ 走正常 prompt
@@ -211,7 +214,7 @@ try {
     const h = makeHarness()
     const key = 'chat-bot-idle'
     h.store.set(key, { sessionId: 'ses_run', chatId: key, directory: '/tmp' })
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_bot_p', text: '不忙时的 @', messageId: 'm-bot-4', chatType: 'p2p', isBot: true })
+    await h.bridge.onMessage({ chatId: key, sender: { id: 'ou_bot_p', name: '', isBot: true }, text: '不忙时的 @', messageId: 'm-bot-4' })
     ok(h.prompts.length === 1 && h.prompts[0].text.includes('不忙时的 @'), '不忙时按普通消息发给后端', JSON.stringify(h.prompts))
     ok(h.store.queueLength(key) === 0, '不忙时不入队')
   }
@@ -220,8 +223,8 @@ try {
   {
     const h = makeHarness()
     const key = 'chat-d'
-    h.store.enqueue(key, { text: '算了', userId: 'ou_x', messageId: 'm4', chatId: key })
-    h.store.enqueue(key, { text: '还要', userId: 'ou_x', messageId: 'm4b', chatId: key })
+    h.store.enqueue(key, { text: '算了', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm4', chatId: key })
+    h.store.enqueue(key, { text: '还要', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm4b', chatId: key })
     const qid = h.store.data.queue[key][0].qid
     h.store.setQueuedCard(key, h.store.data.queue[key][0].qid, 'card-drop')
     const r = await h.bridge.onCardAction({ chatId: key, userId: 'ou_x', action: { a: 'drop', k: key, q: qid }, messageId: 'c1' })
@@ -248,7 +251,7 @@ try {
     const h = makeHarness()
     const key = 'chat-drain'
     h.store.set(key, { sessionId: 'ses_run', chatId: key, directory: '/tmp' })
-    h.store.enqueue(key, { text: '排队内容', userId: 'ou_x', messageId: 'm5', chatId: key, origin: '[来源]' })
+    h.store.enqueue(key, { text: '排队内容', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm5', chatId: key, origin: '[来源]' })
     h.store.setQueuedCard(key, h.store.data.queue[key][0].qid, 'card-queued')
     await h.bridge.drainQueue(key)
     ok(h.prompts.some((p) => p.text?.includes('排队内容')), 'drainQueue 把排队消息发给后端')
@@ -267,7 +270,7 @@ try {
     const h = makeHarness()
     const key = 'chat-drain-fail'
     h.store.set(key, { sessionId: 'ses_run', chatId: key, directory: '/tmp' })
-    h.store.enqueue(key, { text: '内容', userId: 'ou_x', messageId: 'm6', chatId: key })
+    h.store.enqueue(key, { text: '内容', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm6', chatId: key })
     h.store.setQueuedCard(key, h.store.data.queue[key][0].qid, 'card-x')
     h.transport.patchCard = async () => {
       throw new Error('飞书 400')
@@ -281,7 +284,7 @@ try {
     const h = makeHarness()
     const key = 'chat-drain-nocard'
     h.store.set(key, { sessionId: 'ses_run', chatId: key, directory: '/tmp' })
-    h.store.enqueue(key, { text: '老条目', userId: 'ou_x', messageId: 'm7', chatId: key })
+    h.store.enqueue(key, { text: '老条目', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm7', chatId: key })
     await h.bridge.drainQueue(key)
     ok(h.patched.length === 0, '没有 cardId 的条目跳过翻新')
   }
@@ -290,7 +293,7 @@ try {
   {
     const h = makeHarness()
     const key = 'chat-late'
-    h.store.enqueue(key, { text: '迟到的点击', userId: 'ou_x', messageId: 'm-late', chatId: key })
+    h.store.enqueue(key, { text: '迟到的点击', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm-late', chatId: key })
     const qid = h.store.data.queue[key][0].qid
     const r = await h.bridge.onCardAction({ chatId: key, userId: 'ou_x', action: { a: 'steer', k: key, q: qid }, messageId: 'c1' })
     ok(r?.toast?.content?.includes('当前任务已结束'), '任务已经结束也有提示')
@@ -311,7 +314,7 @@ try {
       chatId: key,
       meta: { key },
     })
-    h.store.enqueue(key, { text: '排在后面的', userId: 'ou_x', messageId: 'm-cap', chatId: key })
+    h.store.enqueue(key, { text: '排在后面的', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm-cap', chatId: key })
     await h.bridge.drainQueue(key)
     ok(h.store.queueLength(key) === 1, '撞 maxParallel 上限时消息留在队首')
     ok(h.prompts.length === 0, '撞上限没有真发')
@@ -321,7 +324,7 @@ try {
   {
     const h = makeHarness()
     const key = 'chat-restart'
-    h.store.enqueue(key, { text: '重启前排的', userId: 'ou_x', messageId: 'm-rs', chatId: key })
+    h.store.enqueue(key, { text: '重启前排的', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm-rs', chatId: key })
     await h.bridge.start()
     await new Promise((res) => setTimeout(res, 2200))
     ok(h.prompts.some((p) => p.text?.includes('重启前排的')), '重启后 reconcile 把队列里的消息补发出去')
@@ -345,7 +348,7 @@ try {
   {
     const path = join(root, 'state-persist.json')
     const s1 = new Store(path)
-    s1.enqueue('k1', { text: '排队', userId: 'ou_x', messageId: 'm7', chatId: 'k1' })
+    s1.enqueue('k1', { text: '排队', sender: { id: 'ou_x', name: '', isBot: false }, messageId: 'm7', chatId: 'k1' })
     const qid = s1.data.queue.k1[0].qid
     s1.flush()
     const s2 = new Store(path)

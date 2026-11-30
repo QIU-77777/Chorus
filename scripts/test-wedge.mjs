@@ -13,6 +13,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
+import * as _cards from '../src/cards.js'
+/** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
+const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 
 let pass = 0
@@ -38,6 +41,7 @@ function makeBridge({ patchHangs = false } = {}) {
   const store = new Store(join(root, `state-${Math.random().toString(36).slice(2)}.json`))
   const patches = []
   const transport = {
+    ...T,
     sendCard: async () => 'card-1',
     sendText: async () => 'text-1',
     patchCard: async () => {

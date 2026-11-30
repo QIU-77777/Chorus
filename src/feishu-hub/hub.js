@@ -229,6 +229,7 @@ export function createFeishuHub(ctx, deps = {}) {
       const via = async (fn) => fn((await ensure(id)).conn)
       return {
         workspace: 'feishu',
+        label: '飞书',
         cards,
         sendCard: (chatId, card, o) => via((c) => c.sendCard(chatId, card, o)),
         patchCard: (cardId, card) => via((c) => c.patchCard(cardId, card)),

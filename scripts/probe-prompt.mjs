@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { FeishuTransport } from '../src/feishu.js'
 import { Bridge } from '../src/handler.js'
+import * as cards from '../src/cards.js'
 import { Store } from '../src/store.js'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
@@ -95,6 +96,10 @@ function makeHarness(tpl, backendType, dir, layout) {
   const cfg = cfgOf(tpl, backendType, layout)
   const captured = []
   const transport = {
+    workspace: 'feishu',
+    label: '飞书',
+    cards,
+    nameOf: () => '',
     sendCard: async () => 'om_card_probe',
     sendText: async () => 'om_text_probe',
     patchCard: async () => true,

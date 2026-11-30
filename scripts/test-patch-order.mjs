@@ -16,6 +16,9 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 
+import * as _cards from '../src/cards.js'
+/** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
+const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 
 let pass = 0
@@ -49,6 +52,7 @@ function makeHarness({ autoLandMs = 0, rejectPatches = false, streamIntervalMs =
   const pending = [] // 未落地的 patch 的 land 函数
 
   const transport = {
+    ...T,
     sendCard: async () => 'card-1',
     sendText: async () => 'text-1',
     patchCard: (id, card) =>

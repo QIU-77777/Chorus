@@ -496,3 +496,11 @@ export function helpCard(caps = {}) {
   body.push('`/help` 本帮助')
   return textCard(`🤖 ${label} 桥接`, body.join('\n'), 'wathet')
 }
+
+/** 「查看会话」按钮：新建会话卡片底部用，点击回调由 handler 的 sessions 分支处理 */
+export function sessionsButton(ctx) {
+  const value = { a: 'sessions' }
+  if (ctx?.key) value.k = ctx.key
+  if (ctx?.replyTo) value.rt = ctx.replyTo
+  return button('查看会话', value, 'default')
+}

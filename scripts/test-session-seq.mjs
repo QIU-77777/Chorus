@@ -14,6 +14,9 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import * as _cards from '../src/cards.js'
+/** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
+const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const { Store } = await import(`${REPO}src/store.js`)
 const { Bridge, dayStamp } = await import(`${REPO}src/handler.js`)
@@ -97,7 +100,7 @@ function makeBridge(store, behavior = {}) {
     oc,
     store,
     config: { behavior, feishu: {}, agent: {} },
-    transport: {},
+    transport: { ...T },
     logger: quiet,
   })
   return { b, created }
@@ -141,7 +144,7 @@ function makeBridge(store, behavior = {}) {
       return { id: `ses_${created.length}`, title, location: { directory: '/tmp' } }
     },
   }
-  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, agent: {} }, transport: {}, logger: quiet })
+  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, agent: {} }, transport: { ...T }, logger: quiet })
   const mk = (k) => ({ key: `root:${k}`, chatId: 'oc_1', replyTo: k })
   await Promise.all([b.createAndBind(mk('om_a'), '/tmp'), b.createAndBind(mk('om_b'), '/tmp')])
   const nums = created.map((t) => Number(t.match(/新建会话(\d+)$/)[1])).sort((x, y) => x - y)
@@ -183,7 +186,7 @@ function makeBridge(store, behavior = {}) {
       return { id: 'ses_ok', title, location: { directory: '/tmp' } }
     },
   }
-  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, agent: {} }, transport: {}, logger: quiet })
+  const b = new Bridge({ oc, store: new Store(path), config: { behavior: {}, feishu: {}, agent: {} }, transport: { ...T }, logger: quiet })
   const ctx = { key: 'root:om_1', chatId: 'oc_1', replyTo: 'om_1' }
   let threw = false
   try {

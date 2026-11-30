@@ -18,6 +18,9 @@ import { FeishuTransport } from '../src/feishu.js'
 import { flattenContent, contextKeyOf, TopicLog, renderTopicContext } from '../src/topic-context.js'
 import { Bridge } from '../src/handler.js'
 import { Store } from '../src/store.js'
+import * as _cards from '../src/cards.js'
+/** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
+const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 
 let pass = 0
 let fail = 0
@@ -280,6 +283,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   const store = new Store(join(root, 'state.json'))
   const promptCalls = []
   const transport = {
+    ...T,
     sendCard: async () => 'card-1',
     sendText: async () => 'text-1',
     patchCard: async () => true,

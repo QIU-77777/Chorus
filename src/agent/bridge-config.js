@@ -1,6 +1,6 @@
 /**
  * 由成员配置合成 Bridge（src/handler.js）需要的配置对象。
- * allowlist 用 getter 每次现读成员：白名单是热生效字段（契约 §3.2）。
+ * 放行闸门（白名单、@ 判定）在协作空间那一层完成，这里只给 handler 行为参数与默认目录。
  */
 
 /** 卡片与看门狗的行为默认值。产品页面暂不开放这些旋钮，统一取默认 */
@@ -22,15 +22,6 @@ export const BEHAVIOR_DEFAULTS = Object.freeze({
 export function buildBridgeConfig(getMember) {
   const m0 = getMember()
   return {
-    feishu: {
-      get allowlist() {
-        const f = getMember()?.feishu
-        if (!f) return []
-        return f.allowFrom?.length ? f.allowFrom : f.ownerOpenId ? [f.ownerOpenId] : []
-      },
-      listen: [],
-      names: {},
-    },
     agent: { defaultDirectory: m0?.agent?.cwd || process.cwd() },
     behavior: { ...BEHAVIOR_DEFAULTS },
   }

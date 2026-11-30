@@ -58,7 +58,8 @@
  * @property {() => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
  * @property {(chatId:string) => Promise<{openId:string, name:string, avatar:string|null, isBot:boolean}[]>} listChatMembers
  * @property {(personId:string) => string} nameOf
- * @property {object} cards  卡片构造器集合（runCard、textCard、permissionCard…）。handler 通过它取卡片，
+ * @property {string} label  协作空间显示名（用于会话默认标题）
+ * @property {object} cards  卡片构造器集合（runCard、textCard、sessionsButton、permissionCard…）。handler 通过它取卡片，
  *   不直接 import src/cards.js；自建协作空间提供自己的同名构造器即可
  *
  * @typedef {object} Workspace  协作空间实现需要提供的全部能力
