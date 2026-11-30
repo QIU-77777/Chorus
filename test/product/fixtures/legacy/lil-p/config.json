@@ -1,0 +1,9 @@
+{
+  "backend": { "type": "pi", "pi": { "bin": "pi", "extraArgs": ["--no-extensions"] } },
+  "feishu": {
+    "appId": "cli_fixture_p", "appSecret": "FIXTURE-SECRET-P", "domain": "feishu",
+    "allowlist": ["ou_owner_p"], "listen": [], "requireMention": true, "botOpenId": "", "names": {}
+  },
+  "opencode": { "defaultDirectory": "{{WORK}}" },
+  "github": { "mode": "pat", "token": "FIXTURE-PAT-P", "gitName": "lil-p", "gitEmail": "lil-p@example.com" }
+}

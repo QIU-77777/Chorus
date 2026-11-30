@@ -1,0 +1,24 @@
+{
+  "_说明": "旧桥接的执行方式到 ACP 注册表条目的映射。键是旧配置里的取值，值是注册表 id；null 表示没有对应的条目，导入后成员处于需配置状态，由用户重新选择本地智能体。",
+  "unmappedRegistryId": "unmapped",
+  "backendTypes": {
+    "opencode": "opencode",
+    "pi": "pi-acp",
+    "oar": null
+  },
+  "oarRuntimes": {
+    "claude": "claude-acp",
+    "codex": "codex-acp",
+    "pi": "pi-acp",
+    "kimi": "kimi-code",
+    "qwen": "qwen-code",
+    "grok": "grok-build",
+    "opencode": "opencode",
+    "antigravity": "antigravity-acp",
+    "codebuddy": "codebuddy-code",
+    "qoder": "qoder",
+    "devin": "devin",
+    "factory": "factory-droid",
+    "dsh": null
+  }
+}

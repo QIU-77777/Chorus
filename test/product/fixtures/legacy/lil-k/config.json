@@ -1,0 +1,14 @@
+{
+  "backend": { "type": "oar", "oar": { "runtime": "claude", "env": {}, "idleMs": 600000 } },
+  "feishu": {
+    "appId": "cli_fixture_k", "appSecret": "FIXTURE-SECRET-K", "domain": "feishu",
+    "allowlist": ["ou_owner_k", "ou_friend_k"], "listen": ["ou_bot_o"], "requireMention": true,
+    "botOpenId": "ou_bot_k", "names": { "ou_bot_k": "Lil_K", "ou_bot_o": "Lil_O" }
+  },
+  "opencode": { "url": "http://127.0.0.1:19876", "password": "", "defaultDirectory": "{{WORK}}" },
+  "github": {
+    "mode": "app", "appId": "1001", "installationId": "2002", "privateKeyPath": "github-app.pem",
+    "token": "", "gitName": "lil-k-bot[bot]", "gitEmail": "111+lil-k-bot[bot]@users.noreply.github.com"
+  },
+  "behavior": { "maxParallel": 3, "showTools": true, "streamIntervalMs": 1800 }
+}

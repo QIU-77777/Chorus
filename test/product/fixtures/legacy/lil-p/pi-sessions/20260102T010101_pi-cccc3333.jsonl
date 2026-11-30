@@ -1,0 +1,7 @@
+{"type":"session","id":"pi-cccc3333","cwd":"{{WORK}}","timestamp":"2026-01-02T01:01:01.000Z"}
+{"type":"model_change","provider":"x","modelId":"y"}
+{"type":"message","timestamp":"2026-01-02T01:01:05.000Z","message":{"role":"user","content":[{"type":"text","text":"你好，帮我看看这个仓库"}]}}
+{"type":"message","timestamp":"2026-01-02T01:01:20.000Z","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash"},{"type":"text","text":"这是一个桥接项目。"}]}}
+{"type":"message","timestamp":"2026-01-02T01:01:21.000Z","message":{"role":"toolResult","content":[{"type":"text","text":"ignored"}]}}
+not-json-line
+{"type":"message","message":{"role":"user","content":"第二个问题","timestamp":1767315700000}}
