@@ -192,7 +192,7 @@ export function runCard(state, meta = {}) {
 
   // 状态写进标题：光靠一个 emoji 看不出「还在跑」还是「已经停了」，
   // 尤其是流式过程中卡片本来就在一直变，用户需要一个明确的状态词。
-  return card(`${st.icon} ${st.label} · ${meta.title || 'opencode'}`, st.template, elements)
+  return card(`${st.icon} ${st.label} · ${meta.title || '智能体'}`, st.template, elements)
 }
 
 export function textCard(title, body, template = 'blue', buttons = []) {
@@ -286,14 +286,8 @@ export function loginCard(state, { label = '', k = '', rt = '' } = {}) {
   // 地址与设备码在等待回答时也要留在卡片上：人要看着它们才能答
   if (state.url) lines.push('**打开这个地址**\n' + truncate(state.url, 300))
   if (state.userCode) lines.push('**输入这个码** `' + state.userCode + '`')
+  if (state.command) lines.push('**在终端运行**\n```\n' + truncate(state.command, 400) + '\n```')
   if (state.expiresInSeconds) lines.push('**有效期** ' + Math.round(state.expiresInSeconds / 60) + ' 分钟')
-  if (state.phase === 'prompt' && state.prompt) {
-    lines.push('**' + state.prompt.message + '**')
-    if (state.prompt.kind === 'secret') lines.push('_直接把这串内容发到群里，不要加上别的话。_')
-    else if (state.prompt.kind === 'manual_code') lines.push('_把页面给的回执码发到群里。_')
-    else lines.push('_直接回答，在群里发一条消息。_')
-  }
-  if (state.phase === 'prompting') lines.push('已收到，正在交给运行时…')
   if (state.phase === 'done') lines.push(loginDoneBody(state.result))
   for (const i of state.info) lines.push('_' + truncate(i, 200) + '_')
 
@@ -303,13 +297,6 @@ export function loginCard(state, { label = '', k = '', rt = '' } = {}) {
   if (state.url && (state.phase === 'url' || state.phase === 'device_code')) {
     elements.push(
       buttonRow([button(state.phase === 'url' ? '打开链接' : '打开验证页', { a: 'noop', url: state.url }, 'primary', { url: state.url })]),
-    )
-  }
-  if (state.phase === 'prompt' && state.prompt && state.prompt.kind === 'select') {
-    elements.push(
-      buttonRow(
-        state.prompt.options.slice(0, 5).map((o) => button(truncate(o.label, 20), { a: 'login-answer', v: o.id, ...nav }, 'default')),
-      ),
     )
   }
   if (state.phase !== 'done') {
@@ -331,7 +318,7 @@ function loginDoneBody(result) {
     return who ? '已登录：' + who : '已登录。'
   }
   if (result && result.kind === 'cancelled') return '已取消，本机凭据没有变化。'
-  if (result && result.kind === 'unsupported') return '这个运行时不支持在桥接里登录：' + (result.detail || result.reason || '')
+  if (result && result.kind === 'unsupported') return '这个智能体不支持在这里登录：' + (result.detail || result.reason || '')
   return String((result && result.reason) || '失败') + (result && result.detail ? '：' + truncate(result.detail, 300) : '')
 }
 
@@ -351,7 +338,10 @@ export function permissionCard({ request, sessionTitle, k = '', rt = '' }) {
     div(body),
     buttonRow([
       button('允许一次', { a: 'perm', s: request.sessionID, r: request.id, d: 'once', ...nav }, 'primary'),
-      button('总是允许', { a: 'perm', s: request.sessionID, r: request.id, d: 'always', ...nav }, 'default'),
+      // 智能体没有提供「总是允许」选项时不画这个按钮；老调用方不带 kinds，三个按钮都画
+      ...(!request.kinds || request.kinds.includes('allow_always')
+        ? [button('总是允许', { a: 'perm', s: request.sessionID, r: request.id, d: 'always', ...nav }, 'default')]
+        : []),
       button('拒绝', { a: 'perm', s: request.sessionID, r: request.id, d: 'reject', ...nav }, 'danger'),
     ]),
   ])
@@ -365,14 +355,12 @@ export function permissionCard({ request, sessionTitle, k = '', rt = '' }) {
  * 消息正文存在服务端（store 的 queue），卡片只带绑定键与 qid，所以再长的
  * 消息也不会把卡片撑爆；qid 保证按钮只对得上同一条排队消息。
  */
-export function queuedCard({ preview, from, qid, position = 1, k = '', rt = '', steer = false }) {
+export function queuedCard({ preview, from, qid, position = 1, k = '', rt = '' }) {
   const nav = navOf({ k, rt })
   const val = { ...nav, q: qid }
   const where =
     position <= 1 ? '下一个就发它' : `排在队列第 ${position} 位，前面的发完才到它`
-  const hint = steer
-    ? '想改主意：引导 = 立即注入正在跑的任务（下一个步骤边界生效，不中止、不清除已有工作）；取消 = 从队列摘掉。'
-    : '想改主意：取消 = 从队列摘掉。当前后端不支持中途引导，这条消息会等任务结束后自动发出。'
+  const hint = '想改主意：中止并改发 = 取消正在跑的任务，立刻处理这条；取消 = 从队列摘掉。不点的话，这条消息会等任务结束后自动发出。'
   return card('⏳ 已加入队列', 'yellow', [
     div(
       [
@@ -385,7 +373,7 @@ export function queuedCard({ preview, from, qid, position = 1, k = '', rt = '', 
         .join('\n'),
     ),
     buttonRow([
-      ...(steer ? [button('引导', { a: 'steer', ...val }, 'default')] : []),
+      button('中止并改发', { a: 'steer', ...val }, 'default'),
       button('取消', { a: 'drop', ...val }, 'default'),
     ]),
   ])
@@ -452,7 +440,7 @@ export function queuedDroppedCard({ preview, from }) {
   ])
 }
 
-export function statusCard({ session, binding, directory, server, backendLabel = 'opencode', k = '', rt = '' }) {
+export function statusCard({ session, binding, directory, server, backendLabel = '本地智能体', k = '', rt = '' }) {
   const nav = navOf({ k, rt })
   const lines = [
     `**${backendLabel}** ${server?.version ? `v${server.version}` : '未知'} ${server?.ok ? '🟢' : '🔴'}`,
@@ -462,7 +450,7 @@ export function statusCard({ session, binding, directory, server, backendLabel =
   if (session) {
     lines.push(`**标题** ${session.title || '(无标题)'}`)
     lines.push(
-      `**模型** ${session.model?.id ? '`' + session.model.providerID + '/' + session.model.id + '`' : '_未定（发首条消息时确定）_'}`,
+      `**模型** ${session.model?.id ? '`' + (session.model.providerID ? session.model.providerID + '/' : '') + session.model.id + '`' : '_未定（发首条消息时确定）_'}`,
     )
     lines.push(`**Agent** ${session.agent ? '`' + session.agent + '`' : '_默认_'}`)
     if (session.tokens) {
@@ -476,7 +464,7 @@ export function statusCard({ session, binding, directory, server, backendLabel =
 }
 
 export function helpCard(caps = {}) {
-  const label = caps.label || 'opencode'
+  const label = caps.label || '本地智能体'
   const oneShot = Boolean(caps.oneShot)
   const body = [
     '**对话**',
@@ -502,8 +490,8 @@ export function helpCard(caps = {}) {
     '`/status` 查看绑定与服务器状态',
   )
   if (caps.agents !== false) body.push('`/agent` 列出 agent，`/agent <名字>` 切换')
-  if (caps.type === 'oar') {
-    body.push('', '**运行时登录**', '`/login` 登录当前运行时（OAR 后端），卡片给地址与设备码，回执码直接发到群里', '`/logout` 登出')
+  if (caps.login) {
+    body.push('', '**智能体登录**', '`/login` 登录当前本地智能体，卡片给出地址或终端命令')
   }
   body.push('`/help` 本帮助')
   return textCard(`🤖 ${label} 桥接`, body.join('\n'), 'wathet')

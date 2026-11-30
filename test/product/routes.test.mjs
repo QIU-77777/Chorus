@@ -5,7 +5,7 @@ import { ROUTES, OWNER_MODULE, compileRoute, matchRoute } from '../../src/daemon
 import { startTestDaemon } from './helpers.mjs'
 
 /** 已有真实实现的任务：它们的端点不再是 501 占位，由各自的测试覆盖 */
-const IMPLEMENTED_OWNERS = new Set(['T2'])
+const IMPLEMENTED_OWNERS = new Set(['T1', 'T2'])
 
 const contract = readFileSync(new URL('../../docs/product/contract.md', import.meta.url), 'utf8')
 const table = contract.split('<!-- ENDPOINTS:BEGIN -->')[1].split('<!-- ENDPOINTS:END -->')[0]
@@ -32,6 +32,8 @@ test('每个非 T0 模块的占位 routes 覆盖契约里它负责的全部端�
     }
   } finally { await h.close() }
 })
+
+/** 负责任务已经交付真实实现的端点不再是 501 占位；任务合入后在这里登记 */
 
 test('占位端点返回 501 not_implemented 并带 owner；T0 端点不是 501', async () => {
   const h = await startTestDaemon()

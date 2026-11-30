@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { createDaemon } from '../../src/daemon/index.js'
 import { createPlatform } from '../../src/platform/index.js'
 
+/** 测试里不在守护进程启动时联网拉注册表、也不启动本机真实智能体做探测 */
+process.env.OCB_AGENT_AUTOSCAN = '0'
+
 export function tempHome(prefix = 'ocb-test-') {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }

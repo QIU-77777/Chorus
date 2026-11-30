@@ -1,0 +1,225 @@
+/**
+ * Bridge（src/handler.js）使用的后端：把 AgentDriver 与会话索引包成 Bridge 熟悉的一组方法
+ * （health / subscribe / createSession / prompt / interrupt / listSessions / …）。
+ *
+ * 会话索引与消息历史归 SessionIndex；ACP 会话 id 存在索引里，智能体重启后按它恢复。
+ * prompt() 只负责把回合发出去就返回，进度与终态都经 subscribe 的事件送达（与卡片流式刷新的节奏一致）。
+ */
+import { createEventTranslator } from './events.js'
+import { modelRefOf } from './sessions.js'
+
+/** 权限卡片的三个决定 → ACP 选项种类，按优先顺序 */
+const DECISION_KINDS = {
+  once: ['allow_once', 'allow_always'],
+  always: ['allow_always', 'allow_once'],
+  reject: ['reject_once', 'reject_always'],
+}
+
+export class AcpBackend {
+  /**
+   * @param {{driver:import('./driver.js').AgentDriver & {status():any}, sessions:import('./sessions.js').SessionIndex,
+   *   defaultDirectory:string, registryId:string, label:string, getModel?:()=>string|null, host?:object, logger?:any}} o
+   */
+  constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, host = null, logger = console }) {
+    this.driver = driver
+    this.sessions = sessions
+    this.defaultDirectory = defaultDirectory
+    this.registryId = registryId
+    this.label = label
+    this.getModel = getModel
+    this.hostRef = host
+    this.log = logger
+    this.eventSink = null
+    this.statusSink = null
+    this.translate = createEventTranslator()
+    /** 桥接会话 id → 当前回合的累计内容（写入消息历史用） */
+    this.acc = new Map()
+    this.busy = new Set()
+    /** 权限请求 id → 选项列表 */
+    this.permOptions = new Map()
+    /** 桥接会话 id → 建立 ACP 会话之前索引里记着的 acpId（用于判断恢复是否成功） */
+    this.priorAcp = new Map()
+    this.onEvent = (ev) => this.#handle(ev)
+    this.onExit = (info) => this.statusSink?.({ connected: false, reason: `智能体进程退出（${info.signal || `code ${info.code}`}）` })
+  }
+
+  // ---------- Bridge 接口 ----------
+
+  async health() {
+    const st = this.driver.status?.() || {}
+    return { ok: st.running !== false, version: st.version || '', label: this.label }
+  }
+
+  async location() {
+    return { directory: this.defaultDirectory }
+  }
+
+  subscribe(onEvent, onStatus) {
+    this.eventSink = onEvent
+    this.statusSink = onStatus
+    this.driver.events.on('event', this.onEvent)
+    this.driver.events.on('exit', this.onExit)
+    queueMicrotask(() => this.statusSink?.({ connected: true }))
+    return () => {
+      this.driver.events.off('event', this.onEvent)
+      this.driver.events.off('exit', this.onExit)
+      this.eventSink = null
+      this.statusSink = null
+    }
+  }
+
+  setHost(host) {
+    if (this.hostRef) Object.assign(this.hostRef, host)
+    else this.hostRef = host
+  }
+
+  async createSession({ title, directory, model } = {}) {
+    return this.sessions.create({ title, directory: directory || this.defaultDirectory, model: model ?? this.getModel(), registryId: this.registryId })
+  }
+
+  async getSession(id) {
+    const s = this.sessions.get(id)
+    if (!s) throw new Error(`会话 ${id} 不存在`)
+    return s
+  }
+
+  async listSessions({ limit = '100', search } = {}) {
+    let all = this.sessions.list()
+    if (search) all = all.filter((s) => (s.title || '').includes(search))
+    return all.slice(0, Number(limit) || 100)
+  }
+
+  async renameSession(id, title) {
+    const s = this.sessions.update(id, { title })
+    if (!s) throw new Error(`会话 ${id} 不存在`)
+    return s
+  }
+
+  async deleteSession(id) {
+    if (!this.sessions.get(id)) throw new Error(`会话 ${id} 不存在`)
+    if (this.busy.has(id)) throw new Error('有任务正在跑，等它结束再删会话')
+    this.sessions.remove(id)
+    return true
+  }
+
+  async listAgents() {
+    return []
+  }
+  async switchAgent() {
+    throw new Error('当前智能体没有 agent 切换概念；行为由它自己的配置决定')
+  }
+
+  async interrupt(id) {
+    return this.driver.cancel(id)
+  }
+
+  async replyPermission(sessionId, requestId, decision) {
+    const options = this.permOptions.get(requestId) || []
+    this.permOptions.delete(requestId)
+    const kinds = DECISION_KINDS[decision] || DECISION_KINDS.reject
+    const opt = kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean)
+    // 拒绝但智能体没给拒绝选项：按取消处理
+    return this.driver.answerPermission(requestId, opt ? opt.optionId : null)
+  }
+
+  /**
+   * 发出一个回合，不等它结束。
+   * @param {string} sessionId
+   * @param {string} body 发给模型的完整正文（含来源前缀）
+   * @param {{userText?:string, senderName?:string|null}} [opts] 写入历史的原文与发言人
+   */
+  async prompt(sessionId, body, opts = {}) {
+    const entry = this.sessions.get(sessionId)
+    if (!entry) throw new Error(`会话 ${sessionId} 不存在`)
+    this.sessions.appendMessage(sessionId, { role: 'user', text: opts.userText ?? body, senderName: opts.senderName || null })
+    this.priorAcp.set(sessionId, entry.acpId)
+    this.busy.add(sessionId)
+    this.acc.set(sessionId, { text: '', tools: [], lastMessageId: null })
+    this.driver
+      .prompt({
+        sessionKey: sessionId,
+        text: body,
+        cwd: entry.location?.directory || this.defaultDirectory,
+        resume: Boolean(entry.acpId),
+        acpSessionId: entry.acpId,
+        model: this.getModel(),
+        onBusy: 'queue',
+      })
+      .catch((err) => this.log.warn?.(`回合失败（${sessionId}）: ${err.message}`))
+    return 'prompted'
+  }
+
+  /** /login：交给驱动走 ACP authenticate 或终端登录 */
+  login(opts) {
+    return this.driver.login(opts)
+  }
+
+  noteRunEnded() {}
+
+  async close() {
+    this.driver.events.off('event', this.onEvent)
+    this.driver.events.off('exit', this.onExit)
+  }
+
+  // ---------- 驱动事件 ----------
+
+  #emit(type, data) {
+    this.eventSink?.({ type, data })
+  }
+
+  #handle(ev) {
+    const sid = ev.sessionId
+    const d = ev.data || {}
+    const acc = this.acc.get(sid)
+    switch (ev.type) {
+      case 'session': {
+        const prior = this.priorAcp.get(sid)
+        this.sessions.update(sid, { acpId: d.acpSessionId })
+        if (prior && !d.resumed && prior !== d.acpSessionId) {
+          this.#emit('session.text.delta', { sessionID: sid, delta: '_（原会话无法恢复，这条消息在新的上下文里处理）_\n\n' })
+        }
+        return
+      }
+      case 'model': {
+        const ref = modelRefOf(d.model)
+        if (ref) this.sessions.update(sid, { model: ref })
+        break
+      }
+      case 'text':
+        if (acc) {
+          if (d.messageId && acc.lastMessageId && d.messageId !== acc.lastMessageId && acc.text) acc.text += '\n\n'
+          if (d.messageId) acc.lastMessageId = d.messageId
+          acc.text += d.delta || ''
+        }
+        break
+      case 'tool_call':
+        if (acc && d.title) acc.tools.push(d.title)
+        break
+      case 'permission_request':
+        this.permOptions.set(d.id, d.options || [])
+        break
+      case 'done':
+      case 'error':
+        this.#finishTurn(sid, ev.type === 'error' ? d.message : null)
+        break
+      default:
+        break
+    }
+    for (const b of this.translate(ev)) this.#emit(b.type, b.data)
+  }
+
+  #finishTurn(sid, errorMessage) {
+    const acc = this.acc.get(sid)
+    this.acc.delete(sid)
+    this.busy.delete(sid)
+    this.priorAcp.delete(sid)
+    if (!acc) return
+    const text = acc.text.trim() || (errorMessage ? `（执行失败）${errorMessage}` : '')
+    if (!text) return
+    this.sessions.appendMessage(sid, {
+      role: 'assistant',
+      text,
+      toolSummary: acc.tools.length ? acc.tools.slice(-8).join('；') : null,
+    })
+  }
+}

@@ -1,0 +1,326 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createAcpDriver } from '../../src/agent/driver.js'
+import { runLogin, shellLine } from '../../src/agent/login.js'
+import { probeLaunch } from '../../src/agent/probe.js'
+import { tempHome } from './helpers.mjs'
+
+const FAKE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-acp-agent.mjs')
+
+/** 造一个驱动，环境变量控制假智能体的行为 */
+function setup(t, fakeEnv = {}, driverOpts = {}) {
+  const dir = join(t.dir, 'fake-state')
+  const env = { ...process.env, FAKE_STATE_DIR: dir, FAKE_LOG: join(t.dir, 'fake.log'), ...fakeEnv }
+  const launch = { command: FAKE, args: [], env: {}, via: 'direct' }
+  const driver = createAcpDriver({
+    registryId: 'fake-acp',
+    resolveLaunch: () => launch,
+    probeCwd: join(t.dir, 'probe'),
+    baseEnv: () => env,
+    ...driverOpts,
+  })
+  const events = []
+  driver.events.on('event', (e) => events.push(e))
+  const member = { id: 'm1', agent: { registryId: 'fake-acp', cwd: t.dir, model: null, extraArgs: [] } }
+  const calls = () => (existsSync(env.FAKE_LOG) ? readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+  return { driver, env, launch, events, member, calls, types: (key) => events.filter((e) => !key || e.sessionId === key).map((e) => e.type) }
+}
+
+test('probe：已登录的智能体返回 ready、版本、登录方式与模型清单', async () => {
+  const t = tempHome()
+  try {
+    const { driver } = setup(t)
+    const r = await driver.probe()
+    assert.equal(r.state, 'ready')
+    assert.equal(r.loggedIn, true)
+    assert.equal(r.version, '9.9.9')
+    assert.deepEqual(r.authMethods, [{ id: 'fake-login', name: '假登录', type: 'agent' }])
+    const direct = await probeLaunch({ launch: { command: FAKE, args: [], env: {} }, env: { ...process.env, FAKE_STATE_DIR: join(t.dir, 'fs2') }, probeCwd: join(t.dir, 'probe') })
+    assert.deepEqual(direct.models.map((m) => m.id), ['fake-small', 'fake-large'])
+    assert.equal(direct.defaultModel, 'fake-small')
+  } finally { t.cleanup() }
+})
+
+test('probe：未登录返回 needs_login；未安装返回 not_installed', async () => {
+  const t = tempHome()
+  try {
+    const a = setup(t, { FAKE_REQUIRE_AUTH: '1' })
+    const r = await a.driver.probe()
+    assert.equal(r.state, 'needs_login')
+    assert.equal(r.loggedIn, false)
+    const none = createAcpDriver({ registryId: 'x', resolveLaunch: () => null, probeCwd: join(t.dir, 'p') })
+    assert.equal((await none.probe()).state, 'not_installed')
+  } finally { t.cleanup() }
+})
+
+test('probe：启动失败得到 error 状态而不是抛出', async () => {
+  const t = tempHome()
+  try {
+    const driver = createAcpDriver({ registryId: 'x', resolveLaunch: () => ({ command: join(t.dir, 'nope'), args: [], env: {}, via: 'direct' }), probeCwd: join(t.dir, 'p') })
+    const r = await driver.probe()
+    assert.equal(r.state, 'error')
+    assert.match(r.error, /无法启动/)
+  } finally { t.cleanup() }
+})
+
+test('prompt：新会话、流式文本、用量与终态；协议外的横幅行被忽略', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_BANNER: '1' })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await s.driver.prompt({ sessionKey: 'k1', text: '你好', cwd: t.dir })
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(r.resumed, false)
+    assert.ok(r.acpSessionId.startsWith('fake-'))
+    const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, 'echo: 你好')
+    assert.deepEqual(s.types('k1').filter((x) => x !== 'model'), ['turn_started', 'session', 'text', 'text', 'usage', 'done'])
+    const usage = s.events.find((e) => e.type === 'usage')
+    assert.deepEqual([usage.data.tokens.input, usage.data.tokens.output], [10, 5])
+    assert.equal(s.calls().find((c) => c.m === 'newSession').cwd, t.dir)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('prompt：工具调用与工具更新事件', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await s.driver.prompt({ sessionKey: 'k', text: 'tool 请', cwd: t.dir })
+    const call = s.events.find((e) => e.type === 'tool_call')
+    assert.equal(call.data.id, 't1')
+    assert.equal(call.data.kind, 'execute')
+    assert.deepEqual(call.data.input, { command: 'ls -la' })
+    const upd = s.events.find((e) => e.type === 'tool_update')
+    assert.equal(upd.data.status, 'completed')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('权限请求：同意与拒绝都回传给智能体', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    s.driver.events.on('event', (e) => {
+      if (e.type === 'permission_request') {
+        assert.deepEqual(e.data.options.map((o) => o.kind), ['allow_once', 'allow_always', 'reject_once'])
+        s.driver.answerPermission(e.data.id, e.sessionId === 'allow' ? 'allow-once' : 'reject-once')
+      }
+    })
+    await s.driver.prompt({ sessionKey: 'allow', text: 'perm', cwd: t.dir })
+    await s.driver.prompt({ sessionKey: 'deny', text: 'perm', cwd: t.dir })
+    const said = (key) => s.events.filter((e) => e.type === 'text' && e.sessionId === key).map((e) => e.data.delta).join('')
+    assert.equal(said('allow'), '已授权:allow-once')
+    assert.equal(said('deny'), '被拒绝:reject-once')
+    assert.equal(s.driver.answerPermission('perm-999', 'x'), false, '不存在的请求返回 false')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('取消：回合以 cancelled 收尾；等待权限的回合同样结束', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const p = s.driver.prompt({ sessionKey: 'c', text: 'slow', cwd: t.dir })
+    await new Promise((r) => setTimeout(r, 250))
+    assert.equal(await s.driver.cancel('c'), true)
+    const r = await p
+    assert.equal(r.stopReason, 'cancelled')
+    assert.ok(s.events.filter((e) => e.type === 'text').length < 20, '没有输出完 20 块')
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.stopReason, 'cancelled')
+    assert.equal(await s.driver.cancel('c'), false, '没有进行中的回合')
+
+    // 权限请求悬而未决时取消
+    const p2 = s.driver.prompt({ sessionKey: 'c2', text: 'perm', cwd: t.dir })
+    await new Promise((r) => setTimeout(r, 200))
+    await s.driver.cancel('c2')
+    assert.equal((await p2).stopReason, 'cancelled')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('忙时排队：同一会话的第二条等第一条结束；onBusy=cancel 取消当前回合再发', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const slow = s.driver.prompt({ sessionKey: 'q', text: 'slow', cwd: t.dir })
+    await new Promise((r) => setTimeout(r, 100))
+    const second = s.driver.prompt({ sessionKey: 'q', text: '第二条', cwd: t.dir })
+    assert.equal((await slow).stopReason, 'end_turn', '第一条完整结束')
+    assert.equal((await second).stopReason, 'end_turn')
+    const order = s.calls().filter((c) => c.m === 'prompt').map((c) => c.text)
+    assert.deepEqual(order, ['slow', '第二条'])
+
+    const slow2 = s.driver.prompt({ sessionKey: 'q', text: 'slow', cwd: t.dir })
+    await new Promise((r) => setTimeout(r, 100))
+    const redo = s.driver.prompt({ sessionKey: 'q', text: '改发这条', cwd: t.dir, onBusy: 'cancel' })
+    assert.equal((await slow2).stopReason, 'cancelled')
+    assert.equal((await redo).stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('未登录：prompt 失败并给出 auth_required；login 走 authenticate 后可正常对话', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_REQUIRE_AUTH: '1' })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    let authEvent = null
+    s.driver.events.on('auth_required', (e) => (authEvent = e))
+    await assert.rejects(() => s.driver.prompt({ sessionKey: 'a', text: 'hi', cwd: t.dir }), /Authentication required|auth/i)
+    const err = s.events.find((e) => e.type === 'error')
+    assert.equal(err.data.code, 'auth_required')
+    assert.match(err.data.message, /登录/)
+    assert.equal(authEvent.methods[0].id, 'fake-login')
+
+    const interactions = []
+    const res = await s.driver.login({ onInteraction: (i) => interactions.push(i) })
+    assert.deepEqual(res, { loggedIn: true, already: false })
+    assert.ok(interactions.length >= 1)
+    assert.deepEqual(s.calls().filter((c) => c.m === 'authenticate'), [{ m: 'authenticate', methodId: 'fake-login' }])
+    const r = await s.driver.prompt({ sessionKey: 'a', text: 'hi', cwd: t.dir })
+    assert.equal(r.stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('终端登录：给出命令，检测到登录完成后结束；超时与取消有明确错误码', async () => {
+  const t = tempHome()
+  try {
+    const stateDir = join(t.dir, 'fs')
+    const env = { ...process.env, FAKE_STATE_DIR: stateDir, FAKE_REQUIRE_AUTH: '1', FAKE_AUTH: 'terminal' }
+    const launch = { command: FAKE, args: ['--base'], env: {}, via: 'direct' }
+    const seen = []
+    const { writeFileSync, mkdirSync } = await import('node:fs')
+    const done = runLogin({
+      launch, env, probeCwd: join(t.dir, 'p'), pollMs: 150,
+      onInteraction: (i) => {
+        seen.push(i)
+        // 模拟用户在终端里完成登录
+        mkdirSync(stateDir, { recursive: true })
+        setTimeout(() => writeFileSync(join(stateDir, 'authed'), '1'), 300)
+      },
+    })
+    assert.deepEqual(await done, { loggedIn: true, already: false })
+    assert.match(seen[0].command, /fake-acp-agent\.mjs --base --login/)
+
+    await assert.rejects(
+      () => runLogin({ launch, env: { ...env, FAKE_STATE_DIR: join(t.dir, 'fs-timeout') }, probeCwd: join(t.dir, 'p'), pollMs: 50, timeoutMs: 400 }),
+      (e) => e.code === 'login_timeout',
+    )
+    const ac = new AbortController()
+    setTimeout(() => ac.abort(), 200)
+    await assert.rejects(
+      () => runLogin({ launch, env: { ...env, FAKE_STATE_DIR: join(t.dir, 'fs-cancel') }, probeCwd: join(t.dir, 'p'), pollMs: 50, signal: ac.signal }),
+      (e) => e.code === 'login_cancelled',
+    )
+    const noMethod = runLogin({ launch, env: { ...env, FAKE_AUTH: 'none', FAKE_STATE_DIR: join(t.dir, 'fs-none') }, probeCwd: join(t.dir, 'p') })
+    await assert.rejects(() => noMethod, (e) => e.code === 'login_unsupported')
+  } finally { t.cleanup() }
+})
+
+test('shellLine：命令行转义', () => {
+  assert.equal(shellLine('/a b/kimi', ['acp', '--login'], {}, 'darwin'), `'/a b/kimi' acp --login`)
+  assert.equal(shellLine('kimi', ['x'], { A: 'b c' }, 'darwin'), `A='b c' kimi x`)
+  assert.equal(shellLine('C:\\k i\\a.exe', [], {}, 'win32'), '"C:\\k i\\a.exe"')
+})
+
+test('崩溃重启：进程退出时回合以 error 收尾，下一次 prompt 自动重启并恢复会话（load 重放被屏蔽）', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const first = await s.driver.prompt({ sessionKey: 'r', text: '先说一句', cwd: t.dir })
+    const exits = []
+    s.driver.events.on('exit', (e) => exits.push(e))
+    await assert.rejects(() => s.driver.prompt({ sessionKey: 'r', text: 'crash', cwd: t.dir }), /进程退出/)
+    assert.equal(exits.length, 1)
+    assert.equal(exits[0].code, 7)
+    const err = s.events.filter((e) => e.type === 'error').at(-1)
+    assert.match(err.data.message, /进程退出/)
+
+    const before = s.events.length
+    const r = await s.driver.prompt({ sessionKey: 'r', text: '恢复后', cwd: t.dir, resume: true, acpSessionId: first.acpSessionId })
+    assert.equal(r.resumed, true)
+    assert.equal(r.acpSessionId, first.acpSessionId)
+    assert.ok(s.calls().some((c) => c.m === 'loadSession' && c.sessionId === first.acpSessionId))
+    const text = s.events.slice(before).filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, 'echo: 恢复后', '历史重放内容不会进入事件流')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('恢复：智能体声明 resume 时用 session/resume；会话找不到时开新会话并报告 resumed=false', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_RESUME: '1' })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const first = await s.driver.prompt({ sessionKey: 'x', text: 'a', cwd: t.dir })
+    await s.driver.stop()
+    await s.driver.start(s.member, { env: s.env })
+    const again = await s.driver.prompt({ sessionKey: 'x', text: 'b', cwd: t.dir, resume: true, acpSessionId: first.acpSessionId })
+    assert.equal(again.resumed, true)
+    assert.ok(s.calls().some((c) => c.m === 'resumeSession'))
+    assert.ok(!s.calls().some((c) => c.m === 'loadSession'))
+
+    const lost = await s.driver.prompt({ sessionKey: 'y', text: 'c', cwd: t.dir, resume: true, acpSessionId: 'fake-gone' })
+    assert.equal(lost.resumed, false)
+    assert.notEqual(lost.acpSessionId, 'fake-gone')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('模型：成员指定的模型经 session/set_config_option 设置；不在清单里则沿用默认', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await s.driver.prompt({ sessionKey: 'm1', text: 'model', cwd: t.dir, model: 'fake-large' })
+    await s.driver.prompt({ sessionKey: 'm2', text: 'model', cwd: t.dir, model: 'no-such' })
+    const said = (k) => s.events.filter((e) => e.type === 'text' && e.sessionId === k).map((e) => e.data.delta).join('')
+    assert.equal(said('m1'), 'model=fake-large')
+    assert.equal(said('m2'), 'model=fake-small')
+    assert.equal(s.events.find((e) => e.type === 'model' && e.sessionId === 'm1').data.model, 'fake-large')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('宿主工具：按智能体能力挂载 http 或 stdio 类型的 MCP 服务', async () => {
+  const t = tempHome()
+  try {
+    const mk = (fakeEnv) => {
+      const calls = []
+      const s = setup(t, fakeEnv, {
+        mcpServersFor: (caps, key) => {
+          calls.push(key)
+          return caps.mcpCapabilities?.http
+            ? [{ type: 'http', name: 'feishu', url: 'http://127.0.0.1:1/mcp/x', headers: [] }]
+            : [{ name: 'feishu', command: 'node', args: ['x.js'], env: [] }]
+        },
+      })
+      return s
+    }
+    for (const [fakeEnv, expectHttp] of [[{ FAKE_HTTP_MCP: '1' }, true], [{}, false]]) {
+      const s = mk(fakeEnv)
+      await s.driver.start(s.member, { env: s.env })
+      await s.driver.prompt({ sessionKey: 'h', text: 'mcp', cwd: t.dir })
+      const reply = JSON.parse(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''))
+      assert.equal(reply[0].name, 'feishu')
+      assert.equal(reply[0].type === 'http', expectHttp)
+      await s.driver.stop()
+    }
+  } finally { t.cleanup() }
+})
+
+test('停止：stop 之后进程已结束，进行中的回合以错误收尾', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const p = s.driver.prompt({ sessionKey: 's', text: 'slow', cwd: t.dir })
+    await new Promise((r) => setTimeout(r, 150))
+    await s.driver.stop()
+    const r = await p.catch((e) => e)
+    assert.ok(r instanceof Error || r.stopReason === 'cancelled')
+    assert.equal(s.driver.status().running, false)
+  } finally { t.cleanup() }
+})

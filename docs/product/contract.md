@@ -387,6 +387,9 @@
 | `chat_not_found` | 404 | T3 | 机器人不在该群 |
 | `login_unsupported` | 400 | T1 | 该智能体不支持页面内登录 |
 | `login_timeout` | — | T1 | flow 失败码 |
+| `login_failed` / `login_cancelled` | — | T1 | flow 失败码：登录被智能体拒绝 / 用户取消 |
+| `agent_not_installed` | 409 | T1 | 智能体未安装：登录请求返回 409；成员启动失败时写入 `MemberRuntimeStatus.error.code` |
+| `agent_start_failed` | 500 | T1 | 智能体进程启动或握手失败，`message` 带 stderr 尾部 |
 | `flow_no_recheck` / `flow_no_input` | 400 | T0 | flow 不支持该操作 |
 
 ## 6. 内部模块接口
@@ -427,7 +430,45 @@
 
 `HubHandlers`（T3 的 hub 回调，由 `createBridge` 返回）：`onMessage(msg)`、`onCardAction(ctx)`。`msg` 的字段沿用现有 `src/feishu.js` 传给 `Bridge.onMessage` 的对象（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`），并增加 `memberId`。
 
-成员会话索引与运行态放 `members/<id>/state.json`，格式由 T1 定义并在本文件追加说明。T1 删除旧后端后，`src/handler.js` 的依赖由 T1 改造；新旧代码不得互相引用对方的启动路径（旧 `src/index.js`、`admin/server.js` 不被 `src/daemon/` 引用）。
+成员会话索引与运行态放 `members/<id>/state.json`，格式见下文 §6.1.1。`src/handler.js` 的依赖由 T1 改造；新旧代码不得互相引用对方的启动路径（旧 `admin/server.js` 不被 `src/daemon/` 引用）。
+
+#### 6.1.1 成员运行态与会话存储格式（T1 定义）
+
+`members/<id>/state.json`（`src/store.js` 的 `Store`，成员运行时由桥接独占读写，停止时才可由其他模块只读）：
+
+```jsonc
+{
+  "version": 1,
+  "chats": {                        // 话题绑定。键 = 绑定键：私聊是 chat_id，群里一个话题是 "root:<话题根消息 id>"
+    "root:om_xxx": { "key": "root:om_xxx", "chatId": "oc_xxx", "replyTo": "om_xxx|null",
+                     "sessionId": "acp-1a2b3c4d", "directory": "/abs/path", "chatName": "可选", "updatedAt": 1700000000000 }
+  },
+  "queue":    { "<绑定键>": [ { "qid", "text", "userId", "messageId", "chatId", "replyTo", "cardId", "at" } ] },  // 忙时排队的消息
+  "inflight": { "<桥接会话 id>": { "cardId", "chatId", "replyTo", "key", "startedAt" } },                     // 未收尾的执行卡片，重启时标为已中断
+  "sessionSeq": { "day": "20260101", "n": 3 }
+}
+```
+
+`members/<id>/sessions/`：
+
+| 文件 | 内容 |
+|---|---|
+| `index.json` | `{version:1, sessions:{ <桥接会话 id>: {id, title, location:{directory}, model:{providerID,id}\|null, registryId, acpId\|null, messageCount, time:{created,updated}} }}`。桥接会话 id 形如 `acp-xxxxxxxx`；`acpId` 是智能体自己的会话 id，智能体重启后按它 `session/resume`（或 `session/load`）恢复 |
+| `<桥接会话 id>.jsonl` | 每行一条消息 `{id, role:'user'\|'assistant'\|'system', text, senderName\|null, at(ISO), toolSummary\|null}` |
+| `imported/<名字>.json` | **T5 写入、T1 只读**：迁移而来、ACP 下无法恢复的旧会话。`{key, kind:'chat'\|'thread', chatId, chatName\|null, threadId\|null, title\|null, updatedAt(ISO), messages:[{id?, role, text, senderName?, at?, toolSummary?}]}`。`<名字>` 由 T5 取，在成员内唯一，仅含 `[A-Za-z0-9._-]`；API 里的会话 key 为 `imported/<名字>`，恒为 `readonly:true, imported:true` |
+
+`GET /api/members/:id/sessions` 的列表项 = `state.json.chats` 里有会话的绑定 ∪ `imported/` 全部记录，按 `updatedAt` 倒序；`cursor` 是不透明字符串（当前实现为偏移量）。`GET .../messages` 的 `before` 同样不透明，`nextBefore` 为 null 表示已到最早。成员停止时这两个端点直接读盘，仍然可用。
+
+#### 6.1.2 其他约定
+
+- `AgentDriver.start(member, {env, redactions?})`：`redactions` 可选，来自 `IdentityEnv.buildEnv`，用于从智能体 stderr 日志里抹掉明文；另外名字含 TOKEN / SECRET / PASSWORD / PRIVATE / API_KEY 的环境变量值也会被抹掉。
+- `AgentDriver.prompt` 额外接受 `acpSessionId`、`model`、`onBusy`，resolve 值额外带 `acpSessionId`、`resumed`。`login` 的 `onInteraction` 额外带 `command`（终端类登录要用户在终端运行的整行命令）。
+- 智能体进程意外退出：进行中的回合以 `error` 事件收尾，`events` 触发 `'exit'`；下一次 `prompt` 自动重启进程并恢复会话。成员状态不因此变为 `error`（只有 `start` 失败才会）。
+- 登录 flow（kind `agent.login`）的 `data`：`{message?:string, url?:string, code?:string, command?:string}`，`awaiting_user` 状态下前端把 `command` 显示成可复制的终端命令，flow 每 4 秒自动检测登录是否完成，10 分钟超时（`login_timeout`）。
+- SSE `agents.updated` 除逐个智能体的 `{registryId, state}` 外，整轮扫描结束时再发一条 `{registryId:'*', state:'scanned', scanId}`。
+- 宿主工具（`send_message`、`list_chats`、`ask_human`）经 ACP `session/new` 的 `mcpServers` 注入：智能体声明支持 http 类 MCP 时给 http 条目，否则给 stdio 条目（`node src/agent/host-mcp-stdio.js`，转发到守护进程内仅监听 127.0.0.1 的服务，路径带每次启动随机的令牌）。环境变量 `OCB_AGENT_HOST_TOOLS=0` 关闭。
+- `HubHandlers.onMessage(msg)` 可选字段：`chatName`（群名，记入绑定供会话列表展示）、`senderName`（发言人显示名，写入消息历史）。
+- `createBridge` 返回的 `handlers.onMessage` 不再做白名单与 @ 判定（FeishuHub 已做）；`onCardAction` 仍按 `member.feishu.allowFrom`（缺省为 `[ownerOpenId]`）校验点按钮的人。Bridge 对出站只依赖 `transport.sendCard(chatId, card, {replyTo})`、`patchCard(messageId, card)`、`sendText(chatId, text, {replyTo})`，前两个的卡片参数是飞书 2.0 卡片 JSON，`sendCard` / `sendText` 返回消息 id 字符串。
 
 ### 6.2 IdentityEnv（T2）
 

@@ -8,12 +8,10 @@
  * 只把「磁盘上已不存在的绑定」从内存删掉，不把磁盘内容灌进内存——桥接自己的
  * 新增与 queue/inflight/sessionSeq 等运行时状态因此不会丢。
  *
- * pi 侧同理：PiBackend._index 是 index.json 的内存缓存，后台删掉会话文件后
- * 要置空，否则 /sessions 还列着已删的会话。
  */
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 
 let pass = 0
@@ -30,7 +28,6 @@ function ok(cond, name, extra = '') {
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const { Store } = await import(join(REPO, 'src', 'store.js'))
-const { PiBackend } = await import(join(REPO, 'src', 'pi.js'))
 
 /** 写一份 state.json（模拟桥接自己的落盘或管理后台的修改）。
  *  传对象就序列化；传字符串就原样写（用来构造损坏文件） */
@@ -117,37 +114,6 @@ try {
     writeState(path, withoutB)
     ok(await waitFor(() => !('root:om_thread_b' in st3.data.chats)), '监听触发后内存同步删除')
     ok('oc_chat_a' in st3.data.chats, '监听同步不误删其余绑定')
-
-    rmSync(dir, { recursive: true, force: true })
-  }
-
-  // ---------- 2. pi 索引缓存失效 ----------
-  {
-    const dir = mkdtempSync(join(tmpdir(), 'ocb-piwatch-'))
-    const sessionDir = join(dir, 'pi-sessions')
-    const backend = new PiBackend({
-      cfg: { backend: { type: 'pi', pi: {} }, opencode: {}, behavior: {} },
-      sessionDir,
-      logger: { warn() {}, info() {} },
-    })
-    const sid = 'pi-aaaa1111'
-    writeFileSync(join(sessionDir, `2026-11-12T00-00-00_${sid}.jsonl`), '{"type":"session"}\n')
-    writeFileSync(join(sessionDir, 'index.json'), JSON.stringify({
-      [sid]: { id: sid, title: '旧标题', location: { directory: '/tmp/x' }, time: { updated: 1 } },
-    }))
-    ok(Boolean(backend._load()[sid]), '索引缓存里读到会话')
-
-    // 管理后台删掉这个会话：索引条目与文件都没了
-    rmSync(join(sessionDir, `2026-11-12T00-00-00_${sid}.jsonl`))
-    writeFileSync(join(sessionDir, 'index.json'), '{}')
-    ok(await waitFor(() => !backend._load()[sid]), '目录外部改动后索引缓存置空，重读即新内容')
-    ok(!backend._load()[sid], '重读后的索引里没有已删的会话')
-
-    // 后台改索引（不是删）：同样要能读到新值
-    writeFileSync(join(sessionDir, 'index.json'), JSON.stringify({
-      [sid]: { id: sid, title: '新标题', location: { directory: '/tmp/x' }, time: { updated: 2 } },
-    }))
-    ok(await waitFor(() => backend._load()[sid]?.title === '新标题'), '索引被外部改写后缓存同样失效')
 
     rmSync(dir, { recursive: true, force: true })
   }

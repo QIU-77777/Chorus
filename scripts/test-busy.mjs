@@ -44,7 +44,7 @@ function busyRun(h, key, sessionId = 'ses_run') {
   return key
 }
 
-function makeHarness({ interruptOk = true, caps = { type: 'opencode', label: 'opencode', steer: true } } = {}) {
+function makeHarness({ interruptOk = true, caps = { type: 'acp', label: '测试智能体', steer: false } } = {}) {
   const store = new Store(join(root, `state-${Math.random().toString(36).slice(2)}.json`))
   const sent = []
   const patched = []
@@ -88,7 +88,7 @@ function makeHarness({ interruptOk = true, caps = { type: 'opencode', label: 'op
   }
   const cfg = {
     feishu: { allowlist: [], names: {} },
-    opencode: { defaultDirectory: '/tmp', defaultModel: '' },
+    agent: { defaultDirectory: '/tmp', defaultModel: '' },
     behavior: { streamIntervalMs: 1800, maxParallel: 0, idleTimeoutMs: 0, maxBodyChars: 6000 },
   }
   const bridge = new Bridge({ oc, store, config: cfg, transport, capabilities: caps })
@@ -105,7 +105,7 @@ try {
     ok(last?.kind === 'card', '忙等时回的是交互卡片，不是纯文本提示')
     ok(last?.card?.header?.title?.content?.includes('已加入队列'), '卡片标题说明已加入队列')
     const btns = JSON.stringify(last?.card)
-    ok(btns.includes('引导') && btns.includes('取消'), '卡片带两个改主意的按钮')
+    ok(btns.includes('中止并改发') && btns.includes('取消'), '卡片带两个改主意的按钮')
     // 按钮标签收在这里：标题里的「已加入队列」不是按钮，不能拿来证明有第三个按钮
     const btnLabels = []
     const walk = (o) => {
@@ -141,14 +141,12 @@ try {
     ok(body2.includes('第 2 位'), '第二张卡片告诉用户排在第 2 位')
   }
 
-  // 2b. 不支持 steer 的后端（桩后端，caps.steer=false；真实 pi 现在也有 steer）：
-  // 排队卡片只有取消，没有引导
+  // 2b. 排队卡片只有两个按钮，并说明不点的话会等任务结束后自动发出
   {
-    const h = makeHarness({ caps: { type: 'pi', label: 'pi', steer: false } })
-    const key = busyRun(h, 'chat-nosteer')
+    const h = makeHarness()
+    const key = busyRun(h, 'chat-hint')
     await h.bridge.onMessage({ chatId: key, userId: 'ou_x', text: '帮我跑个测试', messageId: 'm-ns', chatType: 'p2p' })
     const last = h.sent[h.sent.length - 1]
-    ok(last?.kind === 'card', '不支持 steer 时回的也是卡片')
     const btnLabels = []
     const walk = (o) => {
       if (Array.isArray(o)) o.forEach(walk)
@@ -158,50 +156,37 @@ try {
       }
     }
     walk(last?.card)
-    ok(btnLabels.length === 1 && btnLabels[0].includes('取消'), '不支持 steer 的排队卡片只有取消一个按钮', JSON.stringify(btnLabels))
-    ok(!btnLabels.some((l) => l.includes('引导')), '不支持 steer 的排队卡片没有「引导」按钮')
-    ok(JSON.stringify(last?.card).includes('不支持中途引导'), '不支持 steer 的排队卡片说明为什么不给引导')
-    ok(h.store.queueLength(key) === 1, '不支持 steer 时消息同样默认进队列')
+    ok(btnLabels.length === 2 && btnLabels[0] === '中止并改发' && btnLabels[1] === '取消', '排队卡片按钮是「中止并改发」与「取消」', JSON.stringify(btnLabels))
+    ok(JSON.stringify(last?.card).includes('等任务结束后自动发出'), '卡片说明不点按钮时的行为')
   }
 
-  // 3. 引导（支持 steer 的后端）：消息出队，以 delivery=steer 注入正在跑的
-  // 会话，不中止、不清除已有工作——这是行业里 steer 的定义
+  // 3. 中止并改发：消息提到队首，取消当前回合；不往正在跑的回合里注入
   {
     const h = makeHarness()
     const key = busyRun(h, 'chat-s')
     h.store.enqueue(key, { text: '排队已久的', userId: 'ou_x', messageId: 'm0', chatId: key })
     h.store.enqueue(key, { text: '插队消息', userId: 'ou_x', messageId: 'm3', chatId: key })
-    h.store.setQueuedCard(key, h.store.data.queue[key][1].qid, 'card-steer')
     const qid = h.store.data.queue[key][1].qid
     const r = await h.bridge.onCardAction({ chatId: key, userId: 'ou_x', action: { a: 'steer', k: key, q: qid }, messageId: 'c1' })
-    ok(r?.toast?.content?.includes('已引导'), 'steer 的提示说已引导')
-    ok(h.prompts.some((p) => p.text === '插队消息' && p.delivery === 'steer'), '消息以 delivery=steer 注入当前会话')
-    ok(!h.prompts.some((p) => p.interrupt === 'ses_run'), 'steer 不中止当前任务')
-    ok(h.store.queueLength(key) === 1, '被引导的消息出队（不留在队列里重复发送）')
-    ok(h.store.dequeue(key)?.text === '排队已久的', '队列里剩下的那条没被动')
-    const patch = h.patched.find((p) => p.messageId === 'card-steer')
-    ok(Boolean(patch), '引导后翻新排队卡片')
-    ok(patch?.card?.header?.title?.content?.includes('已引导'), '翻新后的标题说明已引导', patch?.card?.header?.title?.content)
-    ok(!JSON.stringify(patch?.card).includes('取消'), '翻新后撤掉按钮')
+    ok(r?.toast?.content?.includes('已中止当前任务'), '提示说已中止当前任务', JSON.stringify(r))
+    ok(h.prompts.some((p) => p.interrupt === 'ses_run'), '取消了当前回合')
+    ok(!h.prompts.some((p) => p.text), '没有往正在跑的回合里注入消息')
+    ok(h.store.data.queue[key][0].text === '插队消息', '被点的消息提到了队首')
+    ok(h.store.queueLength(key) === 2, '两条消息都还在队列里，等收尾后接着发')
   }
 
-  // 3b. steer 注入失败：消息不丢，放回队首并按老路数中止改发
+  // 3b. 当前回合已经结束时点「中止并改发」：补一次排空，不用等下一次任务
   {
-    const h = makeHarness()
-    const key = busyRun(h, 'chat-s-fail')
-    h.store.enqueue(key, { text: '注入会失败', userId: 'ou_x', messageId: 'm-f', chatId: key })
-    h.store.setQueuedCard(key, h.store.data.queue[key][0].qid, 'card-steer-fail')
-    h.oc.prompt = async () => { throw new Error('serve 不认识 delivery') }
+    const h = makeHarness({ interruptOk: false })
+    const key = 'chat-s-done'
+    h.store.set(key, { sessionId: 'ses_gone', chatId: key, directory: '/tmp' })
+    h.store.enqueue(key, { text: '该发了', userId: 'ou_x', messageId: 'm-f', chatId: key })
     const qid = h.store.data.queue[key][0].qid
     const r = await h.bridge.onCardAction({ chatId: key, userId: 'ou_x', action: { a: 'steer', k: key, q: qid }, messageId: 'c1' })
-    ok(r?.toast?.content?.includes('注入失败'), '注入失败有明确提示')
-    ok(h.store.queueLength(key) === 1, '注入失败的消息放回队列，不丢')
-    ok(h.store.dequeue(key)?.text === '注入会失败', '放回的是同一条')
-    ok(h.prompts.some((p) => p.interrupt === 'ses_run'), '注入失败后退回中断改发')
+    ok(r?.toast?.content?.includes('当前任务已结束'), '任务已结束时提示明确', JSON.stringify(r))
   }
 
-  // 3c. bot 之间的 @ 忙时直接 steer：不入队、不中断、群里看得到反馈。
-  // 群消息的 key 由 rootId 推出（与生产一致：feishu.js 的 root: 前缀）
+  // 3c. bot 之间的 @ 忙时同样排队：ACP 不支持注入，不分流
   {
     const h = makeHarness()
     const key = busyRun(h, 'root:om_bot_root')
@@ -214,63 +199,20 @@ try {
       chatType: 'group',
       isBot: true,
     })
-    ok(
-      h.prompts.some((p) => p.id === 'ses_run' && p.text === 'Lil_O 顺便看下这个' && p.delivery === 'steer'),
-      'bot 的 @ 以 delivery=steer 注入当前会话',
-    )
-    ok(!h.prompts.some((p) => p.interrupt === 'ses_run'), 'steer 不中止当前任务')
-    ok(h.store.queueLength(key) === 0, 'bot 的 @ 不进队列——没有二次唤醒')
-    ok(h.sent.filter((s) => s.kind === 'card').length === 0, '不弹排队卡片')
-    const last = h.sent[h.sent.length - 1]
-    ok(last?.kind === 'text' && /已引导/.test(last.text), '群里收到一条注入反馈', last?.text)
-    ok(last?.text?.includes('ou_bot_p'), '反馈带发送者（谁的消息）', last?.text)
-    ok(last?.text?.includes('Lil_O 顺便看下这个'), '反馈带内容预览（注入的是什么）', last?.text)
-    ok(last?.opts?.replyTo === 'om_bot_root', '反馈发在话题里')
+    ok(h.prompts.length === 0, 'bot 的 @ 没有被注入当前回合')
+    ok(h.store.queueLength(key) === 1, 'bot 的 @ 进队列，等当前回合结束')
+    ok(h.sent[h.sent.length - 1]?.kind === 'card', 'bot 的 @ 同样回排队卡片')
+    const queued = h.store.data.queue[key][0]
+    ok(queued.isBot === true, '排队项带 isBot')
   }
 
-  // 3d. bot @ 的 steer 注入失败：消息不丢，退回排队（人类的默认路）
-  {
-    const h = makeHarness()
-    const key = busyRun(h, 'chat-bot-fail')
-    h.oc.prompt = async () => { throw new Error('serve 返回 400') }
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_bot_p', text: '注不进去的那条', messageId: 'm-bot-2', chatType: 'p2p', isBot: true })
-    ok(h.prompts.length === 0, '注入失败没有把消息发给后端')
-    ok(h.store.queueLength(key) === 1, '注入失败退回排队，消息不丢')
-    // 排队项要带 isBot：出队重放时若又撞上忙等，bot 消息仍该走 steer 自动
-    // 注入那条路，不能因为快照里没带就被当成人类消息重新排队
-    const backInQueue = h.store.dequeue(key)
-    ok(backInQueue?.text === '注不进去的那条', '排队的是同一条')
-    ok(backInQueue?.isBot === true, '排队项带 isBot（重放再撞忙等时仍走 steer）')
-    const last = h.sent[h.sent.length - 1]
-    ok(last?.kind === 'card' && JSON.stringify(last.card).includes('已加入队列'), '退回排队时补一张排队卡片')
-  }
-
-  // 3e. 人类的 @ 忙时仍然排队：steer 只分给 bot，不改变人的默认行为
-  {
-    const h = makeHarness()
-    const key = busyRun(h, 'chat-human')
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_x', text: '人的消息', messageId: 'm-human', chatType: 'p2p' })
-    ok(!h.prompts.some((p) => p.delivery === 'steer'), '人类的 @ 不被 steer 分流')
-    ok(h.store.queueLength(key) === 1, '人类的 @ 照旧进队列')
-    ok(h.sent[h.sent.length - 1]?.kind === 'card', '人类的 @ 照旧回排队卡片')
-  }
-
-  // 3f. 不支持 steer 的后端（桩后端，caps.steer=false）：bot 的 @ 也按排队处理
-  {
-    const h = makeHarness({ caps: { type: 'pi', label: 'pi', steer: false } })
-    const key = busyRun(h, 'chat-bot-pi')
-    await h.bridge.onMessage({ chatId: key, userId: 'ou_bot_p', text: 'pi 侧的 @', messageId: 'm-bot-3', chatType: 'p2p', isBot: true })
-    ok(h.prompts.length === 0, '没有注入通道时不假装 steer')
-    ok(h.store.queueLength(key) === 1, '没有注入通道时 bot 的 @ 照旧排队')
-  }
-
-  // 3g. 不忙时 bot 的 @ 走正常 prompt，不带 delivery
+  // 3g. 不忙时 bot 的 @ 走正常 prompt
   {
     const h = makeHarness()
     const key = 'chat-bot-idle'
     h.store.set(key, { sessionId: 'ses_run', chatId: key, directory: '/tmp' })
     await h.bridge.onMessage({ chatId: key, userId: 'ou_bot_p', text: '不忙时的 @', messageId: 'm-bot-4', chatType: 'p2p', isBot: true })
-    ok(h.prompts.length === 1 && h.prompts[0].delivery === undefined, '不忙时按普通消息发给后端', JSON.stringify(h.prompts))
+    ok(h.prompts.length === 1 && h.prompts[0].text.includes('不忙时的 @'), '不忙时按普通消息发给后端', JSON.stringify(h.prompts))
     ok(h.store.queueLength(key) === 0, '不忙时不入队')
   }
 
@@ -290,7 +232,7 @@ try {
     const patch = h.patched.find((p) => p.messageId === 'card-drop')
     ok(Boolean(patch), '取消时翻新了排队卡片')
     ok(patch?.card?.header?.title?.content?.includes('已取消'), '翻新后的标题说明已取消', patch?.card?.header?.title?.content)
-    ok(!JSON.stringify(patch?.card).includes('引导'), '翻新后撤掉「引导」')
+    ok(!JSON.stringify(patch?.card).includes('中止并改发'), '翻新后撤掉「中止并改发」')
   }
 
   // 5. 按钮点的是已经发出去的消息：明确提示，不静默
@@ -385,8 +327,7 @@ try {
     ok(h.prompts.some((p) => p.text?.includes('重启前排的')), '重启后 reconcile 把队列里的消息补发出去')
   }
 
-  // 9b. opencode 没显式指定模型时，session.model 是空的；真实模型在
-  // session.step.started 的 data.model 里报出来，卡片前缀要能补上
+  // 9b. 会话建立前模型未知；智能体在会话建立后报出真实模型（backend.meta），卡片前缀要能补上
   {
     const h = makeHarness()
     const key = 'chat-model'
@@ -395,22 +336,9 @@ try {
     st.status = 'running'
     h.bridge.runs.set('ses_m', { state: st, cardId: 'c-m', chatId: key, lastFlush: 0, meta: { key, model: '' } })
     const run = h.bridge.runs.get('ses_m')
-    ok(run.meta.model === '', '起跑时模型为空（opencode 未指定模型的会话就是这样）')
-    h.bridge.onEvent({
-      type: 'session.step.started',
-      data: { sessionID: 'ses_m', model: { providerID: 'stepgo', id: 'deepseek-v4.1-flash-working' } },
-    })
-    ok(
-      run.meta.model === 'stepgo/deepseek-v4.1-flash-working',
-      'step.started 报出的模型补进卡片前缀',
-      JSON.stringify(run.meta.model),
-    )
-    // 已经有值时不覆盖：第一次拿到的是本回合实际运行的模型
-    h.bridge.onEvent({
-      type: 'session.step.started',
-      data: { sessionID: 'ses_m', model: { providerID: 'other', id: 'x' } },
-    })
-    ok(run.meta.model === 'stepgo/deepseek-v4.1-flash-working', '已有模型时不覆盖', JSON.stringify(run.meta.model))
+    ok(run.meta.model === '', '起跑时模型为空')
+    h.bridge.onEvent({ type: 'backend.meta', data: { sessionID: 'ses_m', model: 'deepseek-v4.1-flash' } })
+    ok(run.meta.model === 'deepseek-v4.1-flash', 'backend.meta 报出的模型补进卡片前缀', JSON.stringify(run.meta.model))
   }
 
   // 10. 落盘：队列重新 load 不丢，qid 也带回来（按钮还点得动）

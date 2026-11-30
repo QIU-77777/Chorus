@@ -12,12 +12,11 @@ import {
   textCard,
   queuedCard,
   queuedSentCard,
-  queuedSteeredCard,
   queuedDroppedCard,
 } from './cards.js'
 import { truncate } from './render.js'
 import { renderXmlBody } from './prompt-layout.js'
-import { LoginFlow } from './oar-login.js'
+import { LoginSession } from './agent/login-session.js'
 
 const MAX_PROMPT_CHARS = 20000
 
@@ -30,15 +29,15 @@ export function dayStamp(d = new Date()) {
 export class Bridge {
   /**
    * @param {object} opts
-   * @param {import('./oc.js').OpencodeClient} opts.oc
+   * @param {import('./agent/backend.js').AcpBackend} opts.oc  智能体后端（历史变量名，保持不变）
    * @param {import('./store.js').Store} opts.store
-   * @param {object} opts.config
-   * @param {object} opts.transport  sendCard/patchCard/sendText
+   * @param {object} opts.config  由 src/agent/bridge-config.js 合成
+   * @param {object} opts.transport  出站：sendCard / patchCard / sendText。Bridge 只依赖这三个方法与
+   *   HubHandlers.onMessage 传进来的标准化消息，不接触飞书 SDK
    */
   constructor({ oc, store, config, transport, capabilities = {}, logger = console }) {
-    // oc 只是历史变量名：现在是 createBackend() 给的后端，可能是常驻 HTTP
-    // 服务（opencode serve），也可能是长驻 RPC 子进程（pi）。两者实现同一
-    // 组方法 + 同形状的 SSE 事件。
+    // oc 是历史变量名：现在是 ACP 后端（src/agent/backend.js），
+    // 事件形状沿用 RunState 消费的 session.* 一族。
     this.oc = oc
     this.store = store
     this.cfg = config
@@ -50,9 +49,6 @@ export class Bridge {
     this.runs = new Map()
     /** @type {Map<string, {sessions: any[], expires: number}>} */
     this.sessionCache = new Map()
-    /** 会话 id -> 父会话 id（opencode 会话数据的 parentID）或 null。子代理
-     *  活动计入母回合时按它沿链上找，见 _noteSubSession */
-    this.sessionParent = new Map()
     this.seenMessages = new Map()
     /** chatId -> 等待中的提问（ask_human 工具）：下一条同会话的消息就是回答 */
     this.pendingAsks = new Map()
@@ -62,7 +58,7 @@ export class Bridge {
 
   // ---------- 生命周期 ----------
 
-  /** 后端能力后到（OAR 异步解析）时整体替换，渲染与命令降级跟着变 */
+  /** 后端能力变化时整体替换，渲染与命令降级跟着变 */
   setCaps(caps) {
     this.caps = caps
   }
@@ -73,31 +69,17 @@ export class Bridge {
     this.stopEvents = this.oc.subscribe(
       (ev) => this.onEvent(ev),
       (s) => {
-        // OAR 后端的能力是异步解析的：解析完成前是保守值（不渲染 steer 按钮、
-        // 忙时不注入），解析完成后随状态事件送上来，换掉它，卡片与 /help 按
-        // 运行时的真实能力渲染
         if (s.caps) this.setCaps(s.caps)
-        const label = this.caps.label || 'opencode'
-        if (s.connected) this.log.info(`${label} 后端已就绪`)
-        else this.log.warn(`${label} 事件通道断开: ${s.reason || ''}`)
+        const label = this.caps.label || '本地智能体'
+        if (s.connected) this.log.info(`${label} 已就绪`)
+        else this.log.warn(`${label} 连接断开: ${s.reason || ''}`)
       },
     )
-    // 看门狗：事件流静默太久就判定卡死，否则卡片会永远停在「执行中」。——
-    // 只对 opencode 有意义。它的事件来自 SSE 流，流断了就不会再有事件，而运行
-    // 可能还挂着；实测一次模型流 7 秒后断掉，卡片在「执行中」挂了 16 分钟。
-    //
-    // pi 后端不适用：pi 的事件从子进程 stdout 逐行解析，跑 npm install 这类
-    // 「一直刷进度但产不出 JSON 事件」的命令时，stdout 在流动、事件却长时间
-    // 没有——按事件静默判定卡死会误杀健康的运行。pi 的卡死由
-    // backend.pi.timeoutMs（模型静默档）与 backend.pi.toolTimeoutMs（工具在飞
-    // 档）按 stdout 静默判定（见 src/pi.js 的 bump），而且
-    // 它触发时会真的杀进程；看门狗只翻新卡片不碰进程，会留下「卡片显示失败、
-    // 进程还在跑」的误导状态。两层对 pi 是重复且有害的，所以这里直接跳过。
-    //
-    // 扫描间隔跟着阈值缩：固定 60 秒的话，120 秒阈值的最坏检测延迟是 180 秒
-    // （错过一次扫描就得多等一个周期）。取阈值的 1/4，最短 15 秒。
-    // 扫描本身对两个后端都要常开——即使 idleMs 为 0（关了静默判定），checkIdle
-    // 里的「终态卡片 patch 卡死」安全网仍然要跑，否则 pi 会丢掉那层保护
+    // 看门狗：事件静默太久就判定卡死，否则卡片会永远停在「执行中」。
+    // 智能体进程挂住时不会再有事件，而回合可能还挂着。扫描间隔跟着阈值缩：
+    // 固定 60 秒的话，阈值 120 秒时最坏检测延迟是 180 秒。取阈值的 1/4，最短 15 秒。
+    // 扫描本身常开——即使 idleMs 为 0（关了静默判定），checkIdle 里
+    // 「终态卡片 patch 卡死」的安全网仍然要跑
     const idleMs = this.watchdogIdleMs()
     const tick = idleMs > 0 ? Math.min(60_000, Math.max(15_000, Math.floor(idleMs / 4))) : 60_000
     this.watchdog = setInterval(() => this.checkIdle(idleMs), tick)
@@ -123,7 +105,7 @@ export class Bridge {
         st.startedAt = it.startedAt || Date.now()
         st.updatedAt = Date.now()
         st.text =
-          '这次执行被中断了：桥接进程在它跑完之前退出过（改代码重启 `npm run up` 也会）。\n\n' +
+          '这次执行被中断了：守护进程在它跑完之前退出过。\n\n' +
           '需要的话把刚才那句重发一次。'
         try {
           await this.t.patchCard(
@@ -151,22 +133,15 @@ export class Bridge {
     }
   }
 
-  /**
-   * 看门狗的「事件静默」阈值（毫秒）。pi 后端返回 0 = 不按事件静默判定。
-   *
-   * 抽成方法是为了能直接断言这个分流：pi 的事件从子进程 stdout 逐行解析，
-   * 「stdout 在刷但产不出 JSON 事件」的命令（npm install、长 bash）会让事件
-   * 长时间没有而进程完全健康，按事件静默判定就是误杀。详见 start() 里的注释。
-   */
+  /** 看门狗的「事件静默」阈值（毫秒）。0 = 不按事件静默判定 */
   watchdogIdleMs() {
-    return this.caps.type === 'opencode' ? Number(this.cfg.behavior.idleTimeoutMs) || 0 : 0
+    return Number(this.cfg.behavior.idleTimeoutMs) || 0
   }
 
   /**
-   * 工具在飞时的静默阈值（毫秒）。母会话派生子代理（subagent 工具）或跑长
-   * bash 时，自己一条事件都不发，静默是预期行为，按模型档（idleTimeoutMs）
-   * 判定就是误杀——2026-11-13 实测连杀五轮，卡片还写着「模型长时间无响应」，
-   * 而模型与 serve 都正常。工具档给到一个大的值，真挂住的工具仍然兜得住。
+   * 工具在飞时的静默阈值（毫秒）。跑长 bash 或派生子代理时，智能体自己一条
+   * 事件都不发，静默是预期行为，按模型档（idleTimeoutMs）判定就是误杀。
+   * 工具档给到一个大的值，真挂住的工具仍然兜得住。
    */
   watchdogToolIdleMs() {
     return Number(this.cfg.behavior.toolIdleTimeoutMs) || 30 * 60_000
@@ -174,19 +149,16 @@ export class Bridge {
 
   /**
    * 看门狗的扫描体，两个独立职责：
-   *   1. 事件静默判定卡死——只对 opencode 生效（idleMs > 0 时）。pi 跳过，
-   *      理由见 start() 里那段注释：它会把「stdout 在刷但没事件」的健康运行
-   *      误判成卡死
-   *   2. 终态卡片 patch 卡死的安全网——两个后端都要
+   *   1. 事件静默判定卡死（idleMs > 0 时）：翻成失败卡片并请求智能体取消该回合
+   *   2. 终态卡片 patch 卡死的安全网
    */
   checkIdle(idleMs) {
     const now = Date.now()
     if (idleMs > 0) {
       for (const [sid, run] of this.runs) {
         if (run.state.status !== 'running') continue
-        // 工具在飞时静默是预期的：母会话在 subagent 工具或长 bash 执行期间
-        // 自己一条事件都不发（实测探针确认），按模型档判定会把正在干活的
-        // 运行误杀。切到工具档阈值，真挂死的工具仍然兜得住
+        // 工具在飞时静默是预期的：按模型档判定会把正在干活的运行误杀。
+        // 切到工具档阈值，真挂死的工具仍然兜得住
         const toolFlying = run.state.tools.some((t) => t.status === 'running')
         const limit = toolFlying ? Math.max(idleMs, this.watchdogToolIdleMs()) : idleMs
         const idle = now - (run.state.updatedAt || run.state.startedAt)
@@ -194,10 +166,12 @@ export class Bridge {
         const mins = Math.round(limit / 60000)
         run.state.status = 'failed'
         run.state.error = {
-          message: `超过 ${mins} 分钟没有收到任何事件，判定为卡死。\n常见原因：模型长时间无响应、opencode serve 挂了、或事件流断开。\n发 /stop 中止后重试，或检查 serve 日志。`,
+          message: `超过 ${mins} 分钟没有收到任何事件，判定为卡死。\n常见原因：模型长时间无响应、或本地智能体进程挂住。\n发 /stop 中止后重试，或在管理页面重启这个成员。`,
         }
         this.log.warn(`会话 ${sid} 空闲 ${Math.round(idle / 1000)}s（工具在飞=${toolFlying}），判定卡死并收尾`)
         this.flushRun(sid)
+        // 卡片翻成失败后，也要让智能体停手，否则它还会继续占着这个会话
+        Promise.resolve(this.oc.interrupt?.(sid)).catch(() => {})
       }
     }
     // 安全网：终态已到但终态 patch 始终没完成（飞书 SDK 请求挂死过），
@@ -224,63 +198,13 @@ export class Bridge {
     }
   }
 
-  /**
-   * 子会话（子代理）的活动计入母回合的静默计时器。
-   *
-   * 母回合用 subagent 工具派生子代理后，母会话在工具在飞期间一条事件都不发，
-   * 子会话的事件带的是子会话 id，在 runs 表里找不到——母回合的
-   * state.updatedAt 就此冻结，看门狗按「事件静默」把它误判成卡死
-   * （2026-11-13 实测连杀四轮，卡片文案写着「模型长时间无响应」，而模型与
-   * serve 都正常）。这里把子会话的活动接到母回合的计时器上：沿父会话链
-   * 往上找在飞的 run，刷它的 updatedAt。走链而不只看一级，是子代理再派
-   * 生子代理时一级查找接不上。
-   *
-   * 只对 opencode 做：pi 的看门狗不按事件静默判定（watchdogIdleMs()=0），
-   * 没有这个误杀。父会话查找按会话 id 缓存（含「没有父会话」的结果），
-   * 子代理的事件是流式的，不能每条都打一次 serve。
-   */
-  _noteSubSession(sid) {
-    if (!this.watchdogIdleMs()) return
-    let cur = sid
-    const seen = new Set()
-    while (cur && !seen.has(cur)) {
-      seen.add(cur)
-      const run = this.runs.get(cur)
-      // 链上第一个落在 runs 表里的会话：在跑就刷计时器，已终态就到此为止
-      if (run) {
-        if (run.state.status === 'running') run.state.updatedAt = Date.now()
-        return
-      }
-      const pid = this.sessionParent.get(cur)
-      if (pid === undefined) {
-        // 第一次见到这个会话：异步查父会话，查完顺着原会话再把链走一遍
-        this.oc.getSession(cur).then(
-          (s) => {
-            const parent = s?.parentID || null
-            this.sessionParent.set(cur, parent)
-            if (parent) this.log.info?.(`子会话 ${cur} 的活动计入母回合 ${parent}`)
-            this._noteSubSession(sid)
-          },
-          (err) => {
-            // 会话不存在（删了）或 serve 抖动：按没有父会话缓存，别每条都重查
-            this.sessionParent.set(cur, null)
-            this.log.warn?.(`查会话 ${cur} 的父会话失败，本次活动不计入母回合: ${err.message}`)
-          },
-        )
-        return
-      }
-      cur = pid
-    }
-  }
-
   // ---------- 事件 ----------
 
   onEvent(ev) {
     const sid = ev?.data?.sessionID
     if (!sid) return
 
-    // 一次性后端只有跑完才知道真实模型（pi 写在 message_end 里），
-    // 用它补上卡片前缀；opencode 后端不发这个事件，无副作用。
+    // 智能体在会话建立后才报出真实模型，用它补上卡片前缀
     if (ev.type === 'backend.meta' && ev.data?.model) {
       const run = this.runs.get(sid)
       if (run) run.meta.model = ev.data.model
@@ -294,26 +218,12 @@ export class Bridge {
     }
 
     const run = this.runs.get(sid)
-    // opencode 的会话在没显式指定模型时 session.model 是空的（b9a9aba 取消选模型
-    // 之后新建的会话都这样），卡片因此没有模型行。真实模型在 session.step.started
-    // 的 data.model 里报出来，第一次拿到就补进前缀；后续的 flush 会带上它
-    if (run && ev.type === 'session.step.started' && ev.data?.model && !run.meta.model) {
-      const m = ev.data.model
-      run.meta.model = m.providerID ? `${m.providerID}/${m.id}` : String(m.id || '')
-    }
-    if (!run) {
-      // 不在 runs 表里的会话：多半是母回合派生的子代理。它的活动要接到
-      // 母回合的静默计时器上，否则母回合会被看门狗误判成卡死
-      this._noteSubSession(sid)
-      return
-    }
+    if (!run) return
 
     // 兜底：任何带 error/failed 又不是工具级的事件，都把运行态翻成失败，
-    // 并原地把「执行中」卡片转成报错卡片（不新发消息）。opencode 各版本
-    // 对模型提供商报错抛出的事件名和载荷形状不一致——实测遇到过卡片停在
-    // 「执行中」、直到 15 分钟看门狗超时才收尾，用户根本不知道任务已经
-    // 断了。这里不依赖具体事件名：类型里带 error/failed，或载荷里带
-    // error 字段，都算。工具级错误只标记那个工具，不终结整个 run
+    // 并原地把「执行中」卡片转成报错卡片（不新发消息）。不依赖具体事件名：
+    // 类型里带 error/failed，或载荷里带 error 字段，都算。工具级错误只标记
+    // 那个工具，不终结整个 run
     const type = String(ev.type || '')
     const isToolEvent = /tool/i.test(type)
     const payloadError = isToolEvent ? null : ev.data?.error
@@ -385,9 +295,8 @@ export class Bridge {
   /**
    * 刷新卡片。同一张卡的多次更新串行发出。
    *
-   * 为什么必须串行：终态事件和最后一条文本事件常常在同一时刻到达——pi 后端的
-   * finish() 就连发 text.delta / usage / backend.meta / succeeded 四个事件，每个都
-   * 触发一次立即刷新。旧实现每次都直接发起一次 patch，两个请求同时在途，飞书侧
+   * 为什么必须串行：终态事件和最后一条文本事件常常在同一时刻到达——回合收尾时
+   * 连发 usage / succeeded 等事件，每个都触发一次立即刷新。旧实现每次都直接发起一次 patch，两个请求同时在途，飞书侧
    * 的生效顺序没有保证。真实事故：任务早已完成，「已完成」快照先到、「执行中」
    * 快照后到，卡片永远停在「⏳ 执行中」，正文却是完整答案，用户完全看不出任务
    * 已经结束。串行之后终态一定最后生效。
@@ -441,9 +350,6 @@ export class Bridge {
   _finalizeRun(sid, run) {
     if (run.flushed) return
     run.flushed = true
-    // OAR 后端的会话空闲回收：一轮跑完后一段时间没有新消息，就关掉运行中的
-    // 会话，下次发消息用 resume 把历史带回来。不养热进程，白占一个进程
-    this.oc.noteRunEnded?.(sid)
     // 卡片已经收尾，把「还有人在跑」的记录抹掉，重启时就不会误标成已中断
     this.store.clearInflight?.(sid)
     // 结束后再保留一小段时间便于清理。**只删还是同一个 run 对象的情况**：
@@ -531,17 +437,15 @@ export class Bridge {
   // ---------- 消息入口 ----------
 
   /**
-   * 放行闸门。两个名单的并集，都来自配置（启动时读一次，人在 admin 里维护）：
+   * 卡片回调的放行判定。两个名单的并集，都来自成员配置（每次现读，热生效）：
    *
    *   feishu.allowlist —— 手写的例外清单，人类也走这里；
    *   feishu.listen    —— 单向放行名单。语义是「它的 @ 能到达我」：A 的
    *                       listen 里有 B，则 B 的 @ 能唤醒 A；A 的 @ 能不能
    *                       唤醒 B，看 B 自己的配置。
    *
-   * 两个名单都是人手动维护的。open_id 按应用隔离，抄错了不会报错、只会静默
-   * 失效（日志里记「拒绝非白名单用户 xxx」），所以加完之后要在日志里确认
-   * 一次。@ 判定（requireMention）在更前面，所以放行的是「它的 @ 消息」，
-   * 不是它的任何消息。
+   * 消息闸门（白名单、@ 判定、成员间可见）在 FeishuHub 内完成，onMessage 收到的
+   * 都是已放行的消息；这里只给卡片回调用——点按钮的人同样要在白名单里。
    */
   isAllowed(userId) {
     const allow = this.cfg.feishu.allowlist || []
@@ -591,11 +495,12 @@ export class Bridge {
   /**
    * 等待类状态的作用域键：chat 加 thread。
    *
-   * 登录等待与 ask_human 都只收同一个作用域里的答案。只按 chatId 收会把同一
+   * 登录取消与 ask_human 都只收同一个作用域里的答案。只按 chatId 收会把同一
    * 个群里别的话题的消息吞掉——那边的人 @ 了我，消息却没了，agent 水远看不到。
    */
   _scopeKey(msg) {
-    if (msg.chatType !== 'group') return `chat:${msg.chatId}`
+    // 私聊没有话题：thread 段恒为空，与宿主工具（ask_human）按 chat_id 算出的键一致
+    if (msg.chatType !== 'group') return `chat:${msg.chatId}|thread:`
     return `chat:${msg.chatId}|thread:${msg.rootId || ''}`
   }
 
@@ -609,24 +514,11 @@ export class Bridge {
     const text = (msg.text || '').trim()
     if (!text) return
     if (this.dedupe(msg.messageId)) return
-    if (!this.isAllowed(msg.userId)) {
-      this.log.warn(`拒绝非白名单用户 ${msg.userId}`)
-      return
-    }
 
-    // 登录流程在等人回答：这条消息就是答案，不进任务链路。
-    // 按 chat 加 thread 限定：登录卡片发在哪个话题就只收那个话题的答案，别的
-    // 话题、别的群的消息照常进任务链路，不被吞掉
-    if (this.loginFlow?.awaitingText && this._inScope(this.loginScope, msg)) {
-      const flow = this.loginFlow
-      if (text === '/取消' || text === '/cancel') {
-        flow.cancel()
-        return null
-      }
-      if (flow.answer(text)) {
-        await this.patchLoginCard(flow)
-        return null
-      }
+    // 登录卡片发在哪个话题就只收那个话题里的「取消」
+    if (this.loginSession && this._inScope(this.loginScope, msg) && ['/取消', '/cancel'].includes(text)) {
+      this.loginSession.cancel()
+      return null
     }
 
     // 有人在等问题回答（ask_human 工具）：同一条作用域规则，问题发在主聊天流
@@ -641,6 +533,8 @@ export class Bridge {
     }
 
     const ctx = this.ctxOf(msg)
+    // 群名只用于管理页的会话列表展示；hub 给了就记在绑定上
+    if (msg.chatName && this.store.get(ctx.key)?.chatName !== msg.chatName) this.store.set(ctx.key, { chatName: msg.chatName })
     // 命令分流用 cmdText（feishu.js 剥掉开头 @ 的版本），不用 text：
     // @ 占位符全部还原之后，群里「@Lil_P /help」的 text 不再以 / 开头，
     // 拿 text 判定会把命令当普通消息发给模型。老调用方没有 cmdText 时
@@ -659,45 +553,17 @@ export class Bridge {
 
   async runPrompt(msg, ctx) {
     let binding = this.store.get(ctx.key)
-    const directory = binding?.directory || this.cfg.opencode.defaultDirectory
+    const directory = binding?.directory || this.cfg.agent.defaultDirectory
 
-    // 两个闸门都必须在「建会话」之前判断：createAndBind 是会真去 opencode 里建一个会话的，
-    // 先建再拒，后台就会留一串没有任何消息的空会话。
+    // 两个闸门都必须在「建会话」之前判断：先建再拒，会话索引里就会留一串没有任何消息的空会话。
     //
     // 一个会话同时只跑一个任务。否则新 run 会覆盖旧的，旧卡片永远停在「执行中」
     const busy = binding?.sessionId ? this.runs.get(binding.sessionId) : null
     if (busy?.state?.status === 'running') {
-      // bot 之间的 @：不等当前回合结束，直接以 delivery=steer 注入正在跑的
-      // 会话，下一步边界生效，不中止、不清除已有工作。人的 @ 不走这条——人
-      // 改主意要看得见摸得着（排队卡片加取消与引导两个按钮），bot 之间的协作
-      // 要的是实时；注入失败退回下面的排队路，消息不丢
-      if (msg.isBot && this.caps.steer === true) {
-        try {
-          const landed = await this.oc.prompt(binding.sessionId, msg.text, { delivery: 'steer' })
-          // 反馈要能自明：谁的消息、内容是什么、以及生效时机。落点决定文案：
-          // 统一走 deliver 之后，忙时注入可能落在排队（运行时那一刻拒了 steer），
-          // 那一条要等当前回合结束才跑，说成「已排入当前回合」是骗人
-          // OAR 后端返回落点字符串，另两个后端的返回值不是这个形状，按老文案走
-          const effect =
-            landed === 'queued'
-              ? '已排进队列，当前回合结束后接着跑'
-              : '已排入当前回合，本回合工具调用结束后交付，下次模型调用生效'
-          const from = this.nameOf(msg.userId) || msg.userId
-          await this.t.sendText(
-            ctx.chatId,
-            `已引导：${from} 的消息${effect}，不中止已有工作。\n\n${truncate(msg.text, 120)}`,
-            { replyTo: ctx.replyTo },
-          )
-          return null
-        } catch (err) {
-          this.log.warn?.(`bot @ 注入当前回合失败，退回排队: ${err.message}`)
-        }
-      }
-      // 加塞的消息默认按 follow-up 处理：直接排进队列，不用用户点任何按钮。
-      // 回一张卡片告诉用户排在第几位，附改主意的按钮——取消每个后端都有，
-      // 引导（steer）两个后端都支持（caps.steer：opencode 走 serve 的
-      // delivery=steer，pi 走长驻 RPC 进程的 steer 命令）。队列在任务收尾后
-      // 自动排空
+      // 加塞的消息（人或其他机器人）默认按 follow-up 处理：直接排进队列，
+      // 不用用户点任何按钮。ACP 不支持往正在跑的回合里注入消息，所以改主意
+      // 有两个选择：取消（摘掉）、中止并改发（取消当前回合，这条接着发）。
+      // 回一张卡片告诉用户排在第几位。队列在任务收尾后自动排空
       const item = {
         text: msg.text,
         userId: msg.userId,
@@ -710,8 +576,6 @@ export class Bridge {
         // xml 布局快照也要跟着排队：出队重放时仍按入队那一刻的身份、来源
         // 和近况拼 body，不能拿后来变化的字段
         layout: msg.layout,
-        // isBot 也要跟着排队：出队重放时若又撞上忙等，bot 消息仍该走 steer
-        // 自动注入那条路，不能因为快照里没带就被当成人类消息重新排队
         isBot: msg.isBot,
         isGroup: msg.isGroup,
         chatId: ctx.chatId,
@@ -729,7 +593,6 @@ export class Bridge {
           position,
           k: ctx.key,
           rt: ctx.replyTo,
-          steer: this.caps.steer === true,
         }),
         { replyTo: ctx.replyTo },
       )
@@ -744,7 +607,7 @@ export class Bridge {
     if (cap > 0 && this.runningCount() >= cap) {
       return this.t.sendText(
         ctx.chatId,
-        `现在已经有 ${cap} 个任务在跑（上限 behavior.maxParallel=${cap}），等一个结束再发。`,
+        `现在已经有 ${cap} 个任务在同时执行（同一个成员的并行上限），等一个结束再发。`,
         { replyTo: ctx.replyTo },
       )
     }
@@ -788,8 +651,8 @@ export class Bridge {
     const state = new RunState(session.id)
     const meta = {
       directory: session.location?.directory || directory,
-      model: session.model ? `${session.model.providerID}/${session.model.id}` : '',
-      title: session.title || 'opencode',
+      model: modelLabel(session.model),
+      title: session.title || this.caps.label || '智能体',
       key: ctx.key,
       rootId: ctx.replyTo,
       isGroup: Boolean(msg.isGroup),
@@ -818,7 +681,7 @@ export class Bridge {
     }
 
     try {
-      await this.oc.prompt(session.id, body)
+      await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.nameOf(msg.userId) || msg.senderName || null })
     } catch (err) {
       state.status = 'failed'
       state.error = { message: err.message }
@@ -884,7 +747,7 @@ export class Bridge {
 
   async cmdNew(ctx, arg) {
     const binding = this.store.get(ctx.key)
-    let dir = binding?.directory || this.cfg.opencode.defaultDirectory
+    let dir = binding?.directory || this.cfg.agent.defaultDirectory
     if (arg) {
       const resolved = this.resolveDir(arg)
       if (!resolved) return this.t.sendText(ctx.chatId, `目录不存在: ${arg}`, { replyTo: ctx.replyTo })
@@ -898,7 +761,7 @@ export class Bridge {
         [
           `**会话** \`${session.id}\``,
           `**目录** \`${shortDir(dir)}\``,
-          session.model ? `**模型** \`${session.model.providerID}/${session.model.id}\`` : '',
+          session.model ? `**模型** \`${modelLabel(session.model)}\`` : '',
           '',
           '直接发消息即可开始。',
         ]
@@ -913,7 +776,7 @@ export class Bridge {
 
   async cmdSessions(ctx, page) {
     const binding = this.store.get(ctx.key)
-    const dir = binding?.directory || this.cfg.opencode.defaultDirectory
+    const dir = binding?.directory || this.cfg.agent.defaultDirectory
     let cached = this.sessionCache.get(ctx.key)
     if (!cached || cached.expires < Date.now()) {
       // force：人类刚在终端 pi 里建的会话也要马上看到，不吃扫描缓存
@@ -940,7 +803,7 @@ export class Bridge {
       })
     }
     const binding = this.store.get(ctx.key)
-    const dir = binding?.directory || this.cfg.opencode.defaultDirectory
+    const dir = binding?.directory || this.cfg.agent.defaultDirectory
 
     let targetId = arg
     if (/^\d+$/.test(arg)) {
@@ -987,7 +850,7 @@ export class Bridge {
       const b = this.store.get(ctx.key)
       return this.t.sendText(
         ctx.chatId,
-        `当前工作目录: ${b?.directory || this.cfg.opencode.defaultDirectory}\n用法: /cd <绝对路径>`,
+        `当前工作目录: ${b?.directory || this.cfg.agent.defaultDirectory}\n用法: /cd <绝对路径>`,
         { replyTo: ctx.replyTo },
       )
     }
@@ -1015,7 +878,7 @@ export class Bridge {
         binding,
         directory: this.lastEnv?.directory,
         server: health,
-        backendLabel: this.caps.label || 'opencode',
+        backendLabel: this.caps.label || '本地智能体',
         k: ctx.key,
         rt: ctx.replyTo,
       }),
@@ -1029,8 +892,7 @@ export class Bridge {
       return this.t.sendText(ctx.chatId, '这条话题还没有绑定会话', { replyTo: ctx.replyTo })
     }
     const ok = await this.oc.interrupt(binding.sessionId)
-    // false 的两种来路：这个后端没有正在执行的回合（OAR 的会话已被回收、或
-    // 回合早就结束）。说清是「已经结束」，不要说成失败
+    // false：这个会话没有正在执行的回合（早就结束）。说清是「已经结束」，不要说成失败
     return this.t.sendText(ctx.chatId, ok ? '已发送中止请求' : '没有正在执行的任务，它已经结束了', {
       replyTo: ctx.replyTo,
     })
@@ -1056,7 +918,7 @@ export class Bridge {
 
   async cmdDelete(ctx, arg) {
     const binding = this.store.get(ctx.key)
-    const dir = binding?.directory || this.cfg.opencode.defaultDirectory
+    const dir = binding?.directory || this.cfg.agent.defaultDirectory
     if (!arg) return this.t.sendText(ctx.chatId, '用法: /del <序号>，先用 /sessions 查看', { replyTo: ctx.replyTo })
     const cached = this.sessionCache.get(ctx.key)
     const list =
@@ -1083,77 +945,51 @@ export class Bridge {
 
   // ---------- 登录 ----------
 
-  /** 当前后端是不是 OAR、能不能登录。不是就给一句明确的话 */
-  _loginSupported() {
-    if (this.caps.type !== 'oar') {
-      return { ok: false, reason: `当前后端是 ${this.caps.label || this.caps.type}，登录由它自己管，桥接不代理` }
-    }
-    if (typeof this.oc.login !== 'function') {
-      return { ok: false, reason: '这个后端没有登录接口' }
-    }
-    return { ok: true }
-  }
-
   /**
-   * /login：跑一次运行时自己的登录，把过程摊在卡片上。
+   * /login：跑一次智能体自己的登录，把过程摊在卡片上。
    *
-   * 一台机器一个登录态，所以不按话题隔离：谁发起谁答，同时只跑一个。
+   * 登录改的是本机凭据，不属于任何会话，所以卡片发到发起 /login 的那个话题里；
+   * 同时只跑一个，谁发起谁看。
    */
   async cmdLogin(ctx) {
-    const sup = this._loginSupported()
-    if (!sup.ok) return this.t.sendText(ctx.chatId, sup.reason, { replyTo: ctx.replyTo })
-
-    // 上一个登录还在跑：先取消它，不要两个登录同时改本机凭据
-    if (this.loginFlow) this.loginFlow.cancel()
-
-    const label = this.caps.label || this.cfg.backend?.oar?.runtime || 'oar'
-    const flow = new LoginFlow({
-      runtime: this.oc.runtime,
-      installation: this.oc.installation,
-      env: this.oc.env,
-      onState: () => this.patchLoginCard(flow),
-      logger: this.log,
+    if (typeof this.oc.login !== 'function') {
+      return this.t.sendText(ctx.chatId, '这个智能体没有登录接口', { replyTo: ctx.replyTo })
+    }
+    if (this.loginSession) this.loginSession.cancel()
+    const label = this.caps.label || '本地智能体'
+    const session = new LoginSession({
+      run: (o) => this.oc.login(o),
+      onState: () => this.patchLoginCard(session),
     })
-    this.loginFlow = flow
+    this.loginSession = session
     this.loginCardId = null
     this.loginNavKey = ctx.key
     this.loginNavRt = ctx.replyTo || ''
-    // 只收同一个 chat 加同一个 thread 里的答案
     this.loginScope = { chatId: ctx.chatId, threadId: ctx.replyTo || '' }
 
     // 卡片先落地，登录过程在它上面 patch：人看到的是一张卡在变，不是一堆新消息
-    const first = await this.t.sendCard(ctx.chatId, loginCard(flow.state, { label, k: ctx.key, rt: ctx.replyTo || '' }), {
-      replyTo: ctx.replyTo,
-    })
-    this.loginCardId = first?.message_id || null
+    this.loginCardId = (await this.t.sendCard(ctx.chatId, loginCard(session.state, { label, k: ctx.key, rt: ctx.replyTo || '' }), { replyTo: ctx.replyTo })) || null
 
-    const result = await flow.start()
-    this.loginFlow = null
-    await this.patchLoginCard(flow)
+    const result = await session.start()
+    if (this.loginSession === session) this.loginSession = null
+    await this.patchLoginCard(session)
     this.log.info?.(`登录结束：${result?.kind || '?'}`)
     return null
   }
 
   /** 登录卡片原地更新。卡片没了（被删、过期）就安静收场，不重发 */
-  async patchLoginCard(flow) {
+  async patchLoginCard(session) {
     if (!this.loginCardId) return
-    const label = this.caps.label || this.cfg.backend?.oar?.runtime || 'oar'
-    const nav = { k: this.loginNavKey || '', rt: this.loginNavRt || '' }
+    const label = this.caps.label || '本地智能体'
     try {
-      await this.t.patchCard(this.loginCardId, loginCard(flow.state, { label, ...nav }))
+      await this.t.patchCard(this.loginCardId, loginCard(session.state, { label, k: this.loginNavKey || '', rt: this.loginNavRt || '' }))
     } catch (err) {
       this.log.warn?.('登录卡片更新失败: ' + (err?.message || err))
     }
   }
 
-  /** /logout：登出。同样只由人发起 */ 
   async cmdLogout(ctx) {
-    if (this.caps.type !== 'oar' || typeof this.oc.logout !== 'function') {
-      return this.t.sendText(ctx.chatId, '当前后端不提供登出接口', { replyTo: ctx.replyTo })
-    }
-    const r = await this.oc.logout()
-    const text = r?.kind === 'logged_out' ? '已登出。' : `登出失败：${r?.reason || '?'}${r?.detail ? '：' + r.detail : ''}`
-    return this.t.sendText(ctx.chatId, text, { replyTo: ctx.replyTo })
+    return this.t.sendText(ctx.chatId, '请在智能体自己的命令行里登出，桥接不代理登出。', { replyTo: ctx.replyTo })
   }
 
   // ---------- 向人提问（ask_human 工具用） ----------
@@ -1202,7 +1038,7 @@ export class Bridge {
     if (this.caps.agents === false) {
       return this.t.sendText(
         ctx.chatId,
-        `${this.caps.label} 后端没有 opencode 的 agent 概念。要改行为改 harness 自己的配置。`,
+        `${this.caps.label} 没有 agent 切换的概念，行为由它自己的配置决定。`,
         { replyTo: ctx.replyTo },
       )
     }
@@ -1275,7 +1111,7 @@ export class Bridge {
       switch (a.a) {
         case 'new': {
           const b = this.store.get(key)
-          const dir = b?.directory || this.cfg.opencode.defaultDirectory
+          const dir = b?.directory || this.cfg.agent.defaultDirectory
           const s = await this.createAndBind(ctx, dir)
           return replyNew(
             { type: 'success', content: '已新建会话' },
@@ -1284,7 +1120,7 @@ export class Bridge {
         }
         case 'sessions': {
           const b = this.store.get(key)
-          const dir = b?.directory || this.cfg.opencode.defaultDirectory
+          const dir = b?.directory || this.cfg.agent.defaultDirectory
           // force：翻页也重扫终端目录，人类新建的会话不用等缓存过期
           const all = await this.oc.listSessions({ limit: '100', force: true })
           const filtered = all.filter((s) => (s.location?.directory || '') === dir)
@@ -1320,8 +1156,8 @@ export class Bridge {
           /**
            * 不能只发中断就完事。
            *
-           * 以前这里只 `await interrupt` + 一个 toast，卡片靠 opencode 回吐的
-           * abort 事件来更新。但会话已经结束、或桥接重启过之后，那个事件永远
+           * 以前这里只 `await interrupt` + 一个 toast，卡片靠智能体回吐的
+           * 终态事件来更新。但会话已经结束、或守护进程重启过之后，那个事件永远
            * 不会来了 —— 用户点了「中止」，toast 说成功，卡片上却还写着「正在
            * 等待模型响应…」，完全没法判断到底停没停。所以这里自己动手改卡片。
            */
@@ -1339,7 +1175,7 @@ export class Bridge {
             st.startedAt = Date.now()
             st.updatedAt = Date.now()
             st.text =
-              '这条执行已经中断了（桥接进程重启过，或它早就结束了），没有正在跑的任务。\n\n' +
+              '这条执行已经中断了（守护进程重启过，或它早就结束了），没有正在跑的任务。\n\n' +
               '重新发一句就能开新的。'
             const binding = this.store.get(key)
             await this.t
@@ -1358,97 +1194,36 @@ export class Bridge {
           }
           return { toast: { type: 'success', content: '已中止' } }
         }
-        case 'login-answer': {
-          // 选项类提问的答案走按钮回来
-          const flow = this.loginFlow
-          if (!flow || flow.state.phase !== 'prompt') {
-            return { toast: { type: 'info', content: '这个登录已经结束了' } }
-          }
-          if (flow.answer(String(a.v ?? ''))) {
-            await this.patchLoginCard(flow)
-            return { toast: { type: 'success', content: '已收到' } }
-          }
-          return { toast: { type: 'error', content: '这个提问已经回答过了' } }
-        }
-
         case 'login-cancel': {
-          const flow = this.loginFlow
-          if (!flow) return { toast: { type: 'info', content: '登录已经结束' } }
-          flow.cancel()
+          const session = this.loginSession
+          if (!session) return { toast: { type: 'info', content: '登录已经结束' } }
+          session.cancel()
           return { toast: { type: 'success', content: '已取消登录' } }
         }
 
         case 'perm': {
           if (this.caps.permissions === false) {
-            return { toast: { type: 'info', content: `${this.caps.label} 后端没有交互式授权` } }
+            return { toast: { type: 'info', content: `${this.caps.label} 没有交互式授权` } }
           }
           await this.oc.replyPermission(a.s, a.r, a.d)
           const label = a.d === 'reject' ? '已拒绝' : a.d === 'always' ? '已允许（永久）' : '已允许一次'
           return replyNew({ type: 'success', content: label }, textCard('🔐 授权已处理', label, a.d === 'reject' ? 'red' : 'green'))
         }
         case 'steer': {
-          // 引导。两个后端都支持注入（caps.steer）：opencode 以 delivery=steer
-          // 发进正在跑的会话，serve 在下一个步骤边界交给 agent；pi 走长驻 RPC
-          // 进程的 steer 命令，同样在下一个步骤边界生效。消息出队，不中止、
-          // 不清除已有工作——这正是行业里 steer 的定义（Claude Code 的 Enter、
-          // Codex 的 Enter、Cline 的 Enter 都是这个）。默认行为仍是 follow-up
-          // 排队，这里是用户主动改主意
-          const binding = this.store.get(key)
-          const run = binding?.sessionId ? this.runs.get(binding.sessionId) : null
-          if (this.caps.steer === true && run?.state?.status === 'running') {
-            const item = this.store.removeQueued(key, a.q)
-            if (!item) return { toast: { type: 'error', content: '这条消息不在队列里（可能已经发出或被取消）' } }
-            let landed
-            try {
-              landed = await this.oc.prompt(binding.sessionId, item.text, { delivery: 'steer' })
-            } catch (err) {
-              // 注入失败（老版本 serve 不认识 delivery 等）：消息不能丢，放回
-              // 队首，按老路数中止当前改发
-              this.log.warn?.(`steer 注入失败，退回中断改发: ${err.message}`)
-              this.store.enqueue(key, item, true)
-              const stopped = await this.oc.interrupt(binding.sessionId)
-              this.scheduleDrainIfIdle(key)
-              return replyNew(
-                { type: 'success', content: stopped ? '注入失败，已中止当前任务改发' : '注入失败，当前任务已结束' },
-                textCard(
-                  '🛑 中止当前任务',
-                  [
-                    `**改发** ${truncate(item.text, 120)}`,
-                    '',
-                    stopped ? '当前任务已中止，这条消息接着发送。' : '当前任务已结束，这条消息接着发送。',
-                  ].join('\n'),
-                  'red',
-                ),
-              )
-            }
-            // 翻新排队卡片即结果卡片：queuedSteeredCard 已带「来自 / 内容 / 注入
-            // 说明」并撤掉按钮，与取消分支一样只翻新、不发新卡，避免同一事件
-            // 出现两张内容相同的「已引导」
-            this.refreshQueuedCard(item, queuedSteeredCard)
-            // 落排队的那一条要等当前回合结束，跟引导的生效时机不同，toast 分开说
-            const toast = landed === 'queued' ? '已排进队列：当前回合结束后接着跑' : '已引导：下一步生效，不中断'
-            return { toast: { type: 'success', content: toast } }
-          }
-          // 后端不支持 steer，或任务已经结束（点得太慢）：提到队首，任务还在
-          // 就中止，等排空时发出去。按 qid 找，找不到说明它已经发出去（或被
-          // 取消了），按钮点不动
+          // 中止当前改发：ACP 不能往正在跑的回合里注入消息，所以把这条提到队首、
+          // 取消当前回合，收尾时 drainQueue 把它发出去。按 qid 找，找不到说明它
+          // 已经发出去（或被取消了），按钮点不动
           const p = this.store.promoteQueued(key, a.q)
           if (!p) return { toast: { type: 'error', content: '这条消息不在队列里（可能已经发出或被取消）' } }
-          // 插到队首并中止当前任务：abort 事件收尾时 drainQueue 会把它发出去
           const binding2 = this.store.get(key)
           const stopped = binding2?.sessionId ? await this.oc.interrupt(binding2.sessionId) : false
-          // 当前任务已经不在了（刚点过 /stop、或已结束）：没有 abort 事件会来，
-          // 补一次排空
+          // 当前任务已经不在了（刚点过 /stop、或已结束）：没有终态事件会来，补一次排空
           this.scheduleDrainIfIdle(key)
           return replyNew(
             { type: 'success', content: stopped ? '已中止当前任务' : '当前任务已结束' },
             textCard(
               '🛑 中止当前任务',
-              [
-                `**改发** ${truncate(p.text, 120)}`,
-                '',
-                '当前任务已中止，这条消息接着发送。',
-              ].join('\n'),
+              [`**改发** ${truncate(p.text, 120)}`, '', '当前任务已中止，这条消息接着发送。'].join('\n'),
               'red',
             ),
           )
@@ -1533,4 +1308,10 @@ function buttonListNew(ctx) {
   if (ctx?.key) value.k = ctx.key
   if (ctx?.replyTo) value.rt = ctx.replyTo
   return { tag: 'button', text: { tag: 'plain_text', content: '查看会话' }, type: 'default', value }
+}
+
+/** 会话模型 {providerID,id} → 显示文本；providerID 为空时只显示 id */
+export function modelLabel(model) {
+  if (!model || !model.id) return ''
+  return model.providerID ? `${model.providerID}/${model.id}` : String(model.id)
 }

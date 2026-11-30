@@ -65,7 +65,7 @@ function makeBridge({ patchHangs = false } = {}) {
   }
   const cfg = {
     feishu: { allowlist: [], names: {} },
-    opencode: { defaultDirectory: '/tmp', defaultModel: '' },
+    agent: { defaultDirectory: '/tmp', defaultModel: '' },
     behavior: { streamIntervalMs: 1800, maxParallel: 0, idleTimeoutMs: 900000, maxBodyChars: 6000 },
   }
   const bridge = new Bridge({ oc, store, config: cfg, transport, capabilities: { type: 'opencode', label: 'opencode' } })
@@ -127,64 +127,7 @@ try {
     h.bridge.checkIdle(60_000)
     ok(h.bridge.runs.get('ses_run') != null, '正常收尾的 run 不被安全网误删')
   }
-  // 4. 子会话（子代理）的活动计入母回合：母回合不再被看门狗误杀
-  {
-    // 复现 2026-11-13 的事故：母回合用 subagent 工具派生子代理，母会话在
-    // 工具在飞期间一条事件都不发，子会话的事件带子会话 id——母回合的
-    // updatedAt 冻结 5 分钟，被看门狗判成「模型长时间无响应」
-    const h = makeBridge()
-    h.bridge.oc.getSession = async (id) => (id === 'ses_child' ? { id, parentID: 'ses_parent' } : { id })
-    const run = h.startRun('ses_parent', 'k1')
-    run.state.updatedAt = Date.now() - 3 * 60_000 // 母回合已静默 3 分钟
-    h.bridge.onEvent({ type: 'session.text.delta', data: { sessionID: 'ses_child', delta: '子代理在干活' } })
-    await new Promise((r) => setTimeout(r, 50)) // 等异步查父会话落地
-    h.bridge.checkIdle(60_000)
-    ok(h.bridge.runs.get('ses_parent') != null, '子会话活动计入母回合，母回合没被误杀')
-    ok(run.state.status === 'running', '母回合状态仍是 running')
-  }
-
-  // 4b. 子会话事件持续到达：查找只发生在启动爆发，之后每条都刷新母回合
-  {
-    const h = makeBridge()
-    let lookups = 0
-    h.bridge.oc.getSession = async (id) => {
-      lookups++
-      await new Promise((r) => setTimeout(r, 5))
-      return id === 'ses_child' ? { id, parentID: 'ses_parent' } : { id }
-    }
-    const run = h.startRun('ses_parent', 'k1')
-    run.state.updatedAt = Date.now() - 3 * 60_000
-    // 启动爆发：实测子会话创建时同一毫秒正好发五条（created / enqueued /
-    // started / instructions.updated / delivered）
-    for (let i = 0; i < 5; i++) {
-      h.bridge.onEvent({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_child' } })
-    }
-    await new Promise((r) => setTimeout(r, 60))
-    ok(lookups === 5, '爆发期间每条各查一次父会话（并发，未去重）', String(lookups))
-    ok(run.state.updatedAt > Date.now() - 10_000, '爆发过后母回合计时器已刷新')
-    const before = run.state.updatedAt
-    await new Promise((r) => setTimeout(r, 5))
-    // 后续事件走缓存：不再查父会话，但继续刷新
-    h.bridge.onEvent({ type: 'session.tool.progress', data: { sessionID: 'ses_child' } })
-    ok(lookups === 5, '缓存命中不再查父会话', String(lookups))
-    ok(run.state.updatedAt > before, '缓存命中后子会话事件继续刷新母回合')
-  }
-
-  // 5. 链式：孙子会话的活动也接得到母回合（子代理再派生子代理）
-  {
-    const h = makeBridge()
-    h.bridge.oc.getSession = async (id) =>
-      id === 'ses_grand' ? { id, parentID: 'ses_child' } : id === 'ses_child' ? { id, parentID: 'ses_parent' } : { id }
-    const run = h.startRun('ses_parent', 'k1')
-    run.state.updatedAt = Date.now() - 3 * 60_000
-    h.bridge.onEvent({ type: 'session.text.delta', data: { sessionID: 'ses_grand', delta: '孙子在干活' } })
-    await new Promise((r) => setTimeout(r, 80))
-    h.bridge.checkIdle(60_000)
-    ok(h.bridge.runs.get('ses_parent') != null, '孙子会话的活动沿链接到母回合')
-    ok(run.state.status === 'running', '链式计入后母回合仍在跑')
-  }
-
-  // 6. 没有父会话可计入：看门狗照常判定，不因新逻辑放过真卡死
+  // 6. 别的会话的事件不刷新本回合的静默计时：看门狗照常判定真卡死
   {
     const h = makeBridge()
     const run = h.startRun('ses_parent', 'k1')

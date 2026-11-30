@@ -180,56 +180,6 @@ ok(size < 30_000, `runCard 序列化 < 30KB（${size} 字节）`)
   ok(!mk('some totally unknown failure').includes('💡'), '未知错误不加臆测提示')
 }
 
-// opencode 客户端：PATCH 改名成功时返回 204 空体，不能被当成对象解引用
-{
-  const { OpencodeClient } = await import('../src/oc.js')
-  const orig = globalThis.fetch
-  globalThis.fetch = async () => new Response(null, { status: 204 })
-  try {
-    const cli = new OpencodeClient({ url: 'http://127.0.0.1:1' })
-    const r = await cli.renameSession('ses_x', '新标题')
-    ok(r === null, 'renameSession 兼容 204 空响应（不再抛 Cannot read properties of null）', String(r))
-  } finally {
-    globalThis.fetch = orig
-  }
-}
-
-// 二进制选择：桌面版 CLI 优先，且要认版本号最大的那个（桌面版升级后目录名会变）
-{
-  const { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync } = await import('node:fs')
-  const { tmpdir } = await import('node:os')
-  const { join } = await import('node:path')
-  const { resolveOpencode, parseVersion } = await import('../src/which-opencode.js')
-
-  ok(parseVersion('2.10.1-arm64')[1] === 10, 'parseVersion 正确解析多位数次版本', String(parseVersion('2.10.1-arm64')))
-
-  const dir = mkdtempSync(join(tmpdir(), 'oc-pick-'))
-  const fake = (name, script) => {
-    mkdirSync(join(dir, name), { recursive: true })
-    const p = join(dir, name, 'opencode-cli')
-    writeFileSync(p, `#!/bin/sh\n${script}\n`)
-    chmodSync(p, 0o755)
-    return p
-  }
-  try {
-    fake('2.9.0-arm64', 'echo opencode v2.9.0')
-    const newest = fake('2.10.1-arm64', 'echo opencode v2.10.1')
-    fake('2.2.5-arm64', 'echo opencode v2.2.5')
-
-    const picked = resolveOpencode({ PATH: '/nonexistent' }, dir)
-    ok(picked?.bin === newest, '多个版本目录时选版本号最大的（2.10.1 > 2.9.0）', picked?.bin)
-    ok(picked?.source === 'desktop', '来源标记为 desktop')
-    ok(picked?.version === '2.10.1', '能读出二进制自报的版本', picked?.version)
-
-    const byEnv = resolveOpencode({ OPENCODE_BIN: newest, PATH: '/nonexistent' }, dir)
-    ok(byEnv?.source === 'env', 'OPENCODE_BIN 优先级最高')
-
-    ok(resolveOpencode({ PATH: '/nonexistent' }, join(dir, 'nope')) === null, '找不到时返回 null（不静默 fallback）')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
-}
-
 for (const [name, card] of Object.entries({
   textCard: textCard('标题', '正文 **加粗**'),
   sessionsCard: sessionsCard({
@@ -279,19 +229,15 @@ for (const [name, card] of Object.entries({
   ok(/15 分钟/.test(stale.error?.message || ''), '错误信息里写明超时时长')
   ok(!flushed.includes('ses_fresh'), '活跃 run 没被误收尾')
 
-  // 阈值只对 opencode 生效：pi 的事件从子进程 stdout 逐行解析，跑 npm
-  // install 这类「stdout 在刷但产不出 JSON 事件」的命令时事件会长时间没有，
-  // 而进程完全健康——按事件静默判定就是误杀。pi 的卡死由 pi.timeoutMs 按
-  // stdout 静默判定，见 src/pi.js 的 bump
-  const mkB = (caps) =>
+  // 阈值取 behavior.idleTimeoutMs；设 0 表示不按事件静默判定
+  const mkB = (idleTimeoutMs) =>
     new Bridge({
-      oc: {}, store: {}, config: { behavior: { idleTimeoutMs: 300000 } },
-      transport: {}, capabilities: caps,
+      oc: {}, store: {}, config: { behavior: { idleTimeoutMs } },
+      transport: {}, capabilities: { type: 'acp' },
       logger: { info() {}, warn() {}, error() {} },
     })
-  ok(mkB({ type: 'opencode' }).watchdogIdleMs() === 300000, 'opencode 后端启用事件静默判定')
-  ok(mkB({ type: 'pi' }).watchdogIdleMs() === 0, 'pi 后端不按事件静默判定（交给 pi.timeoutMs）')
-  ok(mkB({}).watchdogIdleMs() === 0, '未声明后端类型时保守跳过，不误杀')
+  ok(mkB(300000).watchdogIdleMs() === 300000, '事件静默阈值取配置值')
+  ok(mkB(0).watchdogIdleMs() === 0, '阈值为 0 时不按事件静默判定')
 
   // idleMs = 0 时静默判定整段跳过，但「终态卡片 patch 卡死」的安全网照跑——
   // 那层保护与后端无关，不能因为关了静默判定一起丢掉
@@ -410,7 +356,7 @@ if (process.argv.includes('--live')) {
   const b = new Bridge({
     oc: { getSession: async () => ({ id: 'ses_me', location: { directory: '/tmp' } }) },
     store: { get: () => ({ sessionId: 'ses_me', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_9' }) },
-    config: { behavior: { maxParallel: 1 }, opencode: { defaultDirectory: '/tmp' } },
+    config: { behavior: { maxParallel: 1 }, agent: { defaultDirectory: '/tmp' } },
     transport: {
       sendText: async (chatId, text, opt) => sent.push({ chatId, text, opt }),
       sendCard: async () => 'card_x',
@@ -445,7 +391,7 @@ if (process.argv.includes('--live')) {
     },
     // 话题还没建会话（等价于刚 /cd 清空绑定的状态）
     store: { get: () => ({ directory: '/tmp', chatId: 'oc_g', replyTo: 'om_9' }), set() {} },
-    config: { behavior: { maxParallel: 1 }, opencode: { defaultDirectory: '/tmp' } },
+    config: { behavior: { maxParallel: 1 }, agent: { defaultDirectory: '/tmp' } },
     transport: {
       sendText: async (chatId, text, opt) => sent.push({ chatId, text, opt }),
       sendCard: async () => 'card_x',
@@ -753,7 +699,7 @@ if (process.argv.includes('--live')) {
       },
     },
     store: { get: () => ({ sessionId: 'ses_x', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' }), set() {} },
-    config: { behavior: {}, opencode: { defaultDirectory: '/tmp' } },
+    config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
     transport: { sendCard: async () => 'card_1', sendText: async () => {} },
     logger: { info() {}, warn() {}, error() {} },
   })
@@ -792,7 +738,7 @@ if (process.argv.includes('--live')) {
         queueLength: () => 0,
         nextSessionSeq: () => 1,
       },
-      config: { behavior: {}, opencode: { defaultDirectory: '/tmp' } },
+      config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
       transport: { sendCard: async () => 'card_1', sendText: async () => {} },
       logger: { info() {}, warn() {}, error() {} },
     })
