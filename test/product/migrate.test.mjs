@@ -340,14 +340,14 @@ test('卸载旧服务：先备份再移除（mock 执行器），可恢复；旧
 
     // 恢复
     const calls0 = s.mx.calls.length
-    const rr = await s.d.api('POST', '/api/migrate/instances/lil-o/uninstall-service', { restore: true })
+    const rr = await s.d.api('POST', '/api/migrate/instances/lil-o/restore-service')
     assert.equal(rr.status, 200, rr.text)
     assert.equal(readFileSync(plistO, 'utf8'), original)
     assert.deepEqual(s.mx.calls.slice(calls0).map((c) => c.join(' ')).filter((c) => !c.endsWith(' list')).sort(), [
       `launchctl bootstrap gui/501 ${plistO}`,
       `launchctl bootstrap gui/501 ${plistS}`,
     ])
-    assert.equal((await s.d.api('POST', '/api/migrate/instances/lil-o/uninstall-service', { restore: true })).status, 404)
+    assert.equal((await s.d.api('POST', '/api/migrate/instances/lil-o/restore-service')).status, 404)
     assert.equal(hashDir(s.legacy.configRoot), before, '卸载与恢复不触碰旧配置目录')
   } finally {
     await s.close()

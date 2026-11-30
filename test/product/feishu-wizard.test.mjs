@@ -8,6 +8,14 @@ import { SCOPES } from '../../src/feishu-hub/requirements.js'
 const REQUIRED = SCOPES.filter((s) => s.required).map((s) => s.scope)
 const ALL = SCOPES.map((s) => s.scope)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function waitUntil(fn, what, ms = 5000) {
+  const t0 = Date.now()
+  while (Date.now() - t0 < ms) {
+    if (await fn()) return
+    await sleep(10)
+  }
+  assert.fail(`等待超时：${what}`)
+}
 
 async function env({ mockOver = {}, hubDeps = {} } = {}) {
   const mock = await startFeishuMock(mockOver)
@@ -164,12 +172,21 @@ test('扫码建应用：用户取消、二维码过期、飞书不可用、中�
     assert.ok([...e.h.secrets.map.keys()].some((k) => k.includes(`_flow-${json.id}`)))
     const c = await e.h.api('DELETE', `/api/flows/${json.id}`)
     assert.equal(c.json.state, 'cancelled')
-    await sleep(30)
-    assert.ok(![...e.h.secrets.map.keys()].some((k) => k.includes(`_flow-${json.id}`)))
-    // 取消后不再有后台检测
-    const n = e.mock.calls('POST', '/open-apis/auth/v3/tenant_access_token/internal').length
-    await sleep(60)
-    assert.equal(e.mock.calls('POST', '/open-apis/auth/v3/tenant_access_token/internal').length, n)
+    // 清理暂存密钥是取消之后的异步动作：条件等待，不靠固定时长
+    await waitUntil(() => ![...e.h.secrets.map.keys()].some((k) => k.includes(`_flow-${json.id}`)), '取消后暂存密钥应被清理')
+    // 取消后不再有后台检测：先等已在途的那一次检测落地（计数连续两个检测周期不变），再确认之后仍不增长
+    const tokenCalls = () => e.mock.calls('POST', '/open-apis/auth/v3/tenant_access_token/internal').length
+    let last = -1
+    await waitUntil(async () => {
+      const cur = tokenCalls()
+      const stable = cur === last
+      last = cur
+      if (!stable) await sleep(60)
+      return stable
+    }, '取消后后台检测应停止')
+    const n = tokenCalls()
+    await sleep(80)
+    assert.equal(tokenCalls(), n)
 
     // 请求参数校验
     const bad = await e.h.api('POST', '/api/feishu/setup-flows', { domain: 'x' })

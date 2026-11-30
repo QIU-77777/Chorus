@@ -109,6 +109,8 @@ export class FeishuTransport {
      */
     this.behaviorCfg = config.behavior || {}
     this.topicLog = new TopicLog()
+    /** 已收到但还在处理的消息：事件回调立即应答，处理异步进行，等待它们结束靠 whenIdle() */
+    this.inflightMessages = new Set()
 
     /** 机器人自己的身份，start() 时取一次并缓存 */
     this.self = null
@@ -171,9 +173,11 @@ export class FeishuTransport {
         this.lastEventAt = Date.now()
         // 飞书要求 3 秒内响应，这里立即返回，真正的处理异步跑
         // （message_id 去重在 Bridge 里做，重推不会重复执行）
-        Promise.resolve()
+        const p = Promise.resolve()
           .then(() => this.handleImMessage(data))
           .catch((err) => this.log.error('处理消息失败: ' + (err?.stack || err)))
+          .finally(() => this.inflightMessages.delete(p))
+        this.inflightMessages.add(p)
       },
       'card.action.trigger': async (data) => {
         this.lastEventAt = Date.now()
@@ -267,6 +271,11 @@ export class FeishuTransport {
       this.members.set(chatId, map)
     }
     return this.members.get(chatId)?.get(openId) || ''
+  }
+
+  /** 所有已收到的消息处理完毕（含放行闸门、近况补取与 handler 回调）。测试与优雅停机用，不依赖固定等待时间 */
+  async whenIdle() {
+    while (this.inflightMessages.size) await Promise.allSettled([...this.inflightMessages])
   }
 
   async handleImMessage(data) {

@@ -1,4 +1,4 @@
-/** T5 路由：旧实例探测、预览、导入、记录与旧服务卸载。键与 src/daemon/routes.js 一致（契约 §5.9）。 */
+/** T5 路由：旧实例探测、预览、导入、记录与旧服务卸载与恢复。键与 src/daemon/routes.js 一致（契约 §5.9）。 */
 import { badRequest, reply } from '../daemon/api-error.js'
 import { INSTANCE_NAME_RE } from './common.js'
 
@@ -40,12 +40,9 @@ export const routes = {
 
   'GET /api/migrate/imports': async (_req, ctx) => svc(ctx).listImports(),
 
-  /**
-   * 仅由用户在页面点击触发。body.restore === true 时恢复之前卸载的旧服务。
-   * 契约没有单独的恢复端点，这里复用同一个键。
-   */
-  'POST /api/migrate/instances/:name/uninstall-service': async (req, ctx) => {
-    if (req.body?.restore === true) return svc(ctx).restoreService(req.params.name)
-    return svc(ctx).uninstallService(req.params.name)
-  },
+  /** 仅由用户在页面点击触发 */
+  'POST /api/migrate/instances/:name/uninstall-service': async (req, ctx) => svc(ctx).uninstallService(req.params.name),
+
+  /** 把之前卸载（已备份）的旧服务放回原位并按原状态重新加载；同样只由用户点击触发 */
+  'POST /api/migrate/instances/:name/restore-service': async (req, ctx) => svc(ctx).restoreService(req.params.name),
 }

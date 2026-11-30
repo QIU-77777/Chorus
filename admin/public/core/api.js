@@ -136,4 +136,5 @@ export const api = {
   migrateImport: (names, start = true) => post('/api/migrate/import', { names, start }),
   migrateImports: () => get('/api/migrate/imports'),
   uninstallLegacyService: (name) => post(`/api/migrate/instances/${enc(name)}/uninstall-service`),
+  restoreLegacyService: (name) => post(`/api/migrate/instances/${enc(name)}/restore-service`),
 }

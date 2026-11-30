@@ -8,6 +8,7 @@ import { navigate } from '../core/router.js'
 import { store, subscribe, loadMembers, loadAgents, getMember, getAgent, setStatus, refreshMember } from '../core/store.js'
 import { deriveStatus, isActive } from '../core/status.js'
 import { avatar, statusPill, stateBlock, toast, confirmDialog, showDialog, closeDialog } from './ui.js'
+import { openAgentLogin } from './agents.js'
 import './member-panels.js'
 
 const TABS = ['identity', 'directory', 'access', 'chats', 'sessions', 'logs']
@@ -71,10 +72,16 @@ class OcbMember extends OcbElement {
     const s = deriveStatus(m, m.status, agent)
     const active = isActive(s.key)
     const busy = this.state.busy || s.key === 'stopping'
-    const msg = s.error?.message
+    const unmapped = s.error?.code === 'agent_unmapped'
+    const msg = unmapped ? t.member.unmappedTip : s.error?.message
+    // 需要用户处理的状态：给出直达修复位置的按钮（契约 §5.3 的「去处」）
+    const fixLabel = unmapped ? t.member.fix.pickAgent : s.fix ? t.member.fix[s.fix] : ''
+    const fix = !s.fix || !fixLabel ? '' : s.fix === 'login'
+      ? html`<button class="btn btn-sm" data-act="login" style="margin-top:6px">${fixLabel}</button>`
+      : html`<a class="btn btn-sm" href="#/m/${encodeURIComponent(m.id)}/${s.fix}" data-testid="member-fix" style="margin-top:6px">${fixLabel}</a>`
     const tpl = html`${avatar(m.name, { size: 56 })}
       <div class="title"><h1>${m.name} ${statusPill(s.key, msg)}</h1><div class="muted">${agent?.name || m.agent.registryId}</div>
-        ${msg && (s.key === 'error' || s.key === 'needsLogin' || s.key === 'needsConfig') ? html`<div class="field-error" data-testid="member-error" style="margin-top:4px">${msg}</div>` : ''}</div>
+        ${msg && (s.key === 'error' || s.key === 'needsLogin' || s.key === 'needsConfig') ? html`<div class="field-error" data-testid="member-error" style="margin-top:4px">${msg}</div>` : ''}${fix ? html`<div>${fix}</div>` : ''}</div>
       <div class="row">
         <button class="btn" data-act="toggle" data-testid="member-toggle" ${busy ? 'disabled' : ''}>${active ? t.members.stop : t.members.start}</button>
         ${active ? html`<button class="btn" data-act="restart" ${busy ? 'disabled' : ''}>${t.members.restart}</button>` : ''}
@@ -100,6 +107,12 @@ class OcbMember extends OcbElement {
   }
 
   actions = {
+    login: async () => {
+      const m = getMember(this.id)
+      const agent = getAgent(m.agent.registryId)
+      if (agent) await openAgentLogin(agent)
+      loadAgents()
+    },
     toggle: async () => {
       const m = getMember(this.id)
       const on = isActive(deriveStatus(m, m.status, getAgent(m.agent.registryId)).key)

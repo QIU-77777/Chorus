@@ -157,6 +157,7 @@ class OcbMigrate extends OcbElement {
           <div class="muted">${[i.hasFeishu ? t.settings.migrateFeishu : '', i.hasGithub ? t.settings.migrateGithub : '', `${t.settings.migrateAllow} ${i.allowlistCount}`, `${t.settings.migrateSessions} ${i.sessionCount}`].filter(Boolean).join(' · ')}</div></div>
         ${i.imported ? html`<span class="pill pill-running"><i class="dot"></i>${t.settings.migrateImported}</span>` : ''}
         ${i.service?.loaded ? html`<button class="btn btn-sm btn-ghost" data-act="uninstall" data-name="${i.name}" title="${t.settings.migrateService}">${t.settings.migrateUninstall}</button>` : ''}
+        ${i.service?.backup?.restorable ? html`<button class="btn btn-sm btn-ghost" data-act="restore" data-name="${i.name}" data-testid="migrate-restore">${t.settings.migrateRestore}</button>` : ''}
       </div>`)}</div>
       ${flow ? this.flowView(flow) : ''}
       <div class="row"><button class="btn" data-act="preview" ${sel.size ? '' : 'disabled'}>${t.settings.migratePreview}</button>
@@ -166,7 +167,13 @@ class OcbMigrate extends OcbElement {
     if (f.state === 'failed') return html`<div class="banner banner-error">${f.error?.message || t.common.errorText}</div>`
     if (f.state === 'done') {
       const r = f.result || {}
-      return html`<div class="banner banner-ok" data-testid="migrate-done">${t.settings.migrateDone}：${(r.members || []).map((m) => m.name).join('、')}${(r.skipped || []).length ? ` · ${t.settings.migrateSkipped} ${r.skipped.length}` : ''}</div>`
+      // 没有自动启动的成员要告诉用户下一步：旧服务还在运行时先卸载，缺配置时去补全
+      const hint = (m) => (m.startSkipped === 'legacy_running' ? t.settings.migrateStartLegacy : m.startSkipped === 'needs_config' ? t.settings.migrateStartConfig : '')
+      return html`<div class="stack-sm" data-testid="migrate-done">
+        <div class="banner banner-ok">${t.settings.migrateDone}：${(r.members || []).map((m) => m.name).join('、')}${(r.skipped || []).length ? ` · ${t.settings.migrateSkipped} ${r.skipped.length}` : ''}</div>
+        ${(r.members || []).filter((m) => hint(m)).map((m) => html`<div class="banner banner-warn" data-testid="migrate-hint-${m.id}"><span class="grow"><strong>${m.name}</strong> · ${hint(m)}</span><a class="btn btn-sm" href="#/m/${encodeURIComponent(m.id)}/${m.startSkipped === 'needs_config' ? 'directory' : 'identity'}">${t.settings.migrateGoMember}</a></div>`)}
+        ${(r.skipped || []).map((x) => html`<div class="banner banner-error">${x.name}：${x.message || x.reason}</div>`)}
+      </div>`
     }
     return html`<div class="progress-line">${spinner()}<span>${t.settings.migrateRunning}</span></div>`
   }
@@ -190,6 +197,16 @@ class OcbMigrate extends OcbElement {
       try {
         await api.uninstallLegacyService(el.dataset.name)
         toast(t.settings.migrateUninstalled, 'ok')
+        this.load()
+      } catch (err) {
+        toast(err.message, 'error')
+      }
+    },
+    restore: async (_e, el) => {
+      if (!(await confirmDialog({ title: t.settings.migrateRestore, text: t.settings.migrateRestoreConfirm, okText: t.settings.migrateRestore, danger: true }))) return
+      try {
+        await api.restoreLegacyService(el.dataset.name)
+        toast(t.settings.migrateRestored, 'ok')
         this.load()
       } catch (err) {
         toast(err.message, 'error')

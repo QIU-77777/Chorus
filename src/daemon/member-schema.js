@@ -19,6 +19,16 @@ export const RESERVED_ENV_KEYS = new Set([
 ])
 const RESERVED_ENV_PREFIXES = ['XDG_', 'GIT_AUTHOR_', 'GIT_COMMITTER_', 'GIT_CONFIG_', 'OCB_']
 
+/**
+ * 权限模式：智能体经 ACP session/request_permission 申请操作时，桥接如何处理。
+ *   ask  每次都发权限卡片（默认）
+ *   auto 申请的操作类别（ACP ToolKind）在 autoAllowKinds 里时自动选「允许一次」，其余仍发卡片
+ * 只有只读与编辑类别可以自动放行；execute、delete、move、other 永远发卡片，
+ * 因为它们的影响范围无法由类别判断。
+ */
+export const PERMISSION_MODES = ['ask', 'auto']
+export const AUTO_ALLOWABLE_KINDS = ['read', 'search', 'fetch', 'think', 'edit']
+
 const TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 const bad = (field, message) => new ApiError(400, 'invalid_member', message, { field })
@@ -148,6 +158,16 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     return { name: tn, envKey: ek, valueRef: t.valueRef }
   })
 
+  const pm = input.permissions ?? {}
+  if (!isPlainObject(pm)) throw bad('permissions', 'permissions 必须是对象')
+  const pmode = pm.mode ?? 'ask'
+  if (!PERMISSION_MODES.includes(pmode)) throw bad('permissions.mode', "mode 只能是 'ask' | 'auto'")
+  const kinds = pm.autoAllowKinds ?? []
+  if (!Array.isArray(kinds) || kinds.some((k) => !AUTO_ALLOWABLE_KINDS.includes(k))) {
+    throw bad('permissions.autoAllowKinds', `autoAllowKinds 只能包含：${AUTO_ALLOWABLE_KINDS.join('、')}`)
+  }
+  const permissions = { mode: pmode, autoAllowKinds: [...new Set(kinds)] }
+
   const imp = input.importedFrom
   const importedFrom = isPlainObject(imp)
     ? { name: str(imp.name), configDir: str(imp.configDir), at: str(imp.at) || now }
@@ -164,6 +184,7 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     feishu,
     github,
     toolAccounts,
+    permissions,
     importedFrom,
   }
 }
@@ -200,5 +221,6 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null, allowFrom:string[], visibleToMembers:boolean}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{name:string, envKey:string, valueRef:string}[]} toolAccounts
+ * @property {{mode:'ask'|'auto', autoAllowKinds:string[]}} permissions
  * @property {null|{name:string, configDir:string, at:string}} importedFrom
  */

@@ -14,6 +14,8 @@ export const store = {
   agentsLoaded: false,
   agentsError: null,
   scannedAt: null,
+  /** 常用目录：以守护进程设置里的 favoriteDirs 为准 */
+  favoriteDirs: [],
 }
 
 export function subscribe(fn) {
@@ -47,6 +49,52 @@ export async function loadAgents() {
   }
   store.agentsLoaded = true
   notify()
+}
+
+const LEGACY_FAV_KEY = 'ocb.favDirs'
+const MAX_FAVS = 12
+
+/**
+ * 载入常用目录。旧版本把它存在浏览器 localStorage 里：设置里还没有常用目录而本地有时，
+ * 一次性迁移进设置并删除本地副本，之后只认设置。
+ */
+export async function loadFavorites() {
+  try {
+    const { favoriteDirs = [] } = await api.settings()
+    let list = favoriteDirs
+    let legacy = []
+    try {
+      const v = JSON.parse(localStorage.getItem(LEGACY_FAV_KEY) || '[]')
+      legacy = Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.startsWith('/')) : []
+    } catch {}
+    if (legacy.length) {
+      if (!list.length) {
+        list = [...new Set(legacy)].slice(0, MAX_FAVS)
+        await api.patchSettings({ favoriteDirs: list })
+      }
+      localStorage.removeItem(LEGACY_FAV_KEY)
+    }
+    store.favoriteDirs = list
+  } catch {
+    // 读取失败时保留当前列表，目录选择仍可使用
+  }
+  notify()
+}
+
+/** 收藏或取消收藏一个目录；先更新界面，保存失败时回滚 */
+export async function toggleFavorite(path) {
+  const prev = store.favoriteDirs
+  store.favoriteDirs = prev.includes(path) ? prev.filter((x) => x !== path) : [path, ...prev].slice(0, MAX_FAVS)
+  notify()
+  try {
+    const r = await api.patchSettings({ favoriteDirs: store.favoriteDirs })
+    store.favoriteDirs = r.favoriteDirs || store.favoriteDirs
+  } catch (err) {
+    store.favoriteDirs = prev
+    throw err
+  } finally {
+    notify()
+  }
 }
 
 export const getMember = (id) => store.members.find((m) => m.id === id)

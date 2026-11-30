@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import { atomicWriteJson } from '../platform/common.js'
 import { ApiError } from './api-error.js'
 
@@ -14,7 +15,11 @@ export const SETTINGS_DEFAULTS = Object.freeze({
   registryUrl: REGISTRY_URL,
   /** 自定义 lark-cli 路径；null = 守护进程自己查找或安装 */
   larkCliPath: null,
+  /** 目录选择器里的常用目录（绝对路径，最多 12 个） */
+  favoriteDirs: [],
 })
+
+export const MAX_FAVORITE_DIRS = 12
 
 const VALIDATORS = {
   port: (v) => v === null || (Number.isInteger(v) && v >= 1024 && v <= 65535),
@@ -23,6 +28,8 @@ const VALIDATORS = {
   logLevel: (v) => ['debug', 'info', 'warn', 'error'].includes(v),
   registryUrl: (v) => typeof v === 'string' && /^https:\/\//.test(v),
   larkCliPath: (v) => v === null || (typeof v === 'string' && v.length > 0),
+  favoriteDirs: (v) =>
+    Array.isArray(v) && v.length <= MAX_FAVORITE_DIRS && v.every((p) => typeof p === 'string' && p.length <= 1024 && isAbsolute(p)) && new Set(v).size === v.length,
 }
 
 export class SettingsStore {

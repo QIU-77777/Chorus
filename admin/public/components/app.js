@@ -7,7 +7,7 @@ import { html, setHtml } from '../core/util.js'
 import { api, ApiError, onUnauthorized, isMock } from '../core/api.js'
 import { parseHash, navigate, onRoute } from '../core/router.js'
 import { startEvents, onConnection, isConnected } from '../core/events.js'
-import { store, loadMembers, loadAgents, initStoreEvents } from '../core/store.js'
+import { store, loadMembers, loadAgents, loadFavorites, initStoreEvents } from '../core/store.js'
 import { spinner } from './ui.js'
 
 const VIEWS = { wall: 'ocb-wall', welcome: 'ocb-welcome', wizard: 'ocb-wizard', member: 'ocb-member', settings: 'ocb-settings' }
@@ -34,7 +34,7 @@ class OcbApp extends OcbElement {
       return
     }
     initStoreEvents()
-    await Promise.all([loadMembers(), loadAgents()])
+    await Promise.all([loadMembers(), loadAgents(), loadFavorites()])
     startEvents()
     // 首次进入且没有成员：走欢迎引导
     const r = parseHash()

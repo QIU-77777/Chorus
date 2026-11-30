@@ -39,9 +39,11 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     { registryId: 'goose', name: 'Goose', description: '开源的本地智能体', icon: null, state: 'not_installed', installed: false, loggedIn: null, version: null, binPath: null, authMethods: [], loginCapability: 'none', distribution: ['binary'], installGuide: { command: 'brew install block-goose-cli', url: 'https://block.github.io/goose/' }, group: 'more' },
   ]
 
-  const settings = { port: null, autostart: false, openBrowserOnStart: true, logLevel: 'info', registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json', larkCliPath: null }
+  const settings = { port: null, autostart: false, openBrowserOnStart: true, logLevel: 'info', registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json', larkCliPath: null, favoriteDirs: [] }
   const system = { name: 'ocb', command: 'ocb', version: '0.1.0', platform: 'darwin', node: 'v22.11.0', pid: 40213, startedAt: iso(-3 * 3600e3), port: 18733, home: '/Users/demo/.ocb', autostart: { installed: false, loaded: false, path: '/Users/demo/Library/LaunchAgents/ai.ocb.daemon.plist' } }
 
+  /** 已卸载（已备份）的旧服务，可恢复 */
+  const backedUp = new Set()
   const members = new Map()
   const statuses = new Map()
   function addMember(m, state = 'stopped', error = null) {
@@ -51,6 +53,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       updatedAt: iso(-3600e3),
       enabled: state === 'running',
       toolAccounts: [],
+      permissions: { mode: 'ask', autoAllowKinds: [] },
       importedFrom: null,
       ...m,
     }
@@ -88,6 +91,18 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       name: 'Pixel',
       agent: { registryId: 'pi-acp', model: null, cwd: `${HOME}/notes`, extraArgs: [] },
       feishu: { appId: 'cli_c9d0e1f2', domain: 'feishu', appSecretRef: 'secret://pixel/feishu.appSecret', botOpenId: 'ou_bot_pixel', botName: 'Pixel', ownerOpenId: 'ou_me', allowFrom: ['ou_me'], visibleToMembers: false },
+      github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
+    })
+  }
+
+  // ?legacy=1：迁移导入后还没有选择本地智能体的成员（registryId 为 unmapped、已停止）
+  if (scenario !== 'empty' && params.get('legacy') === '1') {
+    addMember({
+      id: 'legacy',
+      name: 'Legacy',
+      enabled: false,
+      agent: { registryId: 'unmapped', model: null, cwd: HOME, extraArgs: [] },
+      feishu: { appId: 'cli_legacy', domain: 'feishu', appSecretRef: 'secret://legacy/feishu.appSecret', botOpenId: null, botName: 'Legacy', ownerOpenId: 'ou_me', allowFrom: ['ou_me'], visibleToMembers: false },
       github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     })
   }
@@ -197,7 +212,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     emit('member.status', { id, status: st })
     setTimeout(() => {
       const a = agents.find((x) => x.registryId === m.agent.registryId)
-      if (a && a.state === 'needs_login') Object.assign(st, { state: 'error', since: iso(), error: { code: 'auth_required', message: '本地智能体尚未登录，请先完成登录' }, feishu: null })
+      if (m.agent.registryId === 'unmapped') Object.assign(st, { state: 'error', since: iso(), error: { code: 'agent_unmapped', message: '这个成员还没有选择本地智能体' }, feishu: null })
+      else if (a && a.state === 'needs_login') Object.assign(st, { state: 'error', since: iso(), error: { code: 'auth_required', message: '本地智能体尚未登录，请先完成登录' }, feishu: null })
       else Object.assign(st, { state: 'running', since: iso(), error: null, feishu: { connected: true, state: 'connected', error: null } })
       emit('member.status', { id, status: st })
     }, delay * 0.6)
@@ -287,7 +303,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         }
         members.set(id, { ...merge(cur, body), id, updatedAt: iso() })
         emit('member.updated', { id })
-        const hot = Object.keys(body).every((k) => k === 'name' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['allowFrom', 'visibleToMembers'].includes(x))))
+        const hot = Object.keys(body).every((k) => k === 'name' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['allowFrom', 'visibleToMembers'].includes(x))) || (k === 'permissions'))
         return ok({ ...view(id), restartRequired: !hot && statuses.get(id).state === 'running' })
       }
       return ok(view(id))
@@ -414,18 +430,25 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
 
     if (path === '/api/migrate/instances') {
       return ok({ instances: scenario === 'empty' ? [] : [
-        { name: 'opencode-feishu-bridge', configDir: '~/.config/opencode-feishu-bridge', hasFeishu: true, hasGithub: true, allowlistCount: 2, sessionCount: 31, service: { label: 'ai.qiguang.ocbridge.main', loaded: true, running: true }, imported: false },
+        { name: 'opencode-feishu-bridge', configDir: '~/.config/opencode-feishu-bridge', hasFeishu: true, hasGithub: true, allowlistCount: 2, sessionCount: 31, service: backedUp.has('opencode-feishu-bridge') ? { label: null, loaded: false, running: false, backup: { restorable: true } } : { label: 'ai.qiguang.ocbridge.main', loaded: true, running: true, backup: null }, imported: false },
         { name: 'opencode-feishu-bridge-lil-k', configDir: '~/.config/opencode-feishu-bridge-lil-k', hasFeishu: true, hasGithub: false, allowlistCount: 1, sessionCount: 4, service: null, imported: false },
       ] })
     }
     if (path === '/api/migrate/preview') return ok({ items: (body.names || []).map((name) => ({ name, member: { name, agent: { registryId: 'claude-acp' }, feishu: { appId: 'cli_legacy', appSecretRef: '将导入' } }, warnings: ['旧会话无法继续，导入后只读'], sessions: { chats: 3, threads: 7 } })) })
     if (path === '/api/migrate/import') {
       const f = newFlow('migrate.import', 'import')
-      play(f, [[0.5, { state: 'running', step: 'import' }], [1.5, () => ({ state: 'done', step: 'done', result: { members: (body.names || []).map((n) => ({ id: n.replace(/^opencode-feishu-bridge-?/, '') || 'main', name: n })), skipped: [] } })]])
+      play(f, [[0.5, { state: 'running', step: 'import' }], [1.5, () => ({ state: 'done', step: 'done', result: { members: (body.names || []).map((n, i) => ({ id: n.replace(/^opencode-feishu-bridge-?/, '') || 'main', name: n, started: false, ...(i === 0 ? { startSkipped: 'legacy_running' } : { startSkipped: 'needs_config' }) })), skipped: [] } })]])
       return ok(f, 202)
     }
     if (path === '/api/migrate/imports') return ok({ imports: [] })
-    if ((m = path.match(/^\/api\/migrate\/instances\/([^/]+)\/uninstall-service$/))) return ok({ ok: true, removed: [`~/Library/LaunchAgents/${m[1]}.plist`] })
+    if ((m = path.match(/^\/api\/migrate\/instances\/([^/]+)\/uninstall-service$/))) {
+      backedUp.add(m[1])
+      return ok({ ok: true, removed: [`~/Library/LaunchAgents/${m[1]}.plist`], backup: { dir: '~/.ocb/imports/backup', restorable: true } })
+    }
+    if ((m = path.match(/^\/api\/migrate\/instances\/([^/]+)\/restore-service$/))) {
+      if (!backedUp.delete(m[1])) return err(404, 'no_backup', '没有可恢复的旧服务备份')
+      return ok({ ok: true, restored: [`~/Library/LaunchAgents/${m[1]}.plist`] })
+    }
 
     return err(404, 'not_found', '接口不存在')
   }
@@ -445,6 +468,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   window.__ocbMock = {
     delay,
     emit,
+    settings,
+    backedUp,
     members,
     statuses,
     agents,

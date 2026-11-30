@@ -13,6 +13,7 @@ import './feishu-setup.js'
 import './github-setup.js'
 import './tool-accounts.js'
 import './dirs.js'
+import { UNMAPPED_AGENT as UNMAPPED } from '../core/status.js'
 
 /** 面板基类：订阅成员数据，仅在 sig() 变化时重绘 */
 class Panel extends OcbElement {
@@ -179,40 +180,64 @@ class OcbDirectory extends Panel {
     return JSON.stringify(this.m?.agent)
   }
   mount() {
-    this.state = { models: null, model: this.m?.agent.model || '', cwd: this.m?.agent.cwd || '', busy: false }
-    api.agentModels(this.m.agent.registryId).then((r) => this.setState({ models: r.models || [] })).catch(() => this.setState({ models: [] }))
+    this.state = { models: null, model: this.m?.agent.model || '', cwd: this.m?.agent.cwd || '', registryId: this.m?.agent.registryId || '', busy: false }
+    this.loadModels(this.state.registryId)
     this.listen(this, 'dir-change', (e) => {
       this.state.cwd = e.detail
       this.updateSave()
     })
   }
+  loadModels(registryId) {
+    this.state.models = null
+    if (!registryId || registryId === UNMAPPED) {
+      this.state.models = []
+      return
+    }
+    api.agentModels(registryId).then((r) => this.setState({ models: r.models || [] })).catch(() => this.setState({ models: [] }))
+  }
   dirty() {
-    return this.state.cwd !== this.m.agent.cwd || (this.state.model || '') !== (this.m.agent.model || '')
+    return this.state.cwd !== this.m.agent.cwd || (this.state.model || '') !== (this.m.agent.model || '') || this.state.registryId !== this.m.agent.registryId
   }
   updateSave() {
     const b = this.querySelector('[data-act="save"]')
     if (b) b.disabled = this.state.busy || !this.dirty()
   }
   render() {
-    const { models, model, cwd, busy } = this.state
+    const { models, model, cwd, busy, registryId } = this.state
+    // 可选的智能体：已装且可用或待登录的，加上成员当前正在用的（即使已不可用也要能看到）
+    const agents = store.agents.filter((a) => a.state === 'ready' || a.state === 'needs_login' || a.registryId === this.m.agent.registryId)
     return html`<div class="card"><section class="section">
+      <div class="field"><label for="dr-agent">${t.agent.pickCurrent}</label>${hint(t.agent.pickAgentHint)}
+        <select id="dr-agent" class="input" data-bind="registryId" data-testid="agent-select">
+          ${registryId === UNMAPPED ? html`<option value="${UNMAPPED}" selected disabled>${t.agent.pickUnmapped}</option>` : ''}
+          ${agents.map((a) => html`<option value="${a.registryId}" ${a.registryId === registryId ? 'selected' : ''}>${a.name}${a.state === 'ready' ? '' : t.agent.pickNotReady}</option>`)}
+        </select></div>
       <div class="field"><span class="label">${t.agent.dir}${hint(t.agent.dirHint)}</span><ocb-dir-field value="${cwd}"></ocb-dir-field></div>
       <div class="field"><label for="dr-model">${t.agent.model}</label>
         <select id="dr-model" class="input" data-bind="model" ${models == null ? 'disabled' : ''}>
           <option value="">${t.agent.modelDefault}</option>
           ${(models || []).map((x) => html`<option value="${x.id}" ${x.id === model ? 'selected' : ''}>${x.name || x.id}</option>`)}
         </select></div>
-      <div><button class="btn btn-primary" data-act="save" data-testid="dir-save" ${busy || !this.dirty() ? 'disabled' : ''}>${t.common.save}</button></div>
+      <div><button class="btn btn-primary" data-act="save" data-testid="dir-save" ${busy || !this.dirty() || registryId === UNMAPPED ? 'disabled' : ''}>${t.common.save}</button></div>
     </section></div>`
   }
-  onBind() {
+  onBind(path) {
+    if (path === 'registryId') {
+      // 换了智能体，原来选的模型不一定存在
+      this.state.model = ''
+      this.loadModels(this.state.registryId)
+      this.update()
+      return
+    }
     this.updateSave()
   }
   actions = {
     save: async () => {
       this.setState({ busy: true })
       try {
-        await savePatch(this, this.memberId, { agent: { cwd: this.state.cwd, model: this.state.model || null } }, t.dir.saved)
+        const agent = { cwd: this.state.cwd, model: this.state.model || null }
+        if (this.state.registryId !== UNMAPPED) agent.registryId = this.state.registryId
+        await savePatch(this, this.memberId, { agent }, t.dir.saved)
       } catch (err) {
         toast(err.message, 'error')
       }
@@ -224,10 +249,14 @@ define('ocb-member-directory', OcbDirectory)
 
 // 权限 -------------------------------------------------------------------
 
+/** 可自动放行的操作类别（契约 §3.2「权限模式」）；执行命令、删除、移动永远发卡片 */
+const AUTO_KINDS = ['read', 'search', 'fetch', 'think', 'edit']
+const DEFAULT_AUTO_KINDS = ['read', 'search', 'fetch', 'think']
+
 class OcbAccess extends Panel {
   sig() {
     const m = this.m
-    return JSON.stringify([m?.feishu?.allowFrom, m?.feishu?.visibleToMembers, m?.feishu?.ownerOpenId, m?.status?.state])
+    return JSON.stringify([m?.feishu?.allowFrom, m?.feishu?.visibleToMembers, m?.feishu?.ownerOpenId, m?.status?.state, m?.permissions])
   }
   mount() {
     this.state = { names: {}, busy: false }
@@ -263,6 +292,28 @@ class OcbAccess extends Panel {
     }
     this.setState({ busy: false })
   }
+  /** 权限模式与自动放行的类别：热生效，保存后立即用于下一次权限申请 */
+  async savePermissions(target) {
+    const cur = this.m.permissions || { mode: 'ask', autoAllowKinds: [] }
+    let next
+    if (target.dataset.act === 'perm-mode') {
+      // 首次切到自动放行时预选只读类，避免出现「已开启却什么都不放行」
+      next = { mode: target.value, autoAllowKinds: target.value === 'auto' && !cur.autoAllowKinds.length ? DEFAULT_AUTO_KINDS : cur.autoAllowKinds }
+    } else {
+      const set = new Set(cur.autoAllowKinds)
+      if (target.checked) set.add(target.value)
+      else set.delete(target.value)
+      next = { mode: 'auto', autoAllowKinds: AUTO_KINDS.filter((k) => set.has(k)) }
+    }
+    this.setState({ busy: true })
+    try {
+      await savePatch(this, this.memberId, { permissions: next }, t.access.permissionSaved)
+    } catch (err) {
+      toast(err.message, 'error')
+    }
+    this.setState({ busy: false })
+    this.update()
+  }
   async openPicker() {
     const m = this.m
     const el = document.createElement('ocb-people-picker')
@@ -278,6 +329,7 @@ class OcbAccess extends Panel {
     const m = this.m
     const list = m.feishu.allowFrom || []
     const only = list.length <= 1
+    const pm = { mode: m.permissions?.mode || 'ask', autoAllowKinds: m.permissions?.autoAllowKinds || [] }
     return html`<div class="card">
       <section class="section">
         <div class="section-head"><h2>${t.access.who}</h2>${hint(t.access.whoHint)}<button class="btn btn-sm" data-act="add" data-testid="people-add" ${this.running ? '' : 'disabled'}>${t.access.add}</button></div>
@@ -288,12 +340,22 @@ class OcbAccess extends Panel {
         <div class="row"><div class="grow row"><strong>${t.access.visible}</strong>${hint(t.access.visibleHint)}</div>
           <label class="switch"><input type="checkbox" data-act="visible" data-testid="visible-switch" aria-label="${t.access.visible}" ${m.feishu.visibleToMembers ? 'checked' : ''} ${this.state.busy ? 'disabled' : ''}></label></div>
       </section>
+      <section class="section" data-testid="permission-section">
+        <div class="section-head"><h2>${t.access.permission}</h2>${hint(t.access.permissionHint)}</div>
+        <div class="stack-sm">
+          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="ask" data-testid="perm-ask" ${pm.mode === 'ask' ? 'checked' : ''} ${this.state.busy ? 'disabled' : ''}> ${t.access.permissionAsk}</label>
+          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="auto" data-testid="perm-auto" ${pm.mode === 'auto' ? 'checked' : ''} ${this.state.busy ? 'disabled' : ''}> ${t.access.permissionAuto}</label>
+          <div class="chips" style="margin-left:24px">${AUTO_KINDS.map((k) => html`<label class="dir-chip"><input type="checkbox" data-act="perm-kind" value="${k}" data-testid="perm-kind-${k}" ${pm.autoAllowKinds.includes(k) ? 'checked' : ''} ${pm.mode === 'auto' && !this.state.busy ? '' : 'disabled'}> ${t.access.kinds[k]}</label>`)}</div>
+        </div>
+      </section>
     </div>`
   }
   connectedCallback() {
     super.connectedCallback()
     this.addEventListener('change', async (e) => {
-      if (e.target.dataset?.act !== 'visible') return
+      const act = e.target.dataset?.act
+      if (act === 'perm-mode' || act === 'perm-kind') return this.savePermissions(e.target)
+      if (act !== 'visible') return
       this.setState({ busy: true })
       try {
         await savePatch(this, this.memberId, { feishu: { visibleToMembers: e.target.checked } })

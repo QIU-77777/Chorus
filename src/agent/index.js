@@ -96,6 +96,7 @@ export function createAgentModule(ctx, inject = {}) {
         registryId: member.agent.registryId,
         label,
         getModel: () => getMember()?.agent?.model || null,
+        getPermissions: () => getMember()?.permissions || null,
         host,
         logger: memberLogger(ctx, id),
       })

@@ -171,7 +171,7 @@ dialog.dlg { overscroll-behavior: contain; }
 .member-card .sub { color: var(--muted); font-size: 13px; }
 .member-card .foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .member-card .stretch::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius); }
-.member-card .foot button { position: relative; z-index: 1; }
+.member-card .foot button, .member-card .foot a.btn { position: relative; z-index: 1; }
 .add-card { display: grid; place-items: center; min-height: 140px; border: 1.5px dashed var(--border); border-radius: var(--radius); color: var(--muted); font-weight: 560; background: transparent; cursor: pointer; font: inherit; }
 .add-card:hover { border-color: var(--accent); color: var(--accent); text-decoration: none; }
 

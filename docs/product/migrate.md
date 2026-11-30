@@ -54,4 +54,4 @@
 ## 卸载与恢复旧服务
 
 - `POST /api/migrate/instances/:name/uninstall-service`：对该旧实例名下的全部服务先备份到 `OCB_HOME/imports/backup/<名>/`（含 `manifest.json`），再停止并移除（macOS：`launchctl bootout gui/<uid>/<label>` + 删除 plist；Windows：`schtasks /End` + `/Delete`）。任一服务停止失败时整体中止，不删除 plist。返回 `{ok, removed, backup:{dir, restorable}}`。
-- 恢复：同一路径，请求体 `{restore:true}`。把备份放回原位，原本已加载的服务重新 `launchctl bootstrap`（Windows：`schtasks /Create /XML` 并按原状态 `/Run`）。返回 `{ok, restored}`。
+- 恢复：`POST /api/migrate/instances/:name/restore-service`。把备份放回原位，原本已加载的服务重新 `launchctl bootstrap`（Windows：`schtasks /Create /XML` 并按原状态 `/Run`）。返回 `{ok, restored}`。

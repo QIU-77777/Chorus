@@ -78,6 +78,7 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/migrate/import', 'T5'],
     ['GET', '/api/migrate/imports', 'T5'],
     ['POST', '/api/migrate/instances/:name/uninstall-service', 'T5'],
+    ['POST', '/api/migrate/instances/:name/restore-service', 'T5'],
   ].map(([method, path, owner, auth = 'session']) => Object.freeze({ method, path, owner, auth, key: `${method} ${path}` })),
 )
 

@@ -48,7 +48,7 @@ export function memberView(ctx, m) {
   return { ...m, status: ctx.supervisor.status(m.id) }
 }
 
-/** 哪些字段变化需要重启成员才能生效（allowFrom / visibleToMembers 由 hub 实时读取，热生效） */
+/** 哪些字段变化需要重启成员才能生效（allowFrom / visibleToMembers 由 hub 实时读取、permissions 由后端每次申请时读取，均热生效） */
 function needsRestart(before, after) {
   const j = JSON.stringify
   return (
@@ -196,7 +196,6 @@ export const coreHandlers = {
   },
 
   'DELETE /api/members/:id': async (req, ctx) => {
-    ctx.members.require(req.params.id)
     const member = ctx.members.require(req.params.id)
     await ctx.supervisor.stop(req.params.id)
     // 先摘除沙盒里指向真实登录目录的透传链接，再递归删除成员目录：

@@ -6,7 +6,8 @@ import { createFeishuHubModule } from '../../src/feishu-hub/index.js'
 import { SCOPES } from '../../src/feishu-hub/requirements.js'
 
 const ALL_SCOPES = SCOPES.map((s) => s.scope)
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+/** 等某成员已收到的所有消息处理完毕。事件回调立即应答、处理异步进行，固定 sleep 在整套并发运行时会不够 */
+const settle = (e, id = 'alice') => e.hub.inspect(id).conn.whenIdle()
 
 /** 起守护进程 + mock 飞书 + 两个成员（alice 在 cli_a1，bob 在 cli_b2） */
 async function env({ hubDeps = {}, mockOver = {} } = {}) {
@@ -91,7 +92,7 @@ test('闸门：只放行 allowFrom 里的人；创建者兜底；热生效；群
   try {
     await e.hub.connect(e.alice, e.handlers)
     const emit = (ev) => e.ws.emitMessage(ev)
-    const flush = () => sleep(40)
+    const flush = () => settle(e)
 
     // 名单内的人 @ 我 → 放行，且消息已标准化
     await emit(groupMsg({ id: 'om_1', from: 'ou_u1', text: '你好', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
@@ -159,7 +160,7 @@ test('闸门：其他机器人只在群里、对方是本守护进程的成员�
   try {
     await e.hub.connect(e.alice, e.handlers)
     const botMsg = (id, from) => groupMsg({ id, from, senderType: 'bot', text: '帮我看下', mentions: [{ openId: ME, name: 'Alice Bot' }] })
-    const flush = () => sleep(60)
+    const flush = () => settle(e)
 
     // alice 没开「对其他成员可见」：Bob 的 @ 不放行
     await e.ws.emitMessage(botMsg('om_b1', 'ou_bob_in_a'))
@@ -202,7 +203,7 @@ test('同伴通讯录：从 @ 的名字认出其他成员，写进提示词的�
     e.ctx.members.update('bob', { feishu: { botName: 'Bob Bot' } })
     await e.hub.connect(e.alice, e.handlers)
     await e.ws.emitMessage(groupMsg({ id: 'om_p1', from: 'ou_u1', text: '你们俩配合一下', mentions: [{ openId: ME, name: 'Alice Bot' }, { openId: 'ou_bob_in_a', name: 'Bob Bot' }] }))
-    await sleep(40)
+    await settle(e)
     assert.equal(e.got.messages.length, 1)
     // 通讯录落盘（重启不丢）
     const { readFileSync } = await import('node:fs')
@@ -212,7 +213,7 @@ test('同伴通讯录：从 @ 的名字认出其他成员，写进提示词的�
     // bob 关闭可见后，名单里不再出现
     e.ctx.members.update('bob', { feishu: { visibleToMembers: false } })
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
-    await sleep(40)
+    await settle(e)
     assert.ok(!/ou_bob_in_a/.test(e.got.messages[1].origin))
   } finally { await e.close() }
 })
@@ -292,7 +293,7 @@ test('话题近况：重启后首次被 @ 从接口补一次，自己发的消�
     assert.equal(q.container_id, 'omt_1')
 
     await e.ws.emitMessage(groupMsg({ id: 'om_cur', from: 'ou_u1', text: '看下', root: 'om_r', thread: 'omt_1', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
-    await sleep(60)
+    await settle(e)
     assert.equal(e.got.messages.length, 1)
     const ctxText = e.got.messages[0].topicContext
     assert.match(ctxText, /更早一条 @王五/)
@@ -301,7 +302,7 @@ test('话题近况：重启后首次被 @ 从接口补一次，自己发的消�
     // 同一话题只补一次
     const n = e.mock.calls('GET', '/open-apis/im/v1/messages').length
     await e.ws.emitMessage(groupMsg({ id: 'om_cur2', from: 'ou_u1', text: '再看', root: 'om_r', thread: 'omt_1', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
-    await sleep(60)
+    await settle(e)
     assert.equal(e.mock.calls('GET', '/open-apis/im/v1/messages').length, n)
   } finally { await e.close() }
 })

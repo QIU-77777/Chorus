@@ -162,21 +162,28 @@ test('HTTP：成员 CRUD、密钥暂存过户、restartRequired、删除', async
   } finally { await h.close() }
 })
 
-test('HTTP：启动成员在模块未实现时记录 error 状态并返回 501，停止后回到 stopped', async () => {
+test('HTTP：启动失败记录 error 状态并返回业务错误码（智能体未选择、未安装），停止后回到 stopped', async () => {
   const h = await startTestDaemon()
   try {
     const cwd = h.mkdir('work')
     const staged = await h.api('POST', '/api/secrets/stage', { key: 's', value: 'v' })
     const c = await h.api('POST', '/api/members', { ...memberInput(cwd, { feishu: { appId: 'c', appSecretRef: staged.json.ref } }), start: false })
     const id = c.json.id
+    // 本机没有安装注册表里的 claude-acp：启动在智能体环节失败，错误码与状态里的一致
     const s = await h.api('POST', `/api/members/${id}/start`, {})
-    assert.equal(s.status, 501)
-    assert.equal(s.json.error, 'not_implemented')
-    assert.ok(['T1', 'T3'].includes(s.json.owner), '启动链上仍是占位的模块（T2 身份层已实现）')
+    assert.equal(s.status, 409, s.text)
+    assert.equal(s.json.error, 'agent_not_installed')
     const st = await h.api('GET', `/api/members/${id}/status`)
     assert.equal(st.json.state, 'error')
-    assert.equal(st.json.error.owner, s.json.owner)
+    assert.equal(st.json.error.code, 'agent_not_installed')
     const stop = await h.api('POST', `/api/members/${id}/stop`, {})
     assert.equal(stop.json.state, 'stopped')
+
+    // 迁移导入后尚未选择智能体：专用错误码
+    await h.api('PATCH', `/api/members/${id}`, { agent: { registryId: 'unmapped' } })
+    const u = await h.api('POST', `/api/members/${id}/start`, {})
+    assert.equal(u.status, 409)
+    assert.equal(u.json.error, 'agent_unmapped')
+    assert.equal((await h.api('GET', `/api/members/${id}/status`)).json.error.code, 'agent_unmapped')
   } finally { await h.close() }
 })

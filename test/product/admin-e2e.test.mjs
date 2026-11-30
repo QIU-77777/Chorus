@@ -1,6 +1,6 @@
 /**
  * 管理页端到端冒烟（Playwright + 真实守护进程静态托管）。
- * 真实后端部分：令牌登录、空状态、成员墙与创建/启动错误（智能体模块尚未接入时返回 501）。
+ * 真实后端部分：令牌登录、空状态、成员墙与创建/启动错误（智能体未安装时返回 agent_not_installed）。
  * 模拟层部分（?mock=1）：向导全流程、状态实时更新、详情各区块、设置与导入。
  * 截图写入 docs/product/screenshots/。
  */
@@ -76,9 +76,11 @@ test('令牌登录：未登录显示引导，换取令牌后进入页面；空�
   await page.fill('#login-token', h.daemon.loginUrl())
   await page.click('button[type=submit]')
   await page.waitForURL(/#\/welcome/)
-  // 智能体模块尚未接入：显示「功能准备中」，而不是空白
-  await page.getByText('功能准备中').waitFor()
-  await shot(page, '02-welcome-not-ready')
+  // 真实后端已接入本地智能体目录：显示「可添加」分组；本机没有可用智能体时给出空状态并折叠「更多」安装方法
+  await page.locator('.group-title', { hasText: '可添加' }).waitFor()
+  await page.getByText(/本机还没有可添加的本地智能体|添加/).first().waitFor()
+  assert.equal(await page.getByText('功能准备中').count(), 0)
+  await shot(page, '02-welcome')
   await assertClean(page)
   await page.ctx.close()
 })
@@ -107,10 +109,10 @@ test('真实后端：成员墙显示创建的成员，启动失败显示出错�
   await card.waitFor()
   assert.equal(await card.getAttribute('data-status'), 'stopped')
   await card.getByRole('button', { name: /启动/ }).click()
-  // 守护进程里的智能体模块没有接入时，启动返回错误，成员墙显示「出错」并给出提示
+  // 本机没有安装 claude-acp：启动返回 agent_not_installed，成员墙显示「需配置」并给出提示
   await page.locator('.member-card[data-status="error"], .member-card[data-status="needsConfig"], .member-card[data-status="needsLogin"]').waitFor()
   await shot(page, '03-wall-real-error')
-  // 成员详情的各个标签页在真实后端上能加载（会话等 501 显示为准备中而不是崩溃）
+  // 成员详情的各个标签页在真实后端上能加载
   await card.locator('a.name').click()
   await page.getByRole('link', { name: '会话' }).click()
   await page.locator('.state').first().waitFor()
@@ -360,6 +362,103 @@ test('模拟层：设置页、开机自启、旧版配置导入', skip, async ()
   await page.getByTestId('migrate-done').waitFor()
   await shot(page, '31-settings')
   await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：权限模式——默认每次发卡片，可切换为自动放行只读类并按类别勾选', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/m/atlas/access'))
+  await page.getByTestId('permission-section').waitFor()
+  assert.equal(await page.getByTestId('perm-ask').isChecked(), true)
+  assert.equal(await page.getByTestId('perm-kind-read').isDisabled(), true, '每次确认模式下类别不可勾选')
+  await page.getByTestId('perm-auto').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.mode === 'auto')
+  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').permissions.autoAllowKinds), ['read', 'search', 'fetch', 'think'], '首次切换预选只读类')
+  await page.getByTestId('perm-kind-edit').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.autoAllowKinds.includes('edit'))
+  await page.getByTestId('perm-kind-fetch').uncheck()
+  await page.waitForFunction(() => !window.__ocbMock.members.get('atlas').permissions.autoAllowKinds.includes('fetch'))
+  // 热生效：不出现「需要重启」
+  assert.equal(await page.getByText('改动需要重启成员后生效').isVisible(), false)
+  await shot(page, '28-member-permissions')
+  await page.getByTestId('perm-ask').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.mode === 'ask')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：迁移导入后未选择智能体的成员——成员墙显示需配置并引导选择，选择后可启动', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '&legacy=1'))
+  const card = page.locator('.member-card', { hasText: 'Legacy' })
+  await card.waitFor()
+  assert.equal(await card.getAttribute('data-status'), 'needsConfig')
+  await shot(page, '16-wall-unmapped')
+  await card.getByTestId('pick-agent').click()
+  await page.getByTestId('agent-select').waitFor()
+  assert.equal(await page.getByTestId('dir-save').isDisabled(), true, '没选智能体时不能保存')
+  await page.getByText('选择本地智能体').first().waitFor()
+  await page.getByTestId('agent-select').selectOption('pi-acp')
+  await page.getByTestId('dir-save').click()
+  await page.waitForFunction(() => window.__ocbMock.members.get('legacy').agent.registryId === 'pi-acp')
+  // 选择后状态回到「已停止」，成员墙上的按钮变回「启动」
+  await page.goto(mockUrl('1', '&legacy=1#/'))
+  const again = page.locator('.member-card', { hasText: 'Legacy' })
+  await again.waitFor()
+  assert.equal(await again.getAttribute('data-status'), 'stopped')
+  await again.getByRole('button', { name: /启动/ }).waitFor()
+  await page.ctx.close()
+})
+
+test('模拟层：状态对照——密钥缺失引导到身份，未登录引导去登录，表外错误码显示出错', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/m/pixel'))
+  await page.getByTestId('member-toggle').waitFor()
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'secret_missing', message: '找不到飞书密钥' }))
+  await page.getByTestId('member-fix').waitFor()
+  assert.match(await page.getByTestId('member-fix').getAttribute('href'), /#\/m\/pixel\/identity$/)
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'auth_required', message: '请先登录' }))
+  await page.getByRole('button', { name: '去登录' }).first().waitFor()
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'future_code', message: '新错误' }))
+  await page.waitForFunction(() => document.querySelector('.member-head .pill')?.textContent.includes('出错'))
+  assert.equal(await page.getByTestId('member-fix').count(), 0)
+  await page.ctx.close()
+})
+
+test('模拟层：常用目录保存在设置里，并把浏览器里旧的常用目录一次性迁移过去', skip, async () => {
+  const page = await newPage()
+  await page.addInitScript(() => localStorage.setItem('ocb.favDirs', JSON.stringify(['/Users/demo/old-fav'])))
+  await page.goto(mockUrl('1', '#/m/atlas/directory'))
+  await page.getByTestId('dir-value').waitFor()
+  await page.waitForFunction(() => window.__ocbMock.settings.favoriteDirs.length === 1)
+  assert.deepEqual(await page.evaluate(() => window.__ocbMock.settings.favoriteDirs), ['/Users/demo/old-fav'])
+  assert.equal(await page.evaluate(() => localStorage.getItem('ocb.favDirs')), null, '迁移后删除本地副本')
+  await page.locator('.dir-chip', { hasText: 'old-fav' }).waitFor()
+  // 收藏当前目录 → 写入设置
+  await page.getByRole('button', { name: /收藏当前目录/ }).click()
+  await page.waitForFunction(() => window.__ocbMock.settings.favoriteDirs.length === 2)
+  assert.match((await page.evaluate(() => window.__ocbMock.settings.favoriteDirs))[0], /web-app/)
+  await page.ctx.close()
+})
+
+test('模拟层：导入结果按 startSkipped 给出下一步提示，卸载后可恢复旧服务', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/settings'))
+  await page.getByTestId('migrate-list').waitFor()
+  await page.getByRole('checkbox', { name: 'opencode-feishu-bridge', exact: true }).check()
+  await page.getByRole('checkbox', { name: 'opencode-feishu-bridge-lil-k' }).check()
+  await page.getByTestId('migrate-import').click()
+  await page.getByTestId('migrate-done').waitFor()
+  assert.match(await page.getByTestId('migrate-hint-main').innerText(), /卸载旧服务/)
+  assert.match(await page.getByTestId('migrate-hint-lil-k').innerText(), /补全配置/)
+  await shot(page, '32-migrate-hints')
+  // 卸载 → 出现「恢复旧服务」→ 恢复
+  await page.getByRole('button', { name: '卸载旧服务' }).first().click()
+  await page.locator('dialog').getByRole('button', { name: '卸载旧服务' }).click()
+  await page.getByTestId('migrate-restore').waitFor()
+  await page.getByTestId('migrate-restore').click()
+  await page.locator('dialog').getByRole('button', { name: '恢复旧服务' }).click()
+  await page.waitForFunction(() => window.__ocbMock.backedUp.size === 0)
   await page.ctx.close()
 })
 

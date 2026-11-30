@@ -32,7 +32,7 @@ class OcbWall extends OcbElement {
     const s = deriveStatus(m, m.status, agent)
     const active = isActive(s.key)
     const busy = this.state.busy.has(m.id) || s.key === 'stopping'
-    const msg = s.error?.message
+    const msg = s.error?.code === 'agent_unmapped' ? t.member.unmappedTip : s.error?.message
     return html`<article class="card member-card" data-id="${m.id}" data-status="${s.key}">
       <div class="row">
         ${avatar(m.name, { size: 44 })}
@@ -41,7 +41,9 @@ class OcbWall extends OcbElement {
       </div>
       <div class="foot">
         <span title="${msg || ''}">${statusPill(s.key, msg)}</span>
-        <button class="btn btn-sm" data-act="toggle" data-id="${m.id}" data-on="${active ? 1 : 0}" ${busy ? 'disabled' : ''} aria-label="${active ? t.members.stop : t.members.start} ${m.name}">${active ? t.members.stop : t.members.start}</button>
+        ${s.error?.code === 'agent_unmapped'
+          ? html`<a class="btn btn-sm btn-primary" href="#/m/${m.id}/directory" data-testid="pick-agent">${t.member.fix.pickAgent}</a>`
+          : html`<button class="btn btn-sm" data-act="toggle" data-id="${m.id}" data-on="${active ? 1 : 0}" ${busy ? 'disabled' : ''} aria-label="${active ? t.members.stop : t.members.start} ${m.name}">${active ? t.members.stop : t.members.start}</button>`}
       </div>
     </article>`
   }

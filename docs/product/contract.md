@@ -107,6 +107,10 @@
   "toolAccounts": [                    // 任意 CLI 凭证，以环境变量注入子进程
     { "name": "npm", "envKey": "NPM_TOKEN", "valueRef": "secret://alice/tool.npm" }
   ],
+  "permissions": {                     // 智能体申请操作权限时桥接如何处理（见下文「权限模式」）
+    "mode": "ask",                     // "ask" 每次发权限卡片（默认） | "auto" 放行清单内的类别自动允许一次
+    "autoAllowKinds": []               // mode=auto 时生效；取值 read search fetch think edit
+  },
   "importedFrom": null                 // 迁移来源：{ name, configDir, at }
 }
 ```
@@ -115,8 +119,9 @@
 
 - `toolAccounts[].name`：`^[a-z0-9][a-z0-9-]{0,31}$`，成员内唯一。`envKey`：`^[A-Z_][A-Z0-9_]{0,63}$`，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。
 - 成员配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
+- **权限模式**（`permissions`）：智能体经 ACP `session/request_permission` 申请操作时，`mode:'ask'`（默认）每次都发权限卡片；`mode:'auto'` 时，申请的操作类别（ACP `ToolKind`）在 `autoAllowKinds` 里就自动选「允许一次」，不发卡片，其余类别仍发卡片。`autoAllowKinds` 只能取 `read search fetch think edit`；`execute`、`delete`、`move`、`other` 的影响范围无法由类别判断，永远发卡片。自动放行只选「允许一次」，不会替用户做永久授权；智能体没有给出「允许一次」选项时仍发卡片。`mode:'auto'` 且清单为空等同 `ask`。页面切换到 `auto` 时预选 `read search fetch think`。违规取值 400 `invalid_member`，`field` 为 `permissions.mode` 或 `permissions.autoAllowKinds`。
 - 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
-- 热生效字段：`feishu.allowFrom`、`feishu.visibleToMembers`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
+- 热生效字段：`feishu.allowFrom`、`feishu.visibleToMembers`、`permissions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
 
 ## 4. 设置（`settings.json`）
 
@@ -128,6 +133,7 @@
 | `logLevel` | `debug\|info\|warn\|error` | `info` | |
 | `registryUrl` | https URL | 官方注册表地址 | T1 读取 |
 | `larkCliPath` | `string \| null` | null | 自定义 lark-cli 路径；T3 读取 |
+| `favoriteDirs` | `string[]` | `[]` | 目录选择器的常用目录：绝对路径、不重复、最多 12 个；页面首次加载时把浏览器 `localStorage` 里旧的常用目录一次性迁移进来，之后以这里为准 |
 
 ## 5. 守护进程 HTTP API
 
@@ -221,7 +227,8 @@
 | POST | `/api/migrate/preview` | T5 | session | 导入预览 |
 | POST | `/api/migrate/import` | T5 | session | 导入 |
 | GET | `/api/migrate/imports` | T5 | session | 已导入的记录 |
-| POST | `/api/migrate/instances/:name/uninstall-service` | T5 | session | 用户点击后卸载旧 launchd 服务 |
+| POST | `/api/migrate/instances/:name/uninstall-service` | T5 | session | 用户点击后备份并卸载旧 launchd 服务 |
+| POST | `/api/migrate/instances/:name/restore-service` | T5 | session | 用户点击后把已备份的旧服务放回原位并重新加载 |
 <!-- ENDPOINTS:END -->
 
 ### 5.3 T0 端点详情
@@ -262,7 +269,54 @@
 - `POST /api/members`：请求体是 Member 去掉 `schemaVersion/createdAt/updatedAt/importedFrom` 的创建载荷，外加 `start?:boolean`（默认 true）。`id` 缺省时由 `name` 生成（非 ASCII 名字生成 `member-xxxx`）。`feishu.appSecretRef`、`github.*Ref`、`toolAccounts[].valueRef` 可以是 `_flow-` 暂存引用，创建时由守护进程过户到 `secret://<id>/<同名 key>`。先校验后过户，校验失败不会产生孤儿密钥。返回 201 `MemberView`；成员启动是异步的，状态通过 SSE `member.status` 与 `GET /status` 得到。
 - `PATCH /api/members/:id`：JSON Merge Patch，返回 `MemberView & {restartRequired:boolean}`。可含暂存引用，同样会过户。
 - `DELETE /api/members/:id`：先停止，再删除成员目录与名下全部密钥。→ `{ok:true}`。
-- `POST .../start`：写 `enabled:true` 后启动；失败时返回对应错误（模块未实现为 501，带 `owner`）并把状态置为 `error`。`.../stop`：写 `enabled:false` 后停止。`.../restart`。三者都返回 `MemberRuntimeStatus`。
+- `POST .../start`：写 `enabled:true` 后启动；失败时返回对应错误并把状态置为 `error`，`MemberRuntimeStatus.error.code` 与响应的 `error` 一致。装配链上抛出的带业务错误码（小写蛇形）的异常保留其码（如 `secret_missing`），Node 系统错误码（`ENOENT` 等）和未知异常记为 `start_failed`。`.../stop`：写 `enabled:false` 后停止。`.../restart`。三者都返回 `MemberRuntimeStatus`。
+
+**错误码与页面状态**
+
+成员墙与成员详情把 `MemberRuntimeStatus` 归为五种页面状态：运行中、需登录、需配置、已停止、出错（另有启动中、停止中两个过渡态）。下表是 `error.code` 到页面状态的完整对照；前端 `admin/public/core/status.js` 按这张表判断，`test/product/status-map.test.mjs` 逐行比对。表里没有的码一律按「出错」展示并显示原始说明。「去处」是成员详情里引导用户修复的标签页。
+
+<!-- STATUS-CODES:BEGIN -->
+| error.code | 来源 | 页面状态 | 去处 |
+|---|---|---|---|
+| `auth_required` | T1 | 需登录 | login |
+| `agent_unmapped` | T1 | 需配置 | directory |
+| `agent_not_installed` | T1 | 需配置 | directory |
+| `invalid_member` | T0 | 需配置 | directory |
+| `secret_missing` | T2 / T3 | 需配置 | identity |
+| `bot_identity_unknown` | T3 | 需配置 | identity |
+| `bot_disabled` | T3 | 需配置 | identity |
+| `invalid_credentials` | T3 | 需配置 | identity |
+| `github_not_installed` | T2 | 需配置 | identity |
+| `github_not_app` | T2 | 需配置 | identity |
+| `github_app_incomplete` | T2 | 需配置 | identity |
+| `github_error` | T2 | 需配置 | identity |
+| `installation_not_found` | T2 | 需配置 | identity |
+| `invalid_private_key` | T2 | 需配置 | identity |
+| `start_failed` | T0 | 出错 | — |
+| `agent_start_failed` | T1 | 出错 | — |
+| `passthrough_unreadable` | T2 | 出错 | — |
+| `github_unreachable` | T2 | 出错 | — |
+| `ws_start_failed` | T3 | 出错 | — |
+| `ws_error` | T3 | 出错 | — |
+| `network_error` | T3 | 出错 | — |
+| `feishu_bad_response` | T3 | 出错 | — |
+| `feishu_api_error` | T3 | 出错 | — |
+| `timeout` | T3 | 出错 | — |
+| `member_not_found` | T0 | 出错 | — |
+| `internal_error` | T0 | 出错 | — |
+<!-- STATUS-CODES:END -->
+
+`state` 不是 `error` 时的归类规则：
+
+| 条件 | 页面状态 |
+|---|---|
+| `state=starting` / `stopping` | 启动中 / 停止中（过渡态） |
+| `state=running` 且 `feishu.state='error'` | 用 `feishu.error.code` 查上表，表里没有则「出错」 |
+| `state=running` 且 `feishu.connected=false`（连接中） | 启动中 |
+| `state=running` | 运行中 |
+| `state=stopped` 且 `agent.registryId='unmapped'` | 需配置（迁移导入后尚未选择本地智能体；去处 directory，按钮「选择本地智能体」） |
+| `state=stopped` 且本地智能体目录里该智能体 `state='needs_login'` | 需登录 |
+| 其他 `state=stopped` | 已停止 |
 
 **Flow**（§5.4）：`GET/DELETE /api/flows/:id`、`POST /api/flows/:id/recheck`、`POST /api/flows/:id/input`（请求体由各 flow kind 定义）。
 
@@ -381,7 +435,9 @@
 - `POST /api/migrate/preview` 请求 `{names:string[]}` → `{items:[{name, member:{…预览成员载荷，密钥以「将导入」标记，不含明文}, warnings:string[], sessions:{chats:number, threads:number}}]}`。
 - `POST /api/migrate/import` 请求 `{names:string[], start?:boolean}` → 202 `Flow`（kind `migrate.import`），`result:{members:[{id, name}], skipped:[{name, reason}]}`。导入过程只读旧目录，不停止、不修改旧进程。
 - `GET /api/migrate/imports` → `{imports:[{name, memberId, at}]}`。
-- `POST /api/migrate/instances/:name/uninstall-service` → `{ok:true, removed:[…]}`。只在用户点击后调用；开发与测试期间不执行。
+- `POST /api/migrate/instances/:name/uninstall-service` → `{ok, removed, backup:{dir, restorable}}`。该旧实例名下的全部服务先备份到 `OCB_HOME/imports/backup/<名>/` 再停止并移除；任一服务停止失败时整体中止。只在用户点击后调用；开发与测试期间不执行。
+- `POST /api/migrate/instances/:name/restore-service` → `{ok, restored}`。把备份放回原位并按原状态重新加载。只在用户点击后调用。没有备份 404 `no_backup`。
+- 导入 flow 的 `result.members[]` 含 `startSkipped?: 'legacy_running' | 'needs_config'`：`legacy_running` 表示旧服务还在运行（同一个飞书应用会出现两条长连接，消息被随机分给两边），页面提示「卸载旧服务后手动启动」；`needs_config` 表示缺少智能体或工作目录（`registryId='unmapped'`、`enabled=false`），页面提示「补全配置后启动」并引导选择本地智能体。`result.skipped[].reason` 取值：`already_imported`、`not_found`、`config_invalid`、`no_feishu_credentials`、`import_in_progress`、`import_failed`。
 
 ### 5.10 各模块错误码登记
 
@@ -402,6 +458,15 @@
 | `agent_not_installed` | 409 | T1 | 智能体未安装：登录请求返回 409；成员启动失败时写入 `MemberRuntimeStatus.error.code` |
 | `agent_start_failed` | 500 | T1 | 智能体进程启动或握手失败，`message` 带 stderr 尾部 |
 | `flow_no_recheck` / `flow_no_input` | 400 | T0 | flow 不支持该操作 |
+| `agent_unmapped` | 409 | T1 | 迁移导入的成员还没有选择本地智能体（`registryId='unmapped'`）：启动返回 409，同时写入 `MemberRuntimeStatus.error.code` |
+| `auth_required` | — | T1 | 智能体要求登录：出现在回合失败卡片与成员状态里 |
+| `teardown_failed` | 500 | T0 | 删除成员前摘除沙盒透传链接失败，已取消删除（避免递归删除进入真实登录目录） |
+| `service_not_found` | 404 | T5 | 该旧实例名下没有旧版开机自启服务 |
+| `no_backup` | 404 | T5 | 没有可恢复的旧服务备份 |
+| `uninstall_failed` | 500 | T5 | 停止或移除旧服务失败（整体中止，不删除 plist） |
+| `backup_failed` | 500 | T5 | 卸载前备份旧服务失败 |
+| `restore_failed` | 500 | T5 | 恢复或重新加载旧服务失败 |
+| `already_imported` / `not_found` / `config_invalid` / `no_feishu_credentials` / `import_in_progress` / `import_failed` | — | T5 | 导入 flow 里 `skipped[].reason` 的取值，不是 HTTP 错误码 |
 
 ## 6. 内部模块接口
 

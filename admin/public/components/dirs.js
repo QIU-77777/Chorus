@@ -4,27 +4,9 @@
 import { OcbElement, define, t } from '../core/base.js'
 import { html, pathBase } from '../core/util.js'
 import { api } from '../core/api.js'
-import { store } from '../core/store.js'
-import { showDialog, closeDialog, stateBlock, errorBlock, spinner } from './ui.js'
+import { store, subscribe, toggleFavorite } from '../core/store.js'
+import { showDialog, closeDialog, stateBlock, errorBlock, spinner, toast } from './ui.js'
 
-const FAV_KEY = 'ocb.favDirs'
-export function loadFavs() {
-  try {
-    const v = JSON.parse(localStorage.getItem(FAV_KEY) || '[]')
-    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
-  } catch {
-    return []
-  }
-}
-function saveFavs(list) {
-  try {
-    localStorage.setItem(FAV_KEY, JSON.stringify(list.slice(0, 12)))
-  } catch {}
-}
-export const toggleFav = (path) => {
-  const l = loadFavs()
-  saveFavs(l.includes(path) ? l.filter((x) => x !== path) : [path, ...l])
-}
 export const recentDirs = () => [...new Set(store.members.map((m) => m.agent?.cwd).filter(Boolean))]
 
 class OcbDirPicker extends OcbElement {
@@ -81,13 +63,15 @@ export function pickDirectory(start) {
 /** 目录字段：显示当前路径，选择按钮，常用与正在使用的目录 */
 class OcbDirField extends OcbElement {
   mount() {
-    this.state = { value: this.getAttribute('value') || '', favs: loadFavs() }
+    this.state = { value: this.getAttribute('value') || '' }
+    this.own(subscribe(() => this.update()))
   }
   get current() {
     return this.state.value
   }
   render() {
-    const { value, favs } = this.state
+    const { value } = this.state
+    const favs = store.favoriteDirs
     const isFav = favs.includes(value)
     const sugg = [...new Set([...favs, ...recentDirs()])].filter((p) => p !== value)
     return html`<div class="stack-sm">
@@ -114,13 +98,9 @@ class OcbDirField extends OcbElement {
     use: (_e, el) => this.set(el.dataset.path),
     unfav: (e, el) => {
       e.stopPropagation()
-      toggleFav(el.dataset.path)
-      this.setState({ favs: loadFavs() })
+      toggleFavorite(el.dataset.path).catch((err) => toast(err.message, 'error'))
     },
-    fav: () => {
-      toggleFav(this.state.value)
-      this.setState({ favs: loadFavs() })
-    },
+    fav: () => toggleFavorite(this.state.value).catch((err) => toast(err.message, 'error')),
   }
 }
 define('ocb-dir-field', OcbDirField)
