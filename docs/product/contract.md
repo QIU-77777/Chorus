@@ -46,6 +46,7 @@
 └── members/<id>/
     ├── member.json             §3 Member
     ├── state.json              成员运行态与会话索引（T1 拥有格式，见 §6.1）
+    ├── peers.json              同伴通讯录 { version:1, peers:{ <open_id>:{memberId,name} } }（T3 拥有，见 §6.3）
     ├── home/                   成员沙盒 HOME（§6.2）；子进程的 HOME/USERPROFILE/XDG_CONFIG_HOME/GH_CONFIG_DIR/lark-cli 配置目录全部指向这里
     │   ├── .config/lark-cli/   LARKSUITE_CLI_CONFIG_DIR
     │   ├── .config/gh/         GH_CONFIG_DIR
@@ -355,19 +356,24 @@
 
 ### 5.8 T3 端点（飞书）
 
-- `GET /api/feishu/requirements` → `{scopes:[{scope, reason}], events:[{event, reason}], callbacks:[…], copyText:string}`。`copyText` 是可一键复制的完整权限与事件清单文本。
-- `POST /api/feishu/lark-cli/ensure` → 202 `Flow`（kind `feishu.cli`），`result:{path, version, managed:boolean}`。
-- `POST /api/feishu/setup-flows`（扫码创建机器人，决策 6）请求 `{domain?:'feishu'|'lark', name?:string}` → 202 `Flow`（kind `feishu.setup`）。`step` 序列：
-  1. `cli`：确保 lark-cli 可用（必要时下载或安装）。
-  2. `scan`（`awaiting_user`）：`data:{verificationUrl, qrText|null, userCode|null, expiresAt}`；守护进程运行 `lark-cli config init --new`，从输出取出链接，用户在浏览器里完成创建。
-  3. `permissions`：自动配置权限与事件订阅。成功则直接进入 `verify`；无法自动开启时进入 `awaiting_user` / `step:'permissions'`，`data:{missingScopes:[…], missingEvents:[…], copyText, consoleUrl}`（当前应用的直达链接），前端提示用户复制并配置；flow 在后台每 5 秒检测，也可 `recheck`，配好后自动前进。
-  4. `verify`：连接测试，取 `botOpenId`、`botName`。
-  5. `done`：`result:{appId, domain, appSecretRef, botOpenId, botName, ownerOpenId|null}`。`appSecretRef` 为 `_flow-` 暂存引用。
-- `POST /api/feishu/existing-app/verify` 请求 `{appId, appSecret?, appSecretRef?, domain?}`（二选一；明文只在此请求出现，立即暂存）→ 202 `Flow`（kind `feishu.verify`）：校验凭证 → 检测权限与事件（同 `permissions` 步骤）→ `done`，`result` 同上。
-- `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`），`result:{ok:boolean, missingScopes, missingEvents}`。
-- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null}]}`；成员必须在运行，否则 409 `member_not_running`。
-- `GET /api/members/:id/chats/:chatId/members` → `{members:[{openId, name, avatar|null, isBot:boolean}]}`，用于白名单人员选择器；不在该群 404 `chat_not_found`。
-- `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`，指引用户在飞书里把机器人拉进新群。
+- `GET /api/feishu/requirements` → `{scopes:[{scope, reason, required}], events:[{event, reason}], callbacks:[{callback, reason}], subscriptionMode, copyText:string}`。`required:false` 的权限缺失不阻塞向导。`copyText` 是可一键复制的完整清单：权限部分是开放平台「权限管理 → 批量导入」接受的 JSON，后面是订阅方式、事件、回调的文字说明。
+- `POST /api/feishu/lark-cli/ensure` → 202 `Flow`（kind `feishu.cli`，step `check`/`install`），`result:{path, version, managed:boolean}`。查找顺序：设置 `larkCliPath` > `<OCB_HOME>/tools/lark-cli`（守护进程用 npm 自装）> PATH；都没有且有 npm 时安装到数据目录。所有子进程调用带硬超时。失败码 `lark_cli_unavailable` / `lark_cli_install_failed`。
+- `POST /api/feishu/setup-flows`（扫码创建机器人，决策 6）请求 `{domain?:'feishu'|'lark', name?:string}` → 202 `Flow`（kind `feishu.setup`）。`name` 保留但不生效：应用名由飞书的创建页面决定。
+
+  **实现方式**：守护进程直接调用飞书「应用注册」设备流程接口（`lark-cli config init --new` 底层的同一个接口：`POST https://accounts.feishu.cn/oauth/v1/app/registration`，国际版 `accounts.larksuite.com`），不起 `lark-cli` 子进程。原因：lark-cli 拿到凭证后把 appSecret 加密存入自己的配置目录，外部取不出明文；直接走接口可同时拿到 appId、appSecret 与创建者 open_id，也不会写入系统钥匙串或真实 lark-cli 配置。lark-cli 的实测输出（1.0.90）：stdout 为空；stderr 为 ASCII 二维码、`打开以下链接配置应用:`、`https://open.feishu.cn/page/cli?user_code=XXXX-XXXX&…`、`等待配置应用...`，之后每 5 秒轮询注册接口。
+
+  `step` 序列（`state` 与 `data` 如下，`data` 为浅合并，已过期的字段会被置 null）：
+  1. `scan`（`running` → `awaiting_user`）：`data:{verificationUrl, userCode, qrText, expiresAt}`。`qrText` 与 `verificationUrl` 相同，前端自行渲染二维码；`expiresAt` 是 ISO 时间。用户在浏览器（或飞书扫码）里确认创建。
+  2. `permissions`：检测权限与长连接订阅。全部就绪则直接进入下一步；否则 `awaiting_user`，`data:{missingScopes, missingOptionalScopes, missingEvents, indeterminate, copyText, consoleUrl, consoleUrls:{app,permissions,events,bot}, checkError}`。`copyText` 只含缺失项；`consoleUrl` 是应用直达链接。flow 每 5 秒后台检测，也可 `recheck`，配好后自动前进。`indeterminate:true` 表示飞书没有返回已开通权限（无法判断），此时 `missingScopes` 列出全部必需权限，用户配好后向 `POST /api/flows/:id/input` 提交 `{confirm:true}` 放行。公开接口无法用应用凭证自动开通权限与事件订阅，所以没有「自动开启」动作，以检测加清单为准；具体订阅了哪些事件接口查不到，`missingEvents` 只反映长连接订阅方式是否启用。
+  3. `verify`：读取机器人信息。应用没有启用机器人能力时 `awaiting_user`，`data:{botDisabled:true, message, consoleUrl}`（机器人能力页），启用后自动继续。
+  4. `done`：`result:{appId, domain, appSecretRef, botOpenId, botName, ownerOpenId}`。`appSecretRef` 为 `_flow-` 暂存引用；`domain` 以飞书返回的租户品牌为准；`ownerOpenId` 是扫码创建者本人的 open_id（本应用视角）。
+  失败码：`registration_unavailable`（飞书暂不可用）、`registration_denied`（用户在浏览器里取消）、`registration_expired`（二维码过期）、`registration_failed`、`invalid_credentials`。
+  **创建者 open_id 的来源：扫码流程。** 创建成员时前端把 `result.ownerOpenId` 填进 `feishu.ownerOpenId`，`allowFrom` 缺省即为 `[ownerOpenId]`，默认仅创建者本人能使唤成员。「已有应用」入口拿不到创建者，`ownerOpenId` 为 null；此时成员在 allowFrom 补上人之前没有任何人能使唤它，前端应引导用户启动成员后从「群成员」里勾选（群成员接口不受 allowFrom 限制）。
+- `POST /api/feishu/existing-app/verify` 请求 `{appId, appSecret?, appSecretRef?, domain?}`（`appSecret` 与 `appSecretRef` 二选一，同时给或都不给 400 `invalid_request`；`appSecretRef` 只能是 `_flow-` 暂存引用，别的作用域 403 `forbidden`；明文只在此请求出现，立即暂存）→ 202 `Flow`（kind `feishu.verify`）。step：`credentials`（换取令牌，失败码 `invalid_credentials`/`secret_ref_expired`）→ `permissions`（同上）→ `verify`（同上）→ `done`，`result` 同 setup，`ownerOpenId` 恒为 null。
+- `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`，一次性，直接 `done`），`result:{ok, missingScopes, missingEvents, missingOptionalScopes, indeterminate, copyText, consoleUrl}`。
+- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null}]}`；成员必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。
+- `GET /api/members/:id/chats/:chatId/members` → `{members:[{openId, name, avatar|null, isBot:boolean}]}`，用于「谁能使唤这个成员」人员选择器；不在该群 404 `chat_not_found`。飞书群成员接口不返回机器人，`isBot` 只对已认出的同伴与自己为 true；`avatar` 恒为 null。
+- `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与机器人私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入机器人」的链接，`qr` 恒为 null。成员不必在运行。
 
 ### 5.9 T5 端点（迁移）
 
@@ -385,6 +391,11 @@
 |---|---|---|---|
 | `member_not_running` | 409 | T3 | 成员未运行，无法查询群与人员 |
 | `chat_not_found` | 404 | T3 | 机器人不在该群 |
+| `feishu_api_error` | 502 | T3 | 飞书接口调用失败（带 `feishuCode`） |
+| `secret_missing` / `bot_identity_unknown` | — | T3 | 成员连接失败码（取不到 appSecret / 取不到机器人身份），出现在成员状态的 `error.code` |
+| `invalid_credentials` / `bot_disabled` | — | T3 | flow 失败码 / 状态：凭证错误、机器人能力未启用 |
+| `registration_unavailable` / `registration_denied` / `registration_expired` / `registration_failed` | — | T3 | 扫码创建 flow 失败码 |
+| `lark_cli_unavailable` / `lark_cli_install_failed` | — | T3 | lark-cli flow 失败码 |
 | `login_unsupported` | 400 | T1 | 该智能体不支持页面内登录 |
 | `login_timeout` | — | T1 | flow 失败码 |
 | `login_failed` / `login_cancelled` | — | T1 | flow 失败码：登录被智能体拒绝 / 用户取消 |
@@ -483,19 +494,33 @@
 
 约束：`buildEnv` 对任一密钥读取失败时抛出带 `code`（如 `secret_missing`）的错误，由 supervisor 记入状态；不得静默降级为守护进程自身环境。
 
-### 6.3 FeishuHub（T3）
+### 6.3 FeishuHub（T3）与 Workspace 抽象
+
+**Workspace 抽象。** 桥接层（handler、supervisor）只依赖「协作空间」接口 `Workspace`（JSDoc 在 `src/feishu-hub/workspace.js`），不认识任何飞书专有概念。FeishuHub 是它的飞书实现；将来自建协作空间时，实现同一组方法（`connect/disconnect/transport/status/listChats/listChatMembers`）并在守护进程里替换 `ctx.modules.feishuHub.hub` 即可，handler 不改。飞书专有的部分只留在 `src/feishu-hub/` 与 `src/feishu.js`：长连接与事件解码、@ 判定、白名单闸门、卡片 JSON 的发送与节流、开放平台权限与向导。
 
 `ctx.modules.feishuHub.hub`（`src/feishu-hub/hub.js`）：
 
 | 方法 | 说明 |
 |---|---|
-| `connect(member, handlers)` | 为成员建立独立长连接；消息闸门（allowFrom、@我、`visibleToMembers`、去重）在 hub 内完成，通过闸门的消息调 `handlers.onMessage`。重复 connect 先断开旧连接 |
+| `connect(member, handlers)` | 为成员建立独立长连接；消息闸门在 hub 内完成，通过闸门的消息调 `handlers.onMessage`，卡片回调调 `handlers.onCardAction`。重复 connect 先断开旧连接。机器人身份取不到时失败（`bot_identity_unknown`），不退化成「@ 到谁都算」。密钥缺失失败码 `secret_missing` |
 | `disconnect(memberId)` | 关闭长连接，幂等 |
-| `transport(memberId)` | Bridge 用的发送端：`sendCard sendText patchCard …`，语义同现有 `FeishuTransport` |
-| `status(memberId)` | `{connected, state, error}` |
-| `listChats(memberId)` / `listChatMembers(memberId, chatId)` | §5.8 的数据来源 |
+| `transport(memberId)` | Bridge 用的发送端（`WorkspaceTransport`），**connect 之前就能取**：发送时才懒建 REST 客户端，Bridge 启动时补写遗留卡片不依赖长连接已建立 |
+| `status(memberId)` | `{connected, state:'disconnected'\|'connecting'\|'connected'\|'error', error, lastEventAt}`；长连接掉线、重连会触发 `member.status` 事件 |
+| `listChats(memberId)` / `listChatMembers(memberId, chatId)` | §5.8 的数据来源；飞书接口失败 502 `feishu_api_error`，不在群 404 `chat_not_found` |
 
-连接成功后，hub 通过 `ctx.members.update(id, {feishu:{botOpenId, botName}})` 回填机器人信息，状态变化通过 `ctx.events.emit('member.status', …)`（supervisor 统一发出，hub 只需维护 `status()`）。
+**标准化消息。** `handlers.onMessage(msg)` 的 `msg` 在契约原字段（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`）之外增加：`memberId`、`workspace:'feishu'`、`sender:{id,name,isBot}`、`mentionedMe`、`chatName`。T1 迁移期间新旧字段同时存在；新代码只读 `sender`、`mentionedMe`，不再读 `userId/isBot/chatType`。`cmdText` 先在原文里剥掉开头的 @ 占位符再还原名字，机器人名带空格（如「Alice Bot」）时命令识别也正确。`handlers.onCardAction({memberId, chatId, userId, action, messageId})`，返回值是飞书卡片回调响应（`{toast}`）。
+
+**WorkspaceTransport**（`hub.transport(id)`）：`sendCard(chatId, card, {replyTo})`、`patchCard(cardId, card)`、`sendText(chatId, text, {replyTo})`、`fetchRecent({chatId, threadId, limit})`（话题近况，标准化条目）、`listChats()`、`listChatMembers(chatId)`、`nameOf(personId)`、`workspace`，以及 **`cards`**：卡片构造器集合（`runCard textCard sessionsCard loginCard permissionCard queuedCard… helpCard statusCard`，即 `src/cards.js` 的导出）。handler 通过 `transport.cards.xxx(...)` 取卡片，不直接 `import src/cards.js`；自建协作空间提供自己的同名构造器。`sendCard` 返回的卡片 id 交给 `patchCard`。`patchCard` 对同一张卡片按最小间隔（1 秒）合并：间隔内到达的更新只发最新一份，所有等待者在它发出后一起返回，终态卡片不会被中间帧覆盖或丢弃；飞书限频错误自动退避重试。handler 自己的刷新节流可保留，二者叠加无副作用。
+
+**闸门规则**（hub 内，每条消息现读 `ctx.members.get(id)`，热生效）：
+1. 群消息必须 @ 的是本机器人（按 `botOpenId` 精确比对）；私聊不需要 @。
+2. 人类发送者必须在 `allowFrom` 里；`allowFrom` 为空时取 `[ownerOpenId]`；两者都空则无人可用。不被放行的人发任何内容（含图片等非文本）都不会收到回复。
+3. 机器人发送者（其他成员）：只在群里；本成员 `visibleToMembers=true`；发送者必须是本守护进程里的另一个成员（先查同伴通讯录，查不到就调「查消息」接口取发送者 app_id 对成员表的 `feishu.appId`）。陌生机器人一律不放行。自己发的消息（回流）不放行。
+4. 话题近况采集在闸门之前，没 @ 我的群消息照常进缓冲；重启后首次被 @ 时用接口补一次（每个话题只补一次，自己发的不记）。
+
+**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的成员在本成员眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某成员的 `botName`/`name`；或机器人发来的消息经「查消息」接口对上成员 `appId`。认出后落盘。提示词里的「可 @ 的同伴」就是「对其他成员可见（`visibleToMembers=true`）且已认出 open_id」的成员。
+
+连接成功后，hub 通过 `ctx.members.update(id, {feishu:{botOpenId, botName}})` 回填机器人信息。
 
 ### 6.4 Platform（T0 实现，其他任务只调用）
 

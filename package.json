@@ -35,7 +35,8 @@
     "test:cards": "node scripts/test-cards.mjs",
     "test:prompt-ids": "node scripts/test-prompt-ids.mjs",
     "test:bridge": "node scripts/test-busy.mjs && node scripts/test-cmd-route.mjs && node scripts/test-runfail.mjs && node scripts/test-errors.mjs && node scripts/test-topic-context.mjs && node scripts/test-wedge.mjs && node scripts/test-render.mjs && node scripts/test-cards.mjs && node scripts/test-state-sync.mjs && node scripts/test-session-seq.mjs && node scripts/test-patch-order.mjs && node scripts/test-prompt-ids.mjs",
-    "smoke:acp": "node scripts/smoke-acp.mjs"
+    "smoke:acp": "node scripts/smoke-acp.mjs",
+    "test:feishu-hub": "node --test test/product/feishu-hub.test.mjs test/product/feishu-wizard.test.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",
