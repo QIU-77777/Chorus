@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "package": "@lobehub/icons-static-avatar",
+  "packageVersion": "2.12.0",
+  "icons": {
+    "amp-acp": {
+      "avatar": "/icons/lobehub/amp-acp.webp"
+    },
+    "antigravity-acp": {
+      "avatar": "/icons/lobehub/antigravity-acp.webp"
+    },
+    "bob": {
+      "avatar": "/icons/lobehub/bob.webp"
+    },
+    "claude-acp": {
+      "avatar": "/icons/lobehub/claude-acp.webp"
+    },
+    "cline": {
+      "avatar": "/icons/lobehub/cline.webp"
+    },
+    "codebuddy-code": {
+      "avatar": "/icons/lobehub/codebuddy-code.webp"
+    },
+    "codex-acp": {
+      "avatar": "/icons/lobehub/codex-acp.webp"
+    },
+    "cursor": {
+      "avatar": "/icons/lobehub/cursor.webp"
+    },
+    "devin": {
+      "avatar": "/icons/lobehub/devin.webp"
+    },
+    "gemini": {
+      "avatar": "/icons/lobehub/gemini.webp"
+    },
+    "github-copilot-cli": {
+      "avatar": "/icons/lobehub/github-copilot-cli.webp"
+    },
+    "glm-acp-agent": {
+      "avatar": "/icons/lobehub/glm-acp-agent.webp"
+    },
+    "goose": {
+      "avatar": "/icons/lobehub/goose.webp"
+    },
+    "grok-build": {
+      "avatar": "/icons/lobehub/grok-build.webp"
+    },
+    "junie": {
+      "avatar": "/icons/lobehub/junie.webp"
+    },
+    "kilo": {
+      "avatar": "/icons/lobehub/kilo.webp"
+    },
+    "kimi": {
+      "avatar": "/icons/lobehub/kimi.webp"
+    },
+    "kimi-code": {
+      "avatar": "/icons/lobehub/kimi-code.webp"
+    },
+    "kiro": {
+      "avatar": "/icons/lobehub/kiro.webp"
+    },
+    "minimax-code": {
+      "avatar": "/icons/lobehub/minimax-code.webp"
+    },
+    "mistral-vibe": {
+      "avatar": "/icons/lobehub/mistral-vibe.webp"
+    },
+    "opencode": {
+      "avatar": "/icons/lobehub/opencode.webp"
+    },
+    "opencode-v2": {
+      "avatar": "/icons/lobehub/opencode-v2.webp"
+    },
+    "pi-acp": {
+      "avatar": "/icons/lobehub/pi-acp.webp"
+    },
+    "poolside": {
+      "avatar": "/icons/lobehub/poolside.webp"
+    },
+    "qoder": {
+      "avatar": "/icons/lobehub/qoder.webp"
+    },
+    "qwen-code": {
+      "avatar": "/icons/lobehub/qwen-code.webp"
+    }
+  }
+}

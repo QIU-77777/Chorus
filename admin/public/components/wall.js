@@ -6,7 +6,7 @@ import { html } from '../core/util.js'
 import { api } from '../core/api.js'
 import { store, subscribe, loadMembers, loadAgents, getAgent, setStatus } from '../core/store.js'
 import { deriveStatus, isActive } from '../core/status.js'
-import { avatar, statusPill, stateBlock, errorBlock, toast } from './ui.js'
+import { avatar, memberAvatar, statusPill, stateBlock, errorBlock, toast } from './ui.js'
 import { navigate } from '../core/router.js'
 
 class OcbWall extends OcbElement {
@@ -35,7 +35,7 @@ class OcbWall extends OcbElement {
     const msg = s.error?.code === 'agent_unmapped' ? t.member.unmappedTip : s.error?.message
     return html`<article class="card member-card" data-id="${m.id}" data-status="${s.key}">
       <div class="row">
-        ${avatar(m.name, { size: 44 })}
+        ${memberAvatar(m, { size: 44 })}
         <div class="grow"><a class="name stretch ellipsis" href="#/m/${m.id}" style="display:block;color:inherit">${m.name}</a>
           <div class="sub ellipsis">${agent?.name || m.agent.registryId}</div></div>
       </div>

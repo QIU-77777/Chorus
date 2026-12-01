@@ -6,3 +6,13 @@ import './components/wall.js'
 import './components/wizard.js'
 import './components/member.js'
 import './components/settings.js'
+
+// 品牌头像加载失败（图标没生成、文件缺失）就隐藏图片，露出容器底色，不让浏览器显示破图图标
+document.addEventListener(
+  'error',
+  (e) => {
+    const el = e.target
+    if (el instanceof HTMLImageElement && el.classList.contains('avatar-img')) el.classList.add('is-broken')
+  },
+  true,
+)

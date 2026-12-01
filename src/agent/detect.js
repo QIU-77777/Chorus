@@ -29,6 +29,7 @@ export function loadHints() {
  * @property {boolean} installed
  * @property {LaunchSpec|null} launch
  * @property {string|null} binPath 命中的可执行文件
+ * @property {string|null} productBin 底层产品的命令行（通过 npx/uvx 跑适配器时才有），用于读产品自己的版本
  * @property {{command:string|null, url:string|null, steps:string[]}} installGuide
  */
 
@@ -51,7 +52,9 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
     if (!path) continue
     // 参数与环境取与该 bin 对应的候选；hint 给出的别名沿用第一个候选的参数
     const c = cands.find((x) => x.bin === bin) || cands.find((x) => x.kind !== 'binary') || cands[0]
-    return { installed: true, launch: { command: path, args: [...(c?.args || [])], env: { ...(c?.env || {}) }, via: 'direct' }, binPath: path, installGuide: guide }
+    // 装了独立适配器时，底层产品的版本仍然比适配器版本更能代表用户装的是什么
+    const productBin = (hint.product || []).map((p) => which(p)).find(Boolean) || null
+    return { installed: true, launch: { command: path, args: [...(c?.args || [])], env: { ...(c?.env || {}) }, via: 'direct' }, binPath: path, productBin, installGuide: guide }
   }
 
   // 2. 通过运行器启动：底层产品已装，适配器由 npx / uvx 取回
@@ -63,10 +66,10 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
       const runner = which(c.kind)
       if (!runner) continue
       const args = c.kind === 'npx' ? ['-y', c.package, ...c.args] : [c.package, ...c.args]
-      return { installed: true, launch: { command: runner, args, env: { ...c.env }, via: c.kind }, binPath: productPath, installGuide: guide }
+      return { installed: true, launch: { command: runner, args, env: { ...c.env }, via: c.kind }, binPath: productPath, productBin: productPath, installGuide: guide }
     }
   }
-  return { installed: false, launch: null, binPath: null, installGuide: guide }
+  return { installed: false, launch: null, binPath: null, productBin: null, installGuide: guide }
 }
 
 /** 安装指引：npm / uv 包给出一条全局安装命令，二进制分发给出项目主页 */
@@ -86,4 +89,31 @@ export function installGuideOf(entry, cands) {
   }
   steps.push('安装完成后回到这里点「重新扫描」')
   return { command, url, steps }
+}
+
+/**
+ * 底层产品自己的版本：`pi --version` → 1.6.1。
+ *
+ * 为什么要它：通过 npx 跑的适配器（pi-acp、claude-agent-acp、codex-acp）握手报的是
+ * 适配器包的版本（0.0.35 这种），跟用户本机装的软件版本对不上，读起来像装错了。
+ * 只在 productBin 存在时调用，结果按路径缓存；失败返回 null，不影响目录。
+ */
+const versionCache = new Map()
+
+export async function productVersionOf(binPath, { execFile, timeoutMs = 4000 } = {}) {
+  if (!binPath) return null
+  if (versionCache.has(binPath)) return versionCache.get(binPath)
+  if (typeof execFile !== 'function') return null
+  let version = null
+  try {
+    const { stdout, stderr } = await execFile(binPath, ['--version'], { timeout: timeoutMs })
+    const text = `${stdout || ''}\n${stderr || ''}`
+    // 取第一个像版本号的片段：1.6.1 / v2.8.0 / 0.29.1-beta.2
+    const m = text.match(/\bv?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/)
+    version = m ? m[1] : null
+  } catch {
+    version = null
+  }
+  versionCache.set(binPath, version)
+  return version
 }

@@ -6,10 +6,10 @@ import { html } from '../core/util.js'
 import { api } from '../core/api.js'
 import { watchFlow } from '../core/flow.js'
 import { loadAgents } from '../core/store.js'
-import { avatar, showDialog, closeDialog, spinner, toast } from './ui.js'
+import { agentAvatar, showDialog, closeDialog, spinner, toast } from './ui.js'
 import { copyText } from '../core/util.js'
 
-export const agentIcon = (a) => avatar(a.name, { size: 40, icon: a.icon })
+export const agentIcon = (a, size = 40) => agentAvatar(a, { size })
 
 /** 登录流程：按能力走 ACP 登录 flow，或提示去终端登录 */
 class OcbAgentLogin extends OcbElement {

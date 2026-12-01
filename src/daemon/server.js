@@ -13,6 +13,7 @@ import { extname, join, normalize, sep } from 'node:path'
 import { BRAND } from '../brand.js'
 import { ApiError, NotImplementedError, RawResponse, Reply } from './api-error.js'
 import { parseCookies } from './auth.js'
+import { readIcon } from '../agent/icons.js'
 import { OWNER_MODULE, ROUTES, compileRoute, matchRoute } from './routes.js'
 import { coreHandlers } from './handlers-core.js'
 
@@ -25,6 +26,8 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
+  '.webp': 'image/webp',
+  '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 }
@@ -152,6 +155,8 @@ export function createDaemonServer(ctx, { publicDir } = {}) {
 function serveStatic(req, res, url, publicDir, ctx) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 404, { error: 'not_found', message: '路径不存在' })
   if (url.pathname.startsWith('/api/')) return send(res, 404, { error: 'not_found', message: '接口不存在' })
+  // 智能体品牌图标：本地缓存文件，不经 publicDir，也不会去外面现取
+  if (url.pathname.startsWith('/icons/agents/')) return serveAgentIcon(req, res, url, ctx)
   if (!publicDir) return send(res, 404, { error: 'not_found', message: '路径不存在' })
   let rel
   try {
@@ -173,4 +178,30 @@ function serveStatic(req, res, url, publicDir, ctx) {
   if (req.method === 'HEAD') return res.end()
   res.end(readFileSync(file))
   void ctx
+}
+
+/**
+ * GET /icons/agents/<registryId>。<id> 可带任意扩展名后缀，实际类型以缓存文件为准。
+ * 没有缓存时 404：页面据此回退到首字头像，不当成错误。
+ */
+function serveAgentIcon(req, res, url, ctx) {
+  const rest = url.pathname.slice('/icons/agents/'.length)
+  if (!rest) return send(res, 404, { error: 'not_found', message: '缺少智能体 id' })
+  let id
+  try {
+    id = decodeURIComponent(rest)
+  } catch {
+    return send(res, 400, { error: 'bad_path', message: '路径不合法' })
+  }
+  const dot = id.lastIndexOf('.')
+  if (dot > 0) id = id.slice(0, dot)
+  const hit = readIcon(ctx.layout, id)
+  if (!hit) return send(res, 404, { error: 'not_found', message: '没有缓存图标' })
+  res.writeHead(200, {
+    'Content-Type': MIME[`.${hit.ext}`] || 'application/octet-stream',
+    'Cache-Control': 'public, max-age=86400',
+    'X-Content-Type-Options': 'nosniff',
+  })
+  if (req.method === 'HEAD') return res.end()
+  res.end(hit.data)
 }

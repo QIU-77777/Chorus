@@ -10,6 +10,7 @@ import { Store } from '../store.js'
 import { AcpBackend } from './backend.js'
 import { acpCapabilities, buildBridgeConfig } from './bridge-config.js'
 import { AgentCatalog } from './catalog.js'
+import { prefetchIcons } from './icons.js'
 import { createAcpDriver } from './driver.js'
 import { createHostToolsServer, hostToolsEnabled } from './host-tools.js'
 import { RegistryStore } from './registry.js'
@@ -47,7 +48,11 @@ export function createAgentModule(ctx, inject = {}) {
       registry
         .refresh()
         .catch(() => {})
-        .then(() => catalog.scan())
+        .then(() => {
+          // 图标在启动时就后台补齐，用户打开页面时头像已是品牌图标，不用等第二次刷新
+          prefetchIcons(ctx.layout, registry.agents(), { logger: ctx.logger, concurrency: 6 })
+          return catalog.scan()
+        })
         .catch((err) => ctx.logger.warn(`启动扫描本地智能体失败: ${err.message}`))
     },
 

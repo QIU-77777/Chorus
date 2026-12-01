@@ -6,8 +6,10 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { atomicWriteJson } from '../platform/common.js'
-import { detectAgent, loadHints } from './detect.js'
+import { atomicWriteJson, defaultExec } from '../platform/common.js'
+import { detectAgent, loadHints, productVersionOf } from './detect.js'
+import { displayNameOf } from './brand.js'
+import { prefetchIcons } from './icons.js'
 import { probeLaunch } from './probe.js'
 import { launchCandidates } from './registry.js'
 
@@ -39,6 +41,8 @@ export class AgentCatalog {
     this.baseEnv = baseEnv
     this.now = now
     this.hints = hints
+    /** 命令执行器：读底层产品版本用；测试可注入 */
+    this.exec = platform?.exec || defaultExec
     this.probeCwd = join(layout.registryDir, 'probe-cwd')
     /** @type {Record<string, any>} registryId → 握手结果 */
     this.probes = {}
@@ -99,7 +103,8 @@ export class AgentCatalog {
       state = 'ready'
     } else {
       methods = probe.authMethods || []
-      version = probe.version || null
+      // 显示产品版本；适配器版本另行给出，供高级信息使用
+      version = probe.productVersion || probe.version || null
       loggedIn = probe.loggedIn ?? null
       error = probe.error || null
       state = probe.state
@@ -107,13 +112,15 @@ export class AgentCatalog {
     const group = state === 'ready' ? 'available' : state === 'needs_login' ? 'login' : 'more'
     return {
       registryId: entry.id,
-      name: entry.name,
+      name: displayNameOf(entry.id, entry.name),
       description: entry.description || '',
       icon: entry.icon || null,
       state,
       installed: det.installed,
       loggedIn,
       version,
+      // 通过适配器接入时，握手报的是适配器包版本；与 version 不同才给出，供卡片提示用
+      adapterVersion: probe?.productVersion ? probe.version || null : null,
       binPath: det.binPath,
       authMethods: publicMethods(methods),
       loginCapability: loginCapabilityOf(methods),
@@ -125,7 +132,10 @@ export class AgentCatalog {
   }
 
   list() {
-    return this.registry.agents().map((e) => this.entryView(e))
+    const entries = this.registry.agents()
+    // 图标是加分项：后台补齐，不阻塞接口返回。页面用 /icons/agents/<id> 取
+    prefetchIcons(this.layout, entries, { logger: this.logger })
+    return entries.map((e) => this.entryView(e))
   }
 
   get(registryId) {
@@ -159,18 +169,24 @@ export class AgentCatalog {
       delete this.probes[registryId]
     } else {
       const r = await probeLaunch({ launch: det.launch, env: this.baseEnv(), probeCwd: this.probeCwd, platform: this.platform, logger: this.logger })
+      // 适配器握手报的是适配器包版本；底层产品装了的话，产品版本才是用户认得的那个
+      const productVersion = det.productBin
+        ? await productVersionOf(det.productBin, { execFile: this.exec })
+        : null
       const state = !r.ok ? 'error' : r.loggedIn === false ? 'needs_login' : 'ready'
       this.probes[registryId] = {
         checkedAt: this.now(),
         state,
         loggedIn: r.loggedIn,
         version: r.version,
+        productVersion,
         authMethods: r.authMethods,
         models: r.models,
         defaultModel: r.defaultModel,
         capabilities: r.capabilities,
         error: r.error,
         binPath: det.launch.command,
+        productBin: det.productBin,
         launchKey: launchKey(det.launch),
       }
     }

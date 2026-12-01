@@ -39,7 +39,8 @@
 │   └── sessions.json           { version:1, sessions:{ <sha256(sid)>: expiresAtMs } }
 ├── registry/
 │   ├── registry.json           ACP 注册表缓存（T1 拥有内容）
-│   └── probe.json              本地智能体探测结果缓存（T1 拥有内容）
+│   ├── probe.json              本地智能体探测结果缓存（T1 拥有内容）
+│   └── icons/<id>.<ext>        智能体品牌图标（从注册表 icon 下载一次后本地复用，尽力而为）
 ├── flows/secrets.json          { version:1, refs:[...] } 向导暂存密钥引用清单，崩溃后启动时据此清扫
 ├── imports/                    迁移记录（T5 拥有内容）：imports/<旧实例名>.json
 ├── secrets/<scope>/<key>.dpapi 仅 Windows：内部作用域（_flow-*）的 DPAPI 密文
@@ -230,6 +231,15 @@
 | POST | `/api/migrate/instances/:name/uninstall-service` | T5 | session | 用户点击后备份并卸载旧 launchd 服务 |
 | POST | `/api/migrate/instances/:name/restore-service` | T5 | session | 用户点击后把已备份的旧服务放回原位并重新加载 |
 <!-- ENDPOINTS:END -->
+
+**静态资源**（不经路由表，由 HTTP 服务直接处理）：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/icons/agents/<registryId>` | 注册表自带的单色图标（兜底用），读 `<OCB_HOME>/registry/icons/` 的缓存文件；未缓存或下载失败返回 404。`<registryId>` 后可带任意扩展名后缀，实际类型以缓存文件为准。响应 `Cache-Control: public, max-age=86400` |
+| GET | `/icons/lobehub/<registryId>.webp` | 智能体官方头像（LobeHub Icons，MIT），由 `npm run icons:vendor` 生成在 `admin/public/icons/lobehub/` 并静态托管；同一目录的 `brands.json` 是索引，页面启动时读一次 |
+
+头像取用顺序：`brands.json` 里的官方头像 → 注册表单色图标（遮罩，跟随文字色）→ 名字首字。三者都没有时不会留下空白。
 
 ### 5.3 T0 端点详情
 

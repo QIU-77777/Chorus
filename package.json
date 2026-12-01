@@ -38,7 +38,8 @@
     "install",
     "prompts.json",
     "!**/*.test.*",
-    "!src/**/*.md"
+    "!src/**/*.md",
+    "!admin/public/icons/**/*.md"
   ],
   "scripts": {
     "start": "node bin/ocb.js start",
@@ -73,7 +74,8 @@
     "test:feishu-hub": "node --test test/product/feishu-hub.test.mjs test/product/feishu-wizard.test.mjs",
     "test:install": "node --test test/product/install-scripts.test.mjs test/product/install-cli.test.mjs test/product/autostart-platform.test.mjs test/product/pack-manifest.test.mjs test/product/docs-refs.test.mjs",
     "smoke:install": "node scripts/smoke-install.mjs",
-    "test:e2e": "node --test test/product/e2e-integration.test.mjs"
+    "test:e2e": "node --test test/product/e2e-integration.test.mjs",
+    "icons:vendor": "node scripts/vendor-icons.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",

@@ -4,6 +4,7 @@
 import { OcbElement, define, t } from '../core/base.js'
 import { html, raw, esc, setHtml, initial, hue } from '../core/util.js'
 import { qrSvg } from '../core/qr.js'
+import { brandOf, registryIcon } from '../core/brands.js'
 
 let hintSeq = 0
 
@@ -61,10 +62,39 @@ class OcbQr extends OcbElement {
 define('ocb-qr', OcbQr)
 export const qr = (text) => html`<ocb-qr text="${text}"></ocb-qr>`
 
-export function avatar(name, { size = 40, icon = null } = {}) {
+/**
+ * 头像。三档，优先级从高到低：
+ *  1. brand：LobeHub 官方头像（自带配色与字形，整张图即头像，底下不叠首字）
+ *  2. logo：注册表自带的单色字形，用 CSS 遮罩跟随文字色（没有官方头像的品牌）
+ *  3. 都没有：名字首字 + 由名字决定的色相
+ * logo 用遮罩而不是 <img>：注册表图标全是 currentColor，直接放图片在深色模式下会变成黑块。
+ */
+export function avatar(name, { size = 40, brand = null, logo = null } = {}) {
   const h = hue(name)
-  return html`<span class="avatar" style="--h:${h};--s:${size}px" aria-hidden="true">${initial(name)}${icon ? html`<img class="avatar-badge" src="${icon}" alt="" width="16" height="16" loading="lazy">` : ''}</span>`
+  if (brand) {
+    return html`<span class="avatar avatar-brand" style="--h:${h};--s:${size}px" aria-hidden="true"><img class="avatar-img" src="${brand.avatar}" alt="" width="${size}" height="${size}" loading="lazy" decoding="async"></span>`
+  }
+  if (logo) {
+    return html`<span class="avatar avatar-logo" style="--h:${h};--s:${size}px;--icon:url(&quot;${logo}&quot;)" aria-hidden="true"><span class="avatar-initial">${initial(name)}</span><span class="avatar-mark"></span></span>`
+  }
+  return html`<span class="avatar" style="--h:${h};--s:${size}px" aria-hidden="true">${initial(name)}</span>`
 }
+
+/** 按注册表 id 取头像数据：先查品牌图标，再退回注册表自带的单色图标 */
+function lookOf(registryId) {
+  const brand = brandOf(registryId)
+  if (brand) return { brand }
+  const logo = registryIcon(registryId)
+  return logo ? { logo } : {}
+}
+
+/** 智能体头像 */
+export const agentAvatar = (agent, { size = 40 } = {}) =>
+  avatar(agent?.name || '', { size, ...lookOf(agent?.registryId) })
+
+/** 成员头像：用这个成员运行的那个本地智能体的品牌图标 */
+export const memberAvatar = (member, { size = 44 } = {}) =>
+  avatar(member?.name, { size, ...lookOf(member?.agent?.registryId) })
 
 export function statusPill(key, title) {
   const label = t.status[key] || key

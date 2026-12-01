@@ -133,7 +133,15 @@ details.fold > .fold-body { padding: 4px 14px 14px; }
 .tag { display: inline-block; padding: 1px 8px; border-radius: 6px; background: var(--surface-2); color: var(--muted); font-size: 12px; }
 .avatar { position: relative; flex: none; display: inline-grid; place-items: center; width: var(--s, 40px); height: var(--s, 40px); border-radius: 50%; font-weight: 650; font-size: calc(var(--s, 40px) * 0.42); color: oklch(45% 0.12 var(--h)); background: oklch(90% 0.06 var(--h)); }
 @media (prefers-color-scheme: dark) { .avatar { color: oklch(85% 0.1 var(--h)); background: oklch(35% 0.07 var(--h)); } }
-.avatar-badge { position: absolute; right: -3px; bottom: -3px; width: 16px; height: 16px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); }
+/* 品牌图标头像：浅底圆形容器里居中放图标，深色模式下也保持可识别 */
+/* 品牌头像：官方头像整张图就是头像（自带底色与字形），只裁成圆形 */
+.avatar-brand { overflow: hidden; }
+.avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.avatar-img.is-broken { visibility: hidden; }
+.avatar-logo .avatar-initial { position: absolute; inset: 0; display: grid; place-items: center; }
+.avatar-logo .avatar-mark { position: absolute; inset: 22%; background-color: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+/* 注册表自带的单色图标：中性圆底，字形跟随文字色 */
+.avatar-logo { background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; color: var(--text); }
 
 /* 提示气泡 */
 ocb-hint { display: inline-flex; }
