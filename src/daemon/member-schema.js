@@ -93,26 +93,33 @@ export function normalizeAccess(f, ownerOpenId) {
 }
 
 /**
- * 机器人能不能派活给这个成员。
+ * 其他智体能不能派活给这个智体。
  *
- * members：本守护进程内的其他成员，按 app_id 认，默认允许
- * external：外部机器人，block 全拦 / allow 全放 / listed 只放 allowAppIds 里的
+ * scope 四档。智体按 app_id 识别：同一台机器上的智体在成员表里，能直接对出来；
+ * 其他机器上的智体只能从群消息里认出来，无法事先登记，所以「同群的智体」是一个
+ * 显式的放宽档（同一个群里被 @ 到就响应），适合把多台机器上的智体拉进同一个群的用法。
  *
- * @returns {{members:'allow'|'block', external:'block'|'allow'|'listed', allowAppIds:string[]}}
+ * @returns {{scope:'same-chat'|'same-machine'|'listed'|'block', allowAppIds:string[]}}
  */
 export function normalizeBots(f) {
   const raw = f.bots ?? null
   if (raw !== null && !isPlainObject(raw)) throw bad('feishu.bots', 'feishu.bots 必须是对象')
-  // 旧字段 visibleToMembers 等于「本机成员可以互相唤醒」
-  const members = raw?.members ?? (f.visibleToMembers === true ? 'allow' : 'allow')
-  if (!['allow', 'block'].includes(members)) throw bad('feishu.bots.members', "members 只能是 'allow' | 'block'")
-  const external = raw?.external ?? 'block'
-  if (!['block', 'allow', 'listed'].includes(external)) throw bad('feishu.bots.external', "external 只能是 'block' | 'allow' | 'listed'")
+  let scope = raw?.scope
+  if (scope === undefined) {
+    // 旧字段换算：members=allow 视为本机智体；external=allow 放宽到同群；external=listed 归一为名单
+    const members = raw?.members
+    const external = raw?.external
+    if (members === undefined && external === undefined) scope = 'same-chat'
+    else scope = external === 'listed' ? 'listed' : external === 'allow' ? 'same-chat' : members === 'allow' ? 'same-machine' : 'block'
+  }
+  if (!['same-chat', 'same-machine', 'listed', 'block'].includes(scope)) {
+    throw bad('feishu.bots.scope', "scope 只能是 'same-chat' | 'same-machine' | 'listed' | 'block'")
+  }
   const allowAppIds = raw?.allowAppIds ?? []
   if (!Array.isArray(allowAppIds) || allowAppIds.some((x) => typeof x !== 'string' || !x.startsWith('cli_'))) {
     throw bad('feishu.bots.allowAppIds', 'allowAppIds 必须是 cli_ 开头的 app_id 数组')
   }
-  return { members, external, allowAppIds: external === 'listed' ? [...new Set(allowAppIds)] : [] }
+  return { scope, allowAppIds: scope === 'listed' ? [...new Set(allowAppIds)] : [] }
 }
 
 export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString() } = {}) {
@@ -266,7 +273,7 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {{registryId:string, model:string|null, cwd:string, extraArgs:string[]}} agent
  * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null,
  *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
- *   bots:{members:'allow'|'block', external:'block'|'allow'|'listed', allowAppIds:string[]}}} feishu
+ *   bots:{scope:'same-chat'|'same-machine'|'listed'|'block', allowAppIds:string[]}}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{name:string, envKey:string, valueRef:string}[]} toolAccounts
  * @property {{mode:'ask'|'auto', autoAllowKinds:string[]}} permissions

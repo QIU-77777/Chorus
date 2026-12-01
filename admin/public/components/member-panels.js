@@ -350,7 +350,7 @@ class OcbAccess extends Panel {
   render() {
     const m = this.m
     const access = m.feishu.access || { mode: 'owner', allowFrom: [] }
-    const bots = m.feishu.bots || { members: 'allow', external: 'block', allowAppIds: [] }
+    const bots = m.feishu.bots || { scope: 'same-chat', allowAppIds: [] }
     const list = access.allowFrom || []
     const only = list.length <= 1
     const pm = { mode: m.permissions?.mode || 'ask', autoAllowKinds: m.permissions?.autoAllowKinds || [] }
@@ -370,17 +370,18 @@ class OcbAccess extends Panel {
           : ''}
       </section>
       <section class="section" data-testid="bots-section">
-        <div class="section-head"><h2>${t.access.bots}</h2></div>
-        <div class="row"><div class="grow row"><strong>${t.access.botsMembers}</strong>${hint(t.access.botsMembersHint)}</div>
-          <label class="switch"><input type="checkbox" data-act="bots-members" data-testid="bots-members" aria-label="${t.access.botsMembers}" ${bots.members === 'allow' ? 'checked' : ''} ${disabled}></label></div>
-        <div class="row" style="margin-top:12px"><div class="grow row"><strong>${t.access.botsExternal}</strong>${hint(t.access.botsExternalHint)}</div>
-          <select class="input" style="width:auto" data-act="bots-external" data-testid="bots-external" ${disabled}>
-            ${['block', 'listed', 'allow'].map((k) => html`<option value="${k}" ${bots.external === k ? 'selected' : ''}>${t.access.extModes[k]}</option>`)}
+        <div class="section-head"><h2>${t.access.bots}</h2>${hint(t.access.botsHint)}</div>
+        <div class="row"><div class="grow row"><strong>${t.access.botsScope}</strong><span class="muted">${t.access.scopeHints[bots.scope] || ''}</span></div>
+          <select class="input" style="width:auto" data-act="bots-scope" data-testid="bots-scope" ${disabled}>
+            ${['same-chat', 'same-machine', 'listed', 'block'].map((k) => html`<option value="${k}" ${bots.scope === k ? 'selected' : ''}>${t.access.scopes[k]}</option>`)}
           </select></div>
-        ${bots.external === 'listed'
-          ? html`<div class="check-list" style="margin-top:12px" data-testid="ext-bots">${this.state.ext.length
-              ? this.state.ext.map((b) => html`<label><span class="grow">${b.name || b.appId}<span class="muted"> ${b.appId}</span></span><input type="checkbox" data-act="ext-bot" data-id="${b.appId}" ${(bots.allowAppIds || []).includes(b.appId) ? 'checked' : ''} ${disabled}></label>`)
-              : html`<div class="muted">${t.access.extEmpty}</div>`}</div>`
+        ${bots.scope === 'listed'
+          ? html`<div class="stack-sm" style="margin-top:14px" data-testid="ext-bots">
+              <div class="muted">${t.access.listTitle}</div>
+              ${this.state.ext.length
+                ? html`<div class="check-list">${this.state.ext.map((b) => html`<label><span class="grow">${b.name || b.appId}<span class="muted"> ${b.appId}</span></span><input type="checkbox" data-act="ext-bot" data-id="${b.appId}" ${(bots.allowAppIds || []).includes(b.appId) ? 'checked' : ''} ${disabled}></label>`)}</div>`
+                : html`<div class="muted">${t.access.extEmpty}</div>`}
+            </div>`
           : ''}
       </section>
       <section class="section" data-testid="permission-section">
@@ -402,10 +403,9 @@ class OcbAccess extends Panel {
         const access = this.m.feishu.access || { mode: 'owner', allowFrom: [] }
         return this.saveFeishu({ access: { ...access, mode: e.target.value } })
       }
-      if (act === 'bots-members') return this.saveFeishu({ bots: { ...(this.m.feishu.bots ?? {}), members: e.target.checked ? 'allow' : 'block' } })
-      if (act === 'bots-external') return this.saveFeishu({ bots: { ...(this.m.feishu.bots ?? {}), external: e.target.value } })
+      if (act === 'bots-scope') return this.saveFeishu({ bots: { ...(this.m.feishu.bots ?? {}), scope: e.target.value } })
       if (act === 'ext-bot') {
-        const cur = this.m.feishu.bots || { members: 'allow', external: 'listed', allowAppIds: [] }
+        const cur = this.m.feishu.bots || { scope: 'listed', allowAppIds: [] }
         const set = new Set(cur.allowAppIds || [])
         if (e.target.checked) set.add(e.target.dataset.id)
         else set.delete(e.target.dataset.id)

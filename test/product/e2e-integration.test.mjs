@@ -118,7 +118,7 @@ async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, 
   const body = {
     id, name,
     agent: { registryId: 'fake-acp', cwd },
-    feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
+    feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] }, bots: { scope: 'same-chat', allowAppIds: [] } },
     toolAccounts: [],
     start: true,
   }
@@ -145,7 +145,7 @@ test('链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限�
     // 创建者就是默认的唯一使唤人；机器人身份已回填
     const alice = (await api('GET', '/api/members/alice')).json
     assert.deepEqual(alice.feishu.access, { mode: 'owner', allowFrom: [] })
-    assert.equal(alice.feishu.bots.members, 'allow')
+    assert.equal(alice.feishu.bots.scope, 'same-chat')
     assert.equal(alice.feishu.botOpenId, ME.alice)
     assert.equal((await api('GET', '/api/members/alice/status')).json.feishu.connected, true)
 

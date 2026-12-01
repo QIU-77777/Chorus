@@ -33,7 +33,7 @@ function member(id, over = {}) {
   return {
     schemaVersion: 1, id, name: id.toUpperCase(), createdAt: 'x', updatedAt: 'x', enabled: true,
     agent: { registryId: 'claude-acp', model: null, cwd: '/tmp', extraArgs: [] },
-    feishu: { appId: `cli_${id}`, domain: 'feishu', appSecretRef: `secret://${id}/feishu.appSecret`, botOpenId: null, botName: null, ownerOpenId: null, access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
+    feishu: { appId: `cli_${id}`, domain: 'feishu', appSecretRef: `secret://${id}/feishu.appSecret`, botOpenId: null, botName: null, ownerOpenId: null, access: { mode: 'owner', allowFrom: [] }, bots: { scope: 'same-chat', allowAppIds: [] } },
     github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     toolAccounts: [], importedFrom: null,
     ...over,

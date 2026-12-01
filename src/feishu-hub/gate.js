@@ -3,7 +3,7 @@
  *
  * 两套身份分开判：
  *  - 用户（真人）：按 access.mode 四档 + 自定义名单，身份键是 open_id；
- *  - 机器人（飞书应用）：按 bots.members / bots.external，身份键是 app_id。
+ *  - 智体（飞书应用）：按 bots.scope，身份键是 app_id。
  *    机器人在不同应用视角下的 open_id 不同，用 open_id 做白名单会随应用漂移。
  *
  * 全部是纯判断，成员配置由调用方每次现读，改了立即生效。
@@ -29,21 +29,22 @@ export const USER_POLICY = {
  * @returns {{allow:boolean, reason:string}}
  */
 export function decide({ feishu, userId, selfOpenId, isBot, isGroup, peer = null, senderAppId = '' }) {
-  if (!isBot && selfOpenId && userId === selfOpenId) return { allow: false, reason: 'self' }
+  // 自己发出来的消息（含卡片回流）一律不收，与发送者类型无关
+  if (selfOpenId && userId === selfOpenId) return { allow: false, reason: 'self' }
 
   if (isBot) {
-    if (peer) {
-      if (!isGroup) return { allow: false, reason: 'peer_in_private' }
-      if (feishu?.bots?.members !== 'allow') return { allow: false, reason: 'peer_blocked' }
-      return { allow: true, reason: 'peer' }
-    }
-    const external = feishu?.bots?.external || 'block'
-    if (external === 'block') return { allow: false, reason: 'external_blocked' }
-    if (external === 'listed') {
+    const scope = feishu?.bots?.scope || 'same-chat'
+    // 智体之间只走群聊：私聊里的智体对话没有上下文，也容易被误触发
+    if (!isGroup) return { allow: false, reason: 'bot_in_private' }
+    if (scope === 'block') return { allow: false, reason: 'bot_blocked' }
+    if (scope === 'same-machine') return peer ? { allow: true, reason: 'peer' } : { allow: false, reason: 'bot_not_local' }
+    if (scope === 'listed') {
       const appId = senderAppId || ''
-      if (!appId || !(feishu?.bots?.allowAppIds || []).includes(appId)) return { allow: false, reason: 'external_not_listed' }
+      if (!appId || !(feishu?.bots?.allowAppIds || []).includes(appId)) return { allow: false, reason: 'bot_not_listed' }
+      return { allow: true, reason: 'bot_listed' }
     }
-    return isGroup ? { allow: true, reason: 'external_bot' } : { allow: false, reason: 'external_bot_in_private' }
+    // same-chat：同一个群里被 @ 到的智体都放行，覆盖「多台机器上的智体拉进同一个群」的用法
+    return { allow: true, reason: peer ? 'peer' : 'bot_same_chat' }
   }
 
   const mode = feishu?.access?.mode || 'owner'

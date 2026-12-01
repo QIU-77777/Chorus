@@ -78,7 +78,7 @@ test('令牌登录：未登录显示引导，换取令牌后进入页面；空�
   await page.waitForURL(/#\/welcome/)
   // 真实后端已接入本地智能体目录：显示「可添加」分组；本机没有可用智能体时给出空状态并折叠「更多」安装方法
   await page.locator('.group-title', { hasText: '可添加' }).waitFor()
-  await page.getByText(/本机还没有可添加的本地智能体|添加/).first().waitFor()
+  await page.getByText(/本机还没有可添加的本地 agent|添加/).first().waitFor()
   assert.equal(await page.getByText('功能准备中').count(), 0)
   await shot(page, '02-welcome')
   await assertClean(page)
@@ -185,7 +185,7 @@ test('模拟层：成员创建向导全流程', skip, async () => {
   await page.getByTestId('wizard-next').click()
 
   // 第二步：本地智能体 + 工作目录（目录选择器）
-  await page.getByRole('heading', { name: '本地智能体' }).waitFor()
+  await page.getByRole('heading', { name: '本地 agent' }).waitFor()
   await page.getByTestId('dir-pick').click()
   await page.getByTestId('dir-path').waitFor()
   const dirs = page.locator('.dirs-list')
@@ -269,7 +269,7 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.fill('#ta-env', 'PYPI_TOKEN')
   await page.fill('#ta-val', 'tok')
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await page.getByText('重启成员后生效').first().waitFor()
+  await page.getByText('重启智体后生效').first().waitFor()
 
   // 工作目录
   await page.getByRole('link', { name: '工作目录' }).click()
@@ -280,13 +280,13 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.locator('.dirs-list').getByRole('button', { name: /api-server/ }).click()
   await page.getByTestId('dir-choose').click()
   await page.getByTestId('dir-save').click()
-  await page.getByText('改动需要重启成员后生效').waitFor()
+  await page.getByText('改动需要重启智体后生效').waitFor()
   await shot(page, '21-member-directory')
 
   // 派活范围（用户）：自定义名单 + 人员选择器
   await page.getByRole('link', { name: '权限' }).click()
   await page.getByTestId('access-mode-custom').waitFor()
-  assert.equal(await page.getByTestId('access-mode-custom').isChecked(), true, '示例成员用的是自定义名单')
+  assert.equal(await page.getByTestId('access-mode-custom').isChecked(), true, '示例智体用的是自定义名单')
   await page.getByTestId('people').getByText('陈琳').waitFor()
   await page.getByTestId('people-add').click()
   await page.getByTestId('pp-chat').waitFor()
@@ -296,16 +296,14 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.getByTestId('people').getByText('王越').waitFor()
   assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.access.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
 
-  // 派活范围（机器人）：本机成员互通开关 + 外部机器人名单
-  const sw = page.getByTestId('bots-members')
-  assert.equal(await sw.isChecked(), true)
-  await sw.uncheck()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.members === 'block')
-  await page.getByTestId('bots-external').selectOption('listed')
-  await page.getByTestId('ext-bots').getByText('值班机器人').waitFor()
-  await page.getByTestId('ext-bots').getByText('值班机器人').click()
+  // 派活范围（智体）：四档范围，选「名单里的智体」时列出已识别到的智体
+  await page.getByTestId('bots-scope').selectOption('block')
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.scope === 'block')
+  await page.getByTestId('bots-scope').selectOption('listed')
+  await page.getByTestId('ext-bots').getByText('值班助手').waitFor()
+  await page.getByTestId('ext-bots').getByText('值班助手').click()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.allowAppIds.includes('cli_ext_ops'))
-  await page.getByTestId('bots-external').selectOption('block')
+  await page.getByTestId('bots-scope').selectOption('same-chat')
   // 切到「群内所有人」后名单不再展示，也不再保留
   await page.getByTestId('access-mode-chat').click()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'chat')
@@ -347,7 +345,7 @@ test('模拟层：成员详情各区块', skip, async () => {
 
   // 已停止的成员：群聊页引导先启动
   await page.goto(mockUrl('1', '#/m/pixel/chats'))
-  await page.getByRole('button', { name: '启动成员' }).first().waitFor()
+  await page.getByRole('button', { name: '启动智体' }).first().waitFor()
   await assertClean(page)
   await page.ctx.close()
 })
@@ -356,11 +354,11 @@ test('模拟层：删除成员后回到成员墙；成员不存在显示空状�
   const page = await newPage()
   await page.goto(mockUrl('1', '#/m/pixel'))
   await page.getByTestId('member-delete').click()
-  await page.locator('dialog').getByRole('button', { name: '删除成员' }).click()
+  await page.locator('dialog').getByRole('button', { name: '删除智体' }).click()
   await page.waitForURL(/#\/$/)
   await page.waitForFunction(() => !document.querySelector('.member-card[data-id="pixel"]'))
   await page.goto(mockUrl('1', '#/m/ghost'))
-  await page.getByText('没有找到这个成员').waitFor()
+  await page.getByText('没有找到这个智体').waitFor()
   await page.ctx.close()
 })
 
@@ -397,7 +395,7 @@ test('模拟层：权限模式——默认每次发卡片，可切换为自动�
   await page.getByTestId('perm-kind-fetch').uncheck()
   await page.waitForFunction(() => !window.__ocbMock.members.get('atlas').permissions.autoAllowKinds.includes('fetch'))
   // 热生效：不出现「需要重启」
-  assert.equal(await page.getByText('改动需要重启成员后生效').isVisible(), false)
+  assert.equal(await page.getByText('改动需要重启智体后生效').isVisible(), false)
   await shot(page, '28-member-permissions')
   await page.getByTestId('perm-ask').check()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.mode === 'ask')
@@ -415,7 +413,7 @@ test('模拟层：迁移导入后未选择智能体的成员——成员墙显�
   await card.getByTestId('pick-agent').click()
   await page.getByTestId('agent-select').waitFor()
   assert.equal(await page.getByTestId('dir-save').isDisabled(), true, '没选智能体时不能保存')
-  await page.getByText('选择本地智能体').first().waitFor()
+  await page.getByText('选择本地 agent').first().waitFor()
   await page.getByTestId('agent-select').selectOption('pi-acp')
   await page.getByTestId('dir-save').click()
   await page.waitForFunction(() => window.__ocbMock.members.get('legacy').agent.registryId === 'pi-acp')

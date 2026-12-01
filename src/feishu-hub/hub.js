@@ -66,7 +66,8 @@ export function createFeishuHub(ctx, deps = {}) {
   function peerNames(id, peers) {
     const out = {}
     for (const o of ctx.members.list()) {
-      if (o.id === id || o.feishu.bots?.members !== 'allow') continue
+      const scope = o.feishu.bots?.scope || 'same-chat'
+      if (o.id === id || scope === 'block' || scope === 'listed') continue
       const openId = peers.idOf(o.id)
       if (openId) out[openId] = o.feishu.botName || o.name
     }

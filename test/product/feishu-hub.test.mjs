@@ -25,7 +25,7 @@ async function env({ hubDeps = {}, mockOver = {} } = {}) {
     })
   }
   const alice = await mk('alice', 'Alice', 'cli_a1')
-  const bob = await mk('bob', 'Bob', 'cli_b2', { bots: { members: 'allow', external: 'block', allowAppIds: [] } })
+  const bob = await mk('bob', 'Bob', 'cli_b2', { bots: { scope: 'same-chat', allowAppIds: [] } })
   const hub = ctx.modules.feishuHub.hub
   const got = { messages: [], actions: [] }
   const handlers = {
@@ -155,47 +155,67 @@ test('闸门：只放行 allowFrom 里的人；创建者兜底；热生效；群
   } finally { await e.close() }
 })
 
-test('闸门：其他机器人只在群里、对方是本守护进程的成员、本成员对其他成员可见时放行；自己发的不收', async () => {
+test('闸门：智体之间四档范围——同群 / 本机 / 名单 / 都不响应，且只收群消息', async () => {
   const e = await env({ mockOver: { messageSenders: { om_b1: { id: 'cli_b2', id_type: 'app_id', sender_type: 'app' }, om_x1: { id: 'cli_stranger', id_type: 'app_id', sender_type: 'app' } } } })
   try {
     await e.hub.connect(e.alice, e.handlers)
     const botMsg = (id, from) => groupMsg({ id, from, senderType: 'bot', text: '帮我看下', mentions: [{ openId: ME, name: 'Alice Bot' }] })
     const flush = () => settle(e)
+    const setScope = (scope, allowAppIds = []) => e.ctx.members.update('alice', { feishu: { bots: { scope, allowAppIds } } })
 
-    // alice 关掉「本机成员可以互相唤醒」：Bob 的 @ 不放行
-    e.ctx.members.update('alice', { feishu: { bots: { members: 'block', external: 'block', allowAppIds: [] } } })
+    // 都不响应：本机智体与陌生智体都不放行
+    setScope('block')
     await e.ws.emitMessage(botMsg('om_b1', 'ou_bob_in_a'))
+    await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
     await flush()
     assert.equal(e.got.messages.length, 0)
 
-    // 打开后放行，热生效
-    e.ctx.members.update('alice', { feishu: { bots: { members: 'allow', external: 'block', allowAppIds: [] } } })
+    // 只有本机的智体：Bob 放行，陌生智体拦截
+    setScope('same-machine')
     await e.ws.emitMessage(botMsg('om_b1', 'ou_bob_in_a'))
+    await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
     await flush()
     assert.equal(e.got.messages.length, 1)
     assert.equal(e.got.messages[0].sender.isBot, true)
     assert.equal(e.got.messages[0].isBot, true)
 
-    // 陌生机器人（app_id 不在成员表里）不放行
+    // 只有名单里的智体：名单里没有的 app_id 一律拦截
+    setScope('listed', [])
     await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
-    // 查不到发送者的机器人也不放行
-    await e.ws.emitMessage(botMsg('om_unknown', 'ou_ghost_bot'))
     await flush()
     assert.equal(e.got.messages.length, 1)
+    setScope('listed', ['cli_stranger'])
+    await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
+    await flush()
+    assert.equal(e.got.messages.length, 2)
+    assert.equal(e.hub.listExternalBots('alice')[0].appId, 'cli_stranger')
+
+    // 同群的智体：别人机器上的智体（本机成员表里没有）也放行
+    setScope('same-chat')
+    await e.ws.emitMessage(groupMsg({ id: 'om_x2', from: 'ou_remote_bot', senderType: 'bot', text: '我这边好了', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await flush()
+    assert.equal(e.got.messages.length, 3)
 
     // 认出 Bob 之后，同伴通讯录落盘；下一条不再查接口
     const lookups = e.mock.calls('GET', '/open-apis/im/v1/messages/om_b2').length
     await e.ws.emitMessage(botMsg('om_b2', 'ou_bob_in_a'))
     await flush()
-    assert.equal(e.got.messages.length, 2)
+    assert.equal(e.got.messages.length, 4)
     assert.equal(e.mock.calls('GET', '/open-apis/im/v1/messages/om_b2').length, lookups)
-    const peers = e.hub.inspect('alice').peers
-    assert.equal(peers.get('ou_bob_in_a').memberId, 'bob')
+    assert.equal(e.hub.inspect('alice').peers.get('ou_bob_in_a').memberId, 'bob')
+
+    // 私聊里的智体不响应（同群档也只在群里生效）
+    await e.ws.emitMessage({
+      sender: { sender_id: { open_id: 'ou_bob_in_a' }, sender_type: 'bot' },
+      message: { message_id: 'om_bp', chat_id: 'oc_p2', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text: '私聊' }), mentions: [], create_time: String(Date.now()) },
+    })
+    await flush()
+    assert.equal(e.got.messages.length, 4)
 
     // 自己发的消息（回流）不收
     await e.ws.emitMessage(groupMsg({ id: 'om_self', from: ME, senderType: 'bot', text: '回流', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await flush()
-    assert.equal(e.got.messages.length, 2)
+    assert.equal(e.got.messages.length, 4)
   } finally { await e.close() }
 })
 
@@ -213,7 +233,7 @@ test('同伴通讯录：从 @ 的名字认出其他成员，写进提示词的�
     assert.equal(file.peers.ou_bob_in_a.memberId, 'bob')
     assert.match(e.got.messages[0].origin + JSON.stringify(e.got.messages[0].layout), /Bob Bot=ou_bob_in_a|Bob Bot/)
     // bob 关闭可见后，名单里不再出现
-    e.ctx.members.update('bob', { feishu: { bots: { members: 'block', external: 'block', allowAppIds: [] } } })
+    e.ctx.members.update('bob', { feishu: { bots: { scope: 'block', allowAppIds: [] } } })
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
     assert.ok(!/ou_bob_in_a/.test(e.got.messages[1].origin))
@@ -309,7 +329,7 @@ test('话题近况：重启后首次被 @ 从接口补一次，自己发的消�
   } finally { await e.close() }
 })
 
-test('群与人员选择器：成员必须在运行；群列表、群成员（标出机器人）、不在群 404、邀请指引', async () => {
+test('群与人员选择器：智体必须在运行；群列表、群成员（用户与智体分桶）、不在群 404、邀请指引', async () => {
   const e = await env()
   try {
     await e.hub.connect(e.alice, e.handlers)
@@ -324,7 +344,7 @@ test('群与人员选择器：成员必须在运行；群列表、群成员（�
     assert.equal(r.status, 200)
     // 用户与机器人分两个桶：用户进白名单，机器人归到「外部机器人」设置
     assert.deepEqual(r.json.users.map((m) => [m.openId, m.name]), [['ou_u1', '张三'], ['ou_u2', '李四']])
-    assert.deepEqual(r.json.bots.map((b) => [b.name, b.appId]), [['值班机器人', null]])
+    assert.deepEqual(r.json.bots.map((b) => [b.name, b.appId]), [['值班助手', null]])
 
     r = await e.h.api('GET', '/api/members/alice/chats/oc_nope/members')
     assert.equal(r.status, 404)
