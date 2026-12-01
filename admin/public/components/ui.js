@@ -22,18 +22,31 @@ class OcbHint extends OcbElement {
     const pop = this.querySelector('[popover]')
     const btn = this.querySelector('button')
     if (!pop || !btn) return
-    // 不依赖 CSS 锚点定位：在不支持的浏览器里也能贴着按钮显示
-    pop.addEventListener('toggle', (e) => {
-      if (e.newState !== 'open') return
+
+    /**
+     * 贴着问号显示。popover 在顶层，绝对定位相对视口而不是问号，所以自己算坐标：
+     * 水平居中于问号并夹在视口内，默认放在下方，下方放不下且上方够高时翻到上方。
+     */
+    const place = () => {
       const r = btn.getBoundingClientRect()
-      const w = Math.min(280, window.innerWidth - 24)
-      pop.style.width = `${w}px`
-      const left = Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12))
-      pop.style.left = `${left}px`
+      const w = Math.min(pop.offsetWidth || 280, window.innerWidth - 24)
+      const left = Math.round(Math.max(12, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 12)))
+      const h = pop.offsetHeight
       const below = r.bottom + 8
-      pop.style.top = `${below}px`
-      const h = pop.getBoundingClientRect().height
-      if (below + h > window.innerHeight - 8) pop.style.top = `${Math.max(8, r.top - h - 8)}px`
+      const above = r.top - h - 8
+      const top = Math.round(below + h > window.innerHeight - 12 && above > 12 ? above : Math.min(below, Math.max(12, window.innerHeight - h - 12)))
+      pop.style.width = `${Math.round(w)}px`
+      pop.style.left = `${left}px`
+      pop.style.top = `${top}px`
+    }
+
+    // beforetoggle 先把位置定好（此时高度还量不到，按默认方向算），打开后再按真实高度校正一次，
+    // 这样从第一帧起就在问号旁边，不会先出现在视口其他地方再跳过来
+    pop.addEventListener('beforetoggle', (e) => {
+      if (e.newState === 'open') place()
+    })
+    pop.addEventListener('toggle', (e) => {
+      if (e.newState === 'open') place()
     })
     btn.addEventListener('mouseenter', () => {
       if (!pop.matches(':popover-open')) pop.showPopover?.()

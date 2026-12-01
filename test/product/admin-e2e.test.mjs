@@ -301,6 +301,10 @@ test('模拟层：成员详情各区块', skip, async () => {
   assert.equal(await page.locator('ocb-hint [popover]:popover-open').count(), 0)
   await page.locator('ocb-hint button').first().click()
   await page.locator('ocb-hint [popover]:popover-open').waitFor()
+  // 气泡必须贴着问号出现（曾经因为丢了 .hint-pop 的样式，气泡飘到视口右下角）
+  const gap = await measureGap(page)
+  assert.ok(gap.dx <= 24, `气泡水平方向与问号相距 ${gap.dx}px，超过 24px：${JSON.stringify(gap.rects)}`)
+  assert.ok(gap.dy <= 24, `气泡垂直方向与问号相距 ${gap.dy}px，超过 24px：${JSON.stringify(gap.rects)}`)
   await shot(page, '27-hint-popover')
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('ocb-hint [popover]:popover-open'))
@@ -474,3 +478,30 @@ test('深色模式跟随系统', skip, async () => {
   await shot(page, '41-wizard-dark')
   await page.ctx.close()
 })
+
+/** 量气泡与问号的距离：等位置稳定后再量，避免抓到定位前的瞬间 */
+async function measureGap(page) {
+  let last = null
+  for (let i = 0; i < 40; i++) {
+    const now = await page.evaluate(() => {
+      const host = document.querySelector('ocb-hint:has([popover]:popover-open)')
+      if (!host) return null
+      const btn = host.querySelector('button').getBoundingClientRect()
+      const pop = host.querySelector('[popover]').getBoundingClientRect()
+      return {
+        btn: [btn.left, btn.top, btn.right, btn.bottom],
+        pop: [pop.left, pop.top, pop.right, pop.bottom],
+      }
+    })
+    if (now && last && now.pop.join() === last.pop.join()) return gapOf(now)
+    last = now
+    await page.waitForTimeout(50)
+  }
+  throw new Error('气泡位置一直在变')
+}
+
+function gapOf({ btn, pop }) {
+  const dx = Math.round(Math.max(0, Math.max(btn[0] - pop[2], pop[0] - btn[2])))
+  const dy = Math.round(Math.max(0, Math.max(btn[1] - pop[3], pop[1] - btn[3])))
+  return { dx, dy, rects: { btn, pop } }
+}

@@ -143,6 +143,35 @@ details.fold > .fold-body { padding: 4px 14px 14px; }
 .qr svg { display: block; width: 200px; height: 200px; }
 .qr-fallback { color: var(--muted); }
 
+/* 提示气泡：popover 在顶层，绝对定位会相对视口而不是问号，
+   所以位置由组件按问号的位置算好写成 fixed 坐标 */
+ocb-hint { display: inline-flex; }
+.hint-btn { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 650; cursor: help; line-height: 1; }
+.hint-btn:hover { color: var(--text); border-color: var(--muted); }
+.hint-pop { position: fixed; inset: auto; margin: 0; z-index: 20; width: max-content; max-width: 280px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); box-shadow: 0 8px 28px rgb(0 0 0 / 22%); font-size: 13px; font-weight: 400; line-height: 1.5; }
+
+/* 对话框与轻提示 */
+dialog.dlg { width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); box-shadow: 0 20px 60px rgb(0 0 0 / 35%); overflow: hidden; }
+dialog.dlg-wide { width: min(720px, calc(100vw - 32px)); }
+dialog.dlg[open] { display: flex; flex-direction: column; }
+dialog.dlg::backdrop { background: rgb(10 12 16 / 50%); overflow: hidden; overscroll-behavior: contain; }
+dialog.dlg { overscroll-behavior: contain; }
+.dlg-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 14px 20px; border-bottom: 1px solid var(--border); }
+.dlg-head h2 { flex: 1; }
+.dlg-body { padding: 18px 20px 20px; overflow: auto; }
+.dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dlg-text { line-height: 1.65; }
+#toasts { position: fixed; right: 20px; bottom: 20px; z-index: 100; display: flex; flex-direction: column; gap: 8px; }
+.toast { padding: 10px 14px; border-radius: var(--radius-sm); background: var(--text); color: var(--bg); box-shadow: var(--shadow); max-width: 360px; animation: toast-in 0.2s ease-out; }
+.toast-error { background: var(--danger); color: #fff; }
+.toast-ok { background: var(--ok); color: #fff; }
+@keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+
+/* 二维码：始终白底，深色模式下仍可扫描 */
+.qr { display: inline-block; padding: 10px; background: #fff; border-radius: 12px; border: 1px solid var(--border); }
+.qr svg { display: block; width: 200px; height: 200px; }
+.qr-fallback { color: var(--muted); }
+
 /* 成员墙 */
 .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 .member-card { display: flex; flex-direction: column; gap: 14px; padding: 18px; color: inherit; position: relative; transition: border-color 0.15s, transform 0.15s; }
