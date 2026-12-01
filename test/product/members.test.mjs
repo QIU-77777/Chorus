@@ -192,7 +192,7 @@ test('HTTP：启动失败记录 error 状态并返回业务错误码（智能体
   } finally { await h.close() }
 })
 
-test('权限模式：默认 ask；校验取值与可自动放行的类别；合并补丁', async () => {
+test('权限模式：默认全部放行、只把执行命令交给人工确认；校验类别；合并补丁', async () => {
   const h = await startTestDaemon()
   try {
     const cwd = h.mkdir('work')
@@ -201,16 +201,16 @@ test('权限模式：默认 ask；校验取值与可自动放行的类别；合�
     const bad = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'yolo' }, start: false })
     assert.equal(bad.status, 400)
     assert.equal(bad.json.field, 'permissions.mode')
-    const bad2 = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'auto', autoAllowKinds: ['execute'] }, start: false })
-    assert.equal(bad2.status, 400, '执行命令不能自动放行')
-    assert.equal(bad2.json.field, 'permissions.autoAllowKinds')
+    const bad2 = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'auto', askKinds: ['read'] }, start: false })
+    assert.equal(bad2.status, 400, '只读类不需要确认，不在可勾清单里')
+    assert.equal(bad2.json.field, 'permissions.askKinds')
     const c = await h.api('POST', '/api/members', { ...base, start: false })
     assert.equal(c.status, 201, c.text)
-    assert.deepEqual(c.json.permissions, { mode: 'ask', autoAllowKinds: [] })
-    const p = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'auto', autoAllowKinds: ['read', 'read', 'edit'] } })
-    assert.deepEqual(p.json.permissions, { mode: 'auto', autoAllowKinds: ['read', 'edit'] })
+    assert.deepEqual(c.json.permissions, { mode: 'auto', askKinds: ['execute'] })
+    const p = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'auto', askKinds: ['edit', 'edit', 'fetch'] } })
+    assert.deepEqual(p.json.permissions, { mode: 'auto', askKinds: ['edit', 'fetch'] }, '去重且按固定顺序')
     const q = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'ask' } })
-    assert.deepEqual(q.json.permissions, { mode: 'ask', autoAllowKinds: ['read', 'edit'] }, '只改模式时保留清单')
+    assert.deepEqual(q.json.permissions, { mode: 'ask', askKinds: ['edit', 'fetch'] }, '只改模式时保留清单')
   } finally { await h.close() }
 })
 

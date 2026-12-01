@@ -249,9 +249,9 @@ define('ocb-member-directory', OcbDirectory)
 
 // 权限 -------------------------------------------------------------------
 
-/** 可自动放行的操作类别（契约 §3.2「权限模式」）；执行命令、删除、移动永远发卡片 */
-const AUTO_KINDS = ['read', 'search', 'fetch', 'think', 'edit']
-const DEFAULT_AUTO_KINDS = ['read', 'search', 'fetch', 'think']
+/** 会发卡片等人点的高风险类别（契约 §3.2「权限模式」）；只读与搜索默认放行，不列出来 */
+const ASK_KINDS = ['execute', 'edit', 'delete', 'move', 'fetch', 'other']
+const DEFAULT_ASK_KINDS = ['execute']
 
 class OcbAccess extends Panel {
   sig() {
@@ -318,18 +318,17 @@ class OcbAccess extends Panel {
     this.setState({ busy: false })
     this.update()
   }
-  /** 权限模式与自动放行的类别：热生效，保存后立即用于下一次权限申请 */
+  /** 权限模式与需要确认的类别：热生效，保存后立即用于下一次权限申请 */
   async savePermissions(target) {
-    const cur = this.m.permissions || { mode: 'ask', autoAllowKinds: [] }
+    const cur = this.m.permissions || { mode: 'auto', askKinds: DEFAULT_ASK_KINDS }
     let next
     if (target.dataset.act === 'perm-mode') {
-      // 首次切到自动放行时预选只读类，避免出现「已开启却什么都不放行」
-      next = { mode: target.value, autoAllowKinds: target.value === 'auto' && !cur.autoAllowKinds.length ? DEFAULT_AUTO_KINDS : cur.autoAllowKinds }
+      next = { mode: target.value, askKinds: cur.askKinds ?? DEFAULT_ASK_KINDS }
     } else {
-      const set = new Set(cur.autoAllowKinds)
+      const set = new Set(cur.askKinds || [])
       if (target.checked) set.add(target.value)
       else set.delete(target.value)
-      next = { mode: 'auto', autoAllowKinds: AUTO_KINDS.filter((k) => set.has(k)) }
+      next = { mode: 'auto', askKinds: ASK_KINDS.filter((k) => set.has(k)) }
     }
     this.setState({ busy: true })
     try {
@@ -357,7 +356,7 @@ class OcbAccess extends Panel {
     const bots = m.feishu.bots || { enabled: true, blockedAppIds: [] }
     const list = access.allowFrom || []
     const only = list.length <= 1
-    const pm = { mode: m.permissions?.mode || 'ask', autoAllowKinds: m.permissions?.autoAllowKinds || [] }
+    const pm = { mode: m.permissions?.mode || 'auto', askKinds: m.permissions?.askKinds || DEFAULT_ASK_KINDS }
     const disabled = this.state.busy ? 'disabled' : ''
     return html`<div class="card">
       <section class="section" data-testid="access-section">
@@ -387,9 +386,9 @@ class OcbAccess extends Panel {
       <section class="section" data-testid="permission-section">
         <div class="section-head"><h2>${t.access.permission}</h2>${hint(t.access.permissionHint)}</div>
         <div class="stack-sm">
-          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="ask" data-testid="perm-ask" ${pm.mode === 'ask' ? 'checked' : ''} ${disabled}> ${t.access.permissionAsk}</label>
           <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="auto" data-testid="perm-auto" ${pm.mode === 'auto' ? 'checked' : ''} ${disabled}> ${t.access.permissionAuto}</label>
-          <div class="chips" style="margin-left:24px">${AUTO_KINDS.map((k) => html`<label class="dir-chip"><input type="checkbox" data-act="perm-kind" value="${k}" data-testid="perm-kind-${k}" ${pm.autoAllowKinds.includes(k) ? 'checked' : ''} ${pm.mode === 'auto' && !this.state.busy ? '' : 'disabled'}> ${t.access.kinds[k]}</label>`)}</div>
+          <div class="chips" style="margin-left:24px">${ASK_KINDS.map((k) => html`<label class="dir-chip"><input type="checkbox" data-act="perm-kind" value="${k}" data-testid="perm-kind-${k}" ${pm.askKinds.includes(k) ? 'checked' : ''} ${pm.mode === 'auto' && !this.state.busy ? '' : 'disabled'}> ${t.access.kinds[k]}</label>`)}</div>
+          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="ask" data-testid="perm-ask" ${pm.mode === 'ask' ? 'checked' : ''} ${disabled}> ${t.access.permissionAsk}</label>
         </div>
       </section>
     </div>`

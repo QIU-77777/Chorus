@@ -19,7 +19,7 @@ export class AcpBackend {
   /**
    * @param {{driver:import('./driver.js').AgentDriver & {status():any}, sessions:import('./sessions.js').SessionIndex,
    *   defaultDirectory:string, registryId:string, label:string, getModel?:()=>string|null,
-   *   getPermissions?:()=>({mode:string, autoAllowKinds:string[]}|null), host?:object, logger?:any}} o
+   *   getPermissions?:()=>({mode:string, askKinds:string[]}|null), host?:object, logger?:any}} o
    */
   constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, host = null, logger = console }) {
     this.driver = driver
@@ -198,12 +198,15 @@ export class AcpBackend {
         if (acc && d.title) acc.tools.push(d.title)
         break
       case 'permission_request': {
-        // 成员的权限模式每次现读（热生效）：auto 模式下，申请的操作类别在放行清单里就直接选「允许一次」，
-        // 不发权限卡片；没有「允许一次」选项（只给 allow_always）时不替用户做永久授权，仍然发卡片
+        // 成员设置每次现读（热生效）：默认全部放行，只有勾中的高风险类别才发卡片。
+        // 认不出类别的按 other 处理，跟界面上的「其他未知操作」对齐。
+        // 没有「允许一次」选项（只给 allow_always）时不替用户做永久授权，仍然发卡片
         const pm = this.getPermissions?.()
         const once = (d.options || []).find((o) => o.kind === 'allow_once')
-        if (pm?.mode === 'auto' && once && d.kind && pm.autoAllowKinds?.includes(d.kind)) {
-          this.log.info?.(`权限请求按成员设置自动放行（${d.kind}）：${d.title || d.id}`)
+        const kind = d.kind || 'other'
+        const ask = (pm?.mode || 'auto') === 'ask' || (pm?.askKinds || []).includes(kind)
+        if (!ask && once) {
+          this.log.info?.(`权限请求按成员设置自动放行（${kind}）：${d.title || d.id}`)
           this.driver.answerPermission(d.id, once.optionId)
           return
         }

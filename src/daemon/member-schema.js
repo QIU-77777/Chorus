@@ -20,14 +20,16 @@ export const RESERVED_ENV_KEYS = new Set([
 const RESERVED_ENV_PREFIXES = ['XDG_', 'GIT_AUTHOR_', 'GIT_COMMITTER_', 'GIT_CONFIG_', 'OCB_']
 
 /**
- * 权限模式：智能体经 ACP session/request_permission 申请操作时，桥接如何处理。
- *   ask  每次都发权限卡片（默认）
- *   auto 申请的操作类别（ACP ToolKind）在 autoAllowKinds 里时自动选「允许一次」，其余仍发卡片
- * 只有只读与编辑类别可以自动放行；execute、delete、move、other 永远发卡片，
- * 因为它们的影响范围无法由类别判断。
+ * 权限模式：本地 agent 经 ACP session/request_permission 申请操作时，桥接如何处理。
+ *   auto（默认）除 askKinds 里勾中的类别外一律自动选「允许一次」，不发卡片
+ *   ask  每次操作都发卡片，等人点
+ * 界面上反过来给用户选：默认全部放行，只把高风险类别报到人面前。
+ * 类别取自 ACP 的 ToolKind；read / search / think 这类没有破坏性，不出现在可勾清单里。
  */
-export const PERMISSION_MODES = ['ask', 'auto']
-export const AUTO_ALLOWABLE_KINDS = ['read', 'search', 'fetch', 'think', 'edit']
+export const PERMISSION_MODES = ['auto', 'ask']
+export const ASKABLE_KINDS = ['execute', 'edit', 'delete', 'move', 'fetch', 'other']
+/** 默认要人确认的类别：跑命令的影响面不受项目目录约束，其余都能用 git 回滚 */
+export const DEFAULT_ASK_KINDS = ['execute']
 
 const TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
@@ -231,13 +233,19 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
 
   const pm = input.permissions ?? {}
   if (!isPlainObject(pm)) throw bad('permissions', 'permissions 必须是对象')
-  const pmode = pm.mode ?? 'ask'
-  if (!PERMISSION_MODES.includes(pmode)) throw bad('permissions.mode', "mode 只能是 'ask' | 'auto'")
-  const kinds = pm.autoAllowKinds ?? []
-  if (!Array.isArray(kinds) || kinds.some((k) => !AUTO_ALLOWABLE_KINDS.includes(k))) {
-    throw bad('permissions.autoAllowKinds', `autoAllowKinds 只能包含：${AUTO_ALLOWABLE_KINDS.join('、')}`)
+  const pmode = pm.mode ?? 'auto'
+  if (!PERMISSION_MODES.includes(pmode)) throw bad('permissions.mode', "mode 只能是 'auto' | 'ask'")
+  let kinds
+  if (pm.askKinds !== undefined) kinds = pm.askKinds
+  else if (pm.autoAllowKinds !== undefined) {
+    // 旧模型记的是「自动放行了哪些」，换过来就是「剩下的高风险类别需要确认」；
+    // other 跟着旧语义走，旧版一律放行，不在这里凭空收紧
+    kinds = ASKABLE_KINDS.filter((k) => k !== 'other' && !pm.autoAllowKinds.includes(k))
+  } else kinds = pmode === 'auto' ? DEFAULT_ASK_KINDS : []
+  if (!Array.isArray(kinds) || kinds.some((k) => !ASKABLE_KINDS.includes(k))) {
+    throw bad('permissions.askKinds', `askKinds 只能包含：${ASKABLE_KINDS.join('、')}`)
   }
-  const permissions = { mode: pmode, autoAllowKinds: [...new Set(kinds)] }
+  const permissions = { mode: pmode, askKinds: [...new Set(kinds)] }
 
   const imp = input.importedFrom
   const importedFrom = isPlainObject(imp)
@@ -294,6 +302,6 @@ export function collectSecretRefs(obj, out = new Set()) {
  *   bots:{scope:'same-chat'|'same-machine'|'listed'|'block', allowAppIds:string[]}}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{name:string, envKey:string, valueRef:string}[]} toolAccounts
- * @property {{mode:'ask'|'auto', autoAllowKinds:string[]}} permissions
+ * @property {{mode:'auto'|'ask', askKinds:string[]}} permissions
  * @property {null|{name:string, configDir:string, at:string}} importedFrom
  */
