@@ -32,6 +32,3 @@ export function brandOf(registryId) {
   const hit = brands.icons[registryId]
   return hit?.avatar ? { avatar: hit.avatar } : null
 }
-
-/** 注册表自带图标（LobeHub 没收录的品牌）：单色遮罩，颜色跟随文字 */
-export const registryIcon = (registryId) => (registryId ? `/icons/agents/${encodeURIComponent(registryId)}` : null)

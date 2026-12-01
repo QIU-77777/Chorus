@@ -9,7 +9,6 @@ import { join } from 'node:path'
 import { atomicWriteJson, defaultExec } from '../platform/common.js'
 import { detectAgent, loadHints, productVersionOf } from './detect.js'
 import { displayNameOf } from './brand.js'
-import { prefetchIcons } from './icons.js'
 import { probeLaunch } from './probe.js'
 import { launchCandidates } from './registry.js'
 
@@ -132,10 +131,7 @@ export class AgentCatalog {
   }
 
   list() {
-    const entries = this.registry.agents()
-    // 图标是加分项：后台补齐，不阻塞接口返回。页面用 /icons/agents/<id> 取
-    prefetchIcons(this.layout, entries, { logger: this.logger })
-    return entries.map((e) => this.entryView(e))
+    return this.registry.agents().map((e) => this.entryView(e))
   }
 
   get(registryId) {

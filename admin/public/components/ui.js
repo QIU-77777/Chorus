@@ -4,7 +4,7 @@
 import { OcbElement, define, t } from '../core/base.js'
 import { html, raw, esc, setHtml, initial, hue } from '../core/util.js'
 import { qrSvg } from '../core/qr.js'
-import { brandOf, registryIcon } from '../core/brands.js'
+import { brandOf } from '../core/brands.js'
 
 let hintSeq = 0
 
@@ -63,29 +63,23 @@ define('ocb-qr', OcbQr)
 export const qr = (text) => html`<ocb-qr text="${text}"></ocb-qr>`
 
 /**
- * 头像。三档，优先级从高到低：
- *  1. brand：LobeHub 官方头像（自带配色与字形，整张图即头像，底下不叠首字）
- *  2. logo：注册表自带的单色字形，用 CSS 遮罩跟随文字色（没有官方头像的品牌）
- *  3. 都没有：名字首字 + 由名字决定的色相
- * logo 用遮罩而不是 <img>：注册表图标全是 currentColor，直接放图片在深色模式下会变成黑块。
+ * 头像。有官方头像的品牌用 LobeHub 头像（整张图即头像），其余一律用名字首字。
+ *
+ * 为什么不再叠注册表单色图标：那个图标是 16px 的简笔字形，缩到圆形头像里既看不清，
+ * 又和首字叠成两层。有官方头像的显示头像，没有的显示首字，只有这两种。
  */
-export function avatar(name, { size = 40, brand = null, logo = null } = {}) {
+export function avatar(name, { size = 40, brand = null } = {}) {
   const h = hue(name)
   if (brand) {
     return html`<span class="avatar avatar-brand" style="--h:${h};--s:${size}px" aria-hidden="true"><img class="avatar-img" src="${brand.avatar}" alt="" width="${size}" height="${size}" loading="lazy" decoding="async"></span>`
   }
-  if (logo) {
-    return html`<span class="avatar avatar-logo" style="--h:${h};--s:${size}px;--icon:url(&quot;${logo}&quot;)" aria-hidden="true"><span class="avatar-initial">${initial(name)}</span><span class="avatar-mark"></span></span>`
-  }
   return html`<span class="avatar" style="--h:${h};--s:${size}px" aria-hidden="true">${initial(name)}</span>`
 }
 
-/** 按注册表 id 取头像数据：先查品牌图标，再退回注册表自带的单色图标 */
+/** 按注册表 id 取头像数据；没有官方头像时返回空对象，调用方落到首字 */
 function lookOf(registryId) {
   const brand = brandOf(registryId)
-  if (brand) return { brand }
-  const logo = registryIcon(registryId)
-  return logo ? { logo } : {}
+  return brand ? { brand } : {}
 }
 
 /** 智能体头像 */

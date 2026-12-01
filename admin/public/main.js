@@ -12,7 +12,9 @@ document.addEventListener(
   'error',
   (e) => {
     const el = e.target
-    if (el instanceof HTMLImageElement && el.classList.contains('avatar-img')) el.classList.add('is-broken')
+    if (!(el instanceof HTMLImageElement)) return
+    // 品牌头像取不到：藏起图片，露出容器底色，不留破图图标
+    if (el.classList.contains('avatar-img')) el.classList.add('is-broken')
   },
   true,
 )
