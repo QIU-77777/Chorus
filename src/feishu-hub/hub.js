@@ -1,8 +1,8 @@
 /**
  * FeishuHub：Workspace（见 workspace.js）的飞书实现。契约见 docs/product/contract.md §6.3。
  *
- * 一个守护进程里每个成员一条独立长连接。成员之间互不共享任何状态：
- * 各自的 SDK 客户端、话题近况缓冲、同伴通讯录、放行闸门。
+ * 一个守护进程里每个智体一条独立长连接。智体之间互不共享任何状态：
+ * 各自的 SDK 客户端、话题近况缓冲、同伴通讯录、身份缓存、放行闸门。
  *
  * @typedef {object} HubHandlers  由 Bridge（T1 的 agent.createBridge）提供
  * @property {(msg:import('./workspace.js').WorkspaceMessage) => Promise<void>} onMessage
@@ -23,7 +23,7 @@
  * @property {(memberId:string) => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
  * @property {(memberId:string, chatId:string) => Promise<{users:object[], bots:object[]}>} listChatMembers
  *   机器人不在该群时抛 ApiError(404, 'chat_not_found')
- * @property {(memberId:string) => object[]} listExternalBots  已识别到的外部机器人（按 app_id）
+ * @property {(memberId:string) => object[]} botCandidates  黑名单候选：本机智体与已识别的外部智体
  */
 import { join } from 'node:path'
 import { FeishuTransport } from '../feishu.js'
@@ -31,6 +31,7 @@ import { DEFAULTS } from '../config.js'
 import * as cards from '../cards.js'
 import { ApiError } from '../daemon/api-error.js'
 import { PeerBook } from './peers.js'
+import { BotIdBook } from './bot-ids.js'
 import { ExternalBotBook } from './external-bots.js'
 import { decide } from './gate.js'
 
@@ -62,12 +63,13 @@ export function createFeishuHub(ctx, deps = {}) {
     return m
   }
 
-  /** 本成员视角下可 @ 的同伴：互唤醒开着、且已认出 open_id 的成员 */
+  /** 本智体视角下可 @ 的同伴：互通关着就是空表，且只列已认出 open_id 的智体 */
   function peerNames(id, peers) {
     const out = {}
+    const me = ctx.members.get(id)
+    if (me?.feishu?.bots?.enabled !== true) return out
     for (const o of ctx.members.list()) {
-      const scope = o.feishu.bots?.scope || 'same-chat'
-      if (o.id === id || scope === 'block' || scope === 'listed') continue
+      if (o.id === id) continue
       const openId = peers.idOf(o.id)
       if (openId) out[openId] = o.feishu.botName || o.name
     }
@@ -82,8 +84,9 @@ export function createFeishuHub(ctx, deps = {}) {
     }
     const peers = new PeerBook({ file: join(ctx.layout.memberDir(id), 'peers.json') })
     const externalBots = new ExternalBotBook({ file: join(ctx.layout.memberDir(id), 'external-bots.json') })
+    const botIds = new BotIdBook({ file: join(ctx.layout.memberDir(id), 'bot-ids.json') })
     const logger = log(id)
-    const entry = { conn: null, peers, externalBots, handlers: null, logged: new Set(), started: false }
+    const entry = { conn: null, peers, externalBots, botIds, appId: member.feishu.appId, handlers: null, logged: new Set(), started: false }
 
     // 热生效字段用 getter 现读 member.json 的内存副本；appId/secret/domain 变化走重启
     const feishu = {
@@ -109,25 +112,44 @@ export function createFeishuHub(ctx, deps = {}) {
       if (!m) return false
       let peer = null
       let senderAppId = ''
+      let unresolved = false
       if (p.isBot && p.isGroup) {
+        // 先查身份缓存：认不出的智体每来一条消息都要查一次接口，默认互通后会被打爆
+        senderAppId = botIds.appIdOf(p.userId)
         peer = peers.get(p.userId)
-        if (!peer) {
-          // 机器人发送者：open_id 对不上任何已知同伴时，查消息拿它的 app_id。
-          // 机器人只有 app_id 是跨应用一致的，成员之间比对、外部机器人登记都用它
-          const s = await entry.conn.fetchMessageSender(p.m.message_id).catch(() => null)
-          senderAppId = s?.idType === 'app_id' ? s.id : ''
-          const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu.appId === senderAppId) : null
-          if (other) {
-            peers.learn(p.userId, other.id, other.feishu.botName || other.name)
-            peer = { memberId: other.id, appId: senderAppId }
-          } else if (senderAppId) {
-            // 认不出是本机成员的，登记成外部机器人，供「仅指定」列表使用
-            entry.externalBots.learn(senderAppId, '')
+        if (!peer && !senderAppId) {
+          let s = null
+          let failed = false
+          try {
+            s = await entry.conn.fetchMessageSender(p.m.message_id)
+          } catch {
+            failed = true
+          }
+          if (failed) {
+            // 接口不可达：黑名单无从判定，按默认互通放行，但必须留痕
+            logger.warn(`[warn] sender_lookup_failed sender=${p.userId} msg=${p.m.message_id}`)
+          } else if (!s || s.idType !== 'app_id' || !String(s.id).startsWith('cli_')) {
+            // 接口通了却拿不到 app_id：识别不出是谁，黑名单判不了，宁可拦下
+            unresolved = true
+          } else {
+            senderAppId = s.id
+            botIds.learn(p.userId, senderAppId)
           }
         }
+        const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu.appId === senderAppId) : null
+        if (other) {
+          peers.learn(p.userId, other.id, other.feishu.botName || other.name)
+          peer = { memberId: other.id, appId: senderAppId }
+        } else if (senderAppId) {
+          // 认不出是本机智体的，登记下来供黑名单列表使用，名字从身份缓存里取
+          entry.externalBots.learn(senderAppId, botIds.nameOf(p.userId))
+        }
       }
-      const verdict = decide({ feishu: m.feishu, userId: p.userId, selfOpenId: p.self?.open_id || null, isBot: p.isBot, isGroup: p.isGroup, peer, senderAppId })
-      if (!verdict.allow && verdict.reason !== 'self') {
+      const verdict = decide({ feishu: m.feishu, userId: p.userId, selfOpenId: p.self?.open_id || null, isBot: p.isBot, isGroup: p.isGroup, peer, senderAppId, unresolved })
+      if (verdict.allow) {
+        // 默认互通之后，谁在唤醒它必须看得见
+        if (p.isBot) logger.info(`[allow] ${verdict.reason} app=${senderAppId || '?'} msg=${p.m.message_id}`)
+      } else if (verdict.reason !== 'self') {
         // 每个发送者每种原因只记一次，防止群里刷屏时日志爆量；open_id 抄错是最常见的静默失败，必须看得见
         const k = `${p.userId}|${verdict.reason}`
         if (!entry.logged.has(k)) {
@@ -220,6 +242,12 @@ export function createFeishuHub(ctx, deps = {}) {
         if (!self?.open_id) {
           throw Object.assign(new Error('取不到机器人身份，请检查应用是否启用了「机器人」能力、凭证是否正确'), { code: 'bot_identity_unknown' })
         }
+        if (e.appId !== member.feishu.appId) {
+          // 换绑飞书应用后 open_id 全部失效：同伴表与身份缓存是「我这个视角」的派生数据，整表丢弃
+          e.peers.clear()
+          e.botIds.clear()
+          e.appId = member.feishu.appId
+        }
         const cur = ctx.members.get(id)
         if (cur && (cur.feishu.botOpenId !== self.open_id || (self.name && cur.feishu.botName !== self.name))) {
           ctx.members.update(id, { feishu: { botOpenId: self.open_id, botName: self.name && self.name !== '我' ? self.name : cur.feishu.botName } })
@@ -283,8 +311,11 @@ export function createFeishuHub(ctx, deps = {}) {
         throw new ApiError(502, 'feishu_api_error', `读取群成员失败：${err.message}`, { feishuCode: err.feishuCode })
       }
       if (!users) throw new ApiError(404, 'chat_not_found', '机器人不在这个群里，或群已解散')
-      // 用户与机器人分成两桶：用户按 open_id 进白名单，机器人按 app_id 归到外部机器人设置里
-      const known = new Map(e.externalBots.list().map((b) => [b.appId, b.name]))
+      // 用户与智体分成两桶：用户按 open_id 进名单，智体按 app_id 进黑名单
+      for (const b of bots || []) {
+        // 这里是唯一拿得到「智体名字」的地方，顺手记进身份缓存，黑名单列表才认得出人
+        if (b.openId && b.name) e.botIds.rememberName(b.openId, b.name)
+      }
       return {
         users: users.map((m) => ({ openId: m.openId, name: m.name, avatar: m.avatar || null })),
         bots: (bots || []).map((b) => ({
@@ -292,21 +323,30 @@ export function createFeishuHub(ctx, deps = {}) {
           name: b.name,
           avatar: b.avatar || null,
           // 群机器人列表接口只给该应用视角下的 open_id 与名字，app_id 要等它发过言才知道
-          appId: [...known.entries()].find(([, n]) => n && n === b.name)?.[0] || null,
+          appId: e.botIds.appIdOf(b.openId) || null,
         })),
       }
     },
 
-    listExternalBots(id) {
+    /** 黑名单候选：本机智体 + 认到的外部智体，按 app_id 去重，本机来源优先（名字更准） */
+    botCandidates(id) {
       const e = entries.get(id)
-      if (!e) return []
-      return e.externalBots.list()
+      const out = new Map()
+      for (const m of ctx.members.list()) {
+        if (m.id === id || !m.feishu.appId) continue
+        out.set(m.feishu.appId, { appId: m.feishu.appId, name: m.feishu.botName || m.name, source: 'member', memberId: m.id })
+      }
+      for (const b of e?.externalBots.list() || []) {
+        if (out.has(b.appId)) continue
+        out.set(b.appId, { appId: b.appId, name: b.name || e?.botIds.nameOfApp(b.appId) || '', source: 'external' })
+      }
+      return [...out.values()]
     },
 
     /** 测试与诊断用：取成员当前的连接对象 */
     inspect(id) {
       const e = entries.get(id)
-      return e ? { conn: e.conn, peers: e.peers } : null
+      return e ? { conn: e.conn, peers: e.peers, botIds: e.botIds } : null
     },
   }
   return hub

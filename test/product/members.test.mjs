@@ -28,7 +28,7 @@ test('创建成员：落盘 member.json、建沙盒目录与会话目录，默�
     assert.equal(m.id, 'alice')
     assert.equal(m.enabled, true)
     assert.deepEqual(m.feishu.access, { mode: 'owner', allowFrom: [] }, '默认仅创建者本人')
-    assert.deepEqual(m.feishu.bots, { scope: 'same-chat', allowAppIds: [] }, '智体之间默认同群互通')
+    assert.deepEqual(m.feishu.bots, { enabled: true, blockedAppIds: [] }, '智体之间默认同群互通')
     assert.equal(m.github.mode, 'off')
     assert.deepEqual(m.toolAccounts, [])
     const l = r.layout
@@ -93,13 +93,13 @@ test('update 使用 JSON Merge Patch：嵌套合并、数组整体替换、id/cr
   try {
     const r = reg(t)
     const m0 = r.create(input())
-    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', agent: { model: 'opus' }, feishu: { access: { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] }, bots: { scope: 'block' } } })
+    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', agent: { model: 'opus' }, feishu: { access: { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] }, bots: { enabled: false } } })
     assert.equal(m1.id, 'alice')
     assert.equal(m1.createdAt, m0.createdAt)
     assert.equal(m1.agent.model, 'opus')
     assert.equal(m1.agent.registryId, 'claude-acp')
     assert.deepEqual(m1.feishu.access, { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] })
-    assert.equal(m1.feishu.bots.scope, 'block')
+    assert.equal(m1.feishu.bots.enabled, false)
     // 非 custom 档不保留名单，避免切回自定义时冒出旧名单
     const m3 = r.update('alice', { feishu: { access: { mode: 'chat' } } })
     assert.deepEqual(m3.feishu.access, { mode: 'chat', allowFrom: [] })

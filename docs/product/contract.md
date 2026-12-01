@@ -97,9 +97,9 @@
       "mode": "owner",                 // "owner" 仅创建者 | "custom" 自定义名单 | "chat" 群内所有人 | "all" 所有人
       "allowFrom": ["ou_xxx"]          // 仅 custom 生效，open_id 数组
     },
-    "bots": {                          // 哪些「智体」能派活给这个智体
-      "scope": "same-chat",            // same-chat 同群 | same-machine 仅本机 | listed 仅名单 | block 都不响应
-      "allowAppIds": ["cli_xxx"]       // 仅 listed 生效，app_id 数组
+    "bots": {                          // 哪些智体（飞书应用）能派活给这个智体
+      "enabled": true,                 // 同群互通总开关，默认开
+      "blockedAppIds": ["cli_xxx"]     // 不响应的 app_id；只有发过言、被认出过的才挡得住
     }
   },
   "github": {
@@ -228,7 +228,7 @@
 | POST | `/api/feishu/lark-cli/ensure` | T3 | session | 检查并准备 lark-cli |
 | GET | `/api/members/:id/chats` | T3 | session | 智体所在的群 |
 | GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群智体（用户与智体分桶） |
-| GET | `/api/members/:id/external-bots` | T3 | session | 已识别到的外部智体（按 app_id） |
+| GET | `/api/members/:id/bot-candidates` | T3 | session | 黑名单候选：本机智体与已识别的外部智体 |
 | GET | `/api/members/:id/invite` | T3 | session | 把智体拉进新群的指引 |
 | GET | `/api/migrate/instances` | T5 | session | 探测旧实例 |
 | POST | `/api/migrate/preview` | T5 | session | 导入预览 |
@@ -442,7 +442,7 @@
 - `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`，一次性，直接 `done`），`result:{ok, missingScopes, missingEvents, missingOptionalScopes, indeterminate, copyText, consoleUrl}`。
 - `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null}]}`；智体必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。
 - `GET /api/members/:id/chats/:chatId/members` → `{users:[{openId, name, avatar|null}], bots:[{openId, name, avatar|null, appId}]}`，两个桶来自飞书两个不同接口（`/members` 只返回用户，`/members/bots` 只返回智体）。不在该群 404 `chat_not_found`。智体条目里的 `openId` 是**本应用视角**下的 open_id，`appId` 只有在消息里认出来过才有值；`avatar` 恒为 null。
-- `GET /api/members/:id/external-bots` → `{bots:[{appId, name, at}]}`，本智体从群消息里识别到的、不属于本守护进程的智体，按最近识别时间倒序。智体未运行时返回空数组。
+- `GET /api/members/:id/bot-candidates` → `{bots:[{appId, name, source, memberId?}]}`，`source` 为 `member`（本机智体，带 `memberId`）或 `external`（从群消息里认到的外部智体）。按 `appId` 去重，本机来源优先。智体未运行时只剩本机来源。
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与智体私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入智体」的链接，`qr` 恒为 null。智体不必在运行。
 
 ### 5.9 T5 端点（迁移）
@@ -597,11 +597,13 @@
 **闸门规则**（hub 内，每条消息现读 `ctx.members.get(id)`，热生效）：
 1. 群消息必须 @ 的是本智体（按 `botOpenId` 精确比对）；私聊不需要 @。
 2. 用户发送者按 `access.mode` 判：`owner` 仅创建者；`custom` 看 `allowFrom`（空则无人）；`chat` 群里任何人、私聊仅创建者；`all` 任何人。身份键是 open_id。
-3. 智体发送者按 `bots.scope` 判，身份键是 app_id：先查同伴通讯录，查不到就调「查消息」接口取发送者 `id_type=app_id`。四档——`same-chat` 同一个群里被 @ 到就放行（覆盖多台机器上的智体拉进同一个群）、`same-machine` 只放本守护进程里的智体、`listed` 只放 `allowAppIds`、`block` 全拦。智体之间只收群消息，私聊不响应；自己发的消息（回流）不放行。
+3. 智体发送者默认同群互通，身份键是 app_id。次序：自己发的（含卡片回溯）拦 → 私聊拦 → `bots.enabled !== true` 拦（`bot_disabled`）→ `blockedAppIds` 命中拦（`bot_blocked`）→ 放行。身份解析先查 `members/<id>/bot-ids.json` 的 `open_id → app_id`，未命中才调「查消息」接口：接口不可达时按默认互通放行并记 `[warn] sender_lookup_failed`；接口成功但拿不到 `cli_` 开头的 app_id 时视为不可识别，拦下（`sender_unresolved`）。放行时记一行 `[allow]`，默认互通之后必须看得见谁在唤醒它。
    智体在各应用视角下的 open_id 不同，因此白名单只收用户；智体一律按 app_id 识别。
 4. 话题近况采集在闸门之前，没 @ 我的群消息照常进缓冲；重启后首次被 @ 时用接口补一次（每个话题只补一次，自己发的不记）。
 
-**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的智体在本智体眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某智体的 `botName`/`name`；或智体发来的消息经「查消息」接口对上智体 `appId`。认出后落盘。提示词里的「可 @ 的同伴」就是「`bots.scope` 不是 `block`/`listed`、且已认出 open_id」的智体。识别不到本机智体的智体记为**外部智体**，落盘到 `members/<id>/external-bots.json`（`{appId: {name, at}}`），供 `bots.external='listed'` 时勾选。
+**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的智体在本智体眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某智体的 `botName`/`name`；或智体发来的消息经「查消息」接口对上智体 `appId`。认出后落盘。提示词里的「可 @ 的同伴」就是「本智体 `bots.enabled` 为真且已认出 open_id」的智体；开关关掉时名单为空，模型也拿不到这句话。识别不到本机智体的智体记为**外部智体**，落盘到 `members/<id>/external-bots.json`（`{appId: {name, at}}`），名字来自 `bot-ids.json`（群机器人列表是唯一给得出名字的地方）。
+
+**身份缓存**（`members/<id>/bot-ids.json`）：`{ids: {open_id: {appId, name, at}}}`。认不出的智体每来一条消息都要查一次接口，默认互通后会被打爆，所以解析一次就缓存，黑名单与同伴判定都先查它。换绑飞书应用时 `peers.json` 与 `bot-ids.json` 整表丢弃——open_id 是按应用视角给的，换应用即失效。
 
 连接成功后，hub 通过 `ctx.members.update(id, {feishu:{botOpenId, botName}})` 回填智体信息。
 

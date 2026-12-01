@@ -3,8 +3,10 @@
  *
  * 两套身份分开判：
  *  - 用户（真人）：按 access.mode 四档 + 自定义名单，身份键是 open_id；
- *  - 智体（飞书应用）：按 bots.scope，身份键是 app_id。
- *    机器人在不同应用视角下的 open_id 不同，用 open_id 做白名单会随应用漂移。
+ *  - 智体（飞书应用）：默认同群互通，另有一个总开关与一份黑名单，身份键是 app_id。
+ *    同一应用在不同应用视角下的 open_id 不同，用 open_id 做名单会随应用漂移。
+ *    白名单做不了：第三方 app_id 要等它在这个群发过言才解析得出来，名单永远残缺。
+ *    黑名单与可获得的信息同构——见过面才挡得住，没见过面本来也拦不住。
  *
  * 全部是纯判断，成员配置由调用方每次现读，改了立即生效。
  */
@@ -25,26 +27,24 @@ export const USER_POLICY = {
  * @param {boolean} p.isBot
  * @param {boolean} p.isGroup
  * @param {{memberId:string, appId:string}|null} p.peer  发送者若是本守护进程里的另一个成员
- * @param {string} p.senderAppId   机器人发送者的 app_id（用户消息为空）
+ * @param {string} p.senderAppId   智体发送者的 app_id（用户消息为空）
+ * @param {boolean} p.unresolved   查过接口但拿不到 cli_ 开头的 app_id（不可识别）
  * @returns {{allow:boolean, reason:string}}
  */
-export function decide({ feishu, userId, selfOpenId, isBot, isGroup, peer = null, senderAppId = '' }) {
+export function decide({ feishu, userId, selfOpenId, isBot, isGroup, peer = null, senderAppId = '', unresolved = false }) {
   // 自己发出来的消息（含卡片回流）一律不收，与发送者类型无关
   if (selfOpenId && userId === selfOpenId) return { allow: false, reason: 'self' }
 
   if (isBot) {
-    const scope = feishu?.bots?.scope || 'same-chat'
     // 智体之间只走群聊：私聊里的智体对话没有上下文，也容易被误触发
     if (!isGroup) return { allow: false, reason: 'bot_in_private' }
-    if (scope === 'block') return { allow: false, reason: 'bot_blocked' }
-    if (scope === 'same-machine') return peer ? { allow: true, reason: 'peer' } : { allow: false, reason: 'bot_not_local' }
-    if (scope === 'listed') {
-      const appId = senderAppId || ''
-      if (!appId || !(feishu?.bots?.allowAppIds || []).includes(appId)) return { allow: false, reason: 'bot_not_listed' }
-      return { allow: true, reason: 'bot_listed' }
-    }
-    // same-chat：同一个群里被 @ 到的智体都放行，覆盖「多台机器上的智体拉进同一个群」的用法
-    return { allow: true, reason: peer ? 'peer' : 'bot_same_chat' }
+    // 接口查过了却拿不到 app_id：黑名单无从判定，宁可拦下
+    if (unresolved) return { allow: false, reason: 'sender_unresolved' }
+    if (feishu?.bots?.enabled !== true) return { allow: false, reason: 'bot_disabled' }
+    const blocked = feishu?.bots?.blockedAppIds || []
+    if (senderAppId && blocked.includes(senderAppId)) return { allow: false, reason: 'bot_blocked' }
+    // 默认互通：同一个群里被 @ 到的智体都放行，多台机器上的智体拉进同一个群也能协作
+    return { allow: true, reason: peer ? 'bot_peer' : 'bot_same_chat' }
   }
 
   const mode = feishu?.access?.mode || 'owner'

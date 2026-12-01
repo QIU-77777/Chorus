@@ -45,6 +45,20 @@ export class PeerBook {
     return true
   }
 
+  /** 换绑飞书应用后整表失效 */
+  clear() {
+    if (!this.byId.size) return false
+    this.byId.clear()
+    if (this.file) {
+      try {
+        atomicWriteJson(this.file, { version: 1, peers: {} })
+      } catch {
+        /* 落盘失败不影响收发消息 */
+      }
+    }
+    return true
+  }
+
   /** memberId -> open_id（我视角下的值） */
   idOf(memberId) {
     for (const [id, v] of this.byId) if (v.memberId === memberId) return id

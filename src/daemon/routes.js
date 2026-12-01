@@ -71,7 +71,7 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/feishu/lark-cli/ensure', 'T3'],
     ['GET', '/api/members/:id/chats', 'T3'],
     ['GET', '/api/members/:id/chats/:chatId/members', 'T3'],
-    ['GET', '/api/members/:id/external-bots', 'T3'],
+    ['GET', '/api/members/:id/bot-candidates', 'T3'],
     ['GET', '/api/members/:id/invite', 'T3'],
     // —— 迁移 ——
     ['GET', '/api/migrate/instances', 'T5'],

@@ -77,7 +77,8 @@ export function planMember({ name, configDir, config, state, memberId, homeDir =
     : { mode: 'chat', allowFrom: [] }
   // 智体之间默认同群互通：旧版没有这个概念，导入后保持与旧版接近的松散可达性，
   // 并把旧 listen 名单里认得出来的 app_id 一并收进名单档（多数情况为空）
-  const bots = { scope: 'same-chat', allowAppIds: [] }
+  // 导入的旧实例一律按默认互通进来：旧版没有这个概念，收紧会让人以为导入坏了
+  const bots = { enabled: true, blockedAppIds: [] }
   if (!allowlist.length) warnings.push('旧配置的白名单为空（对所有人开放），导入后按「群内所有人」处理，可在成员详情里收窄')
   if (allowlist.some((x) => !x.startsWith('ou_'))) warnings.push('白名单里有不是 open_id 的条目（如 user_id），可能无法匹配，请在成员详情里重新选择人员')
   if (f.requireMention === false) warnings.push('旧配置允许群里不 @ 机器人也响应，新版群聊需要 @ 机器人')

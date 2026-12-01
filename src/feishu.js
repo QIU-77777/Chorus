@@ -593,6 +593,9 @@ export class FeishuTransport {
       .filter(([id, name]) => id && id !== self?.open_id && name !== self?.name)
       .map(([id, name]) => `${name || '?'}=${id}`)
       .join(' · ')
+    // 在可@名单之后补一句使用规矩：智体之间靠 mention 通信，回一条话不等于
+    // 要 @ 对方；这句话缺了，两边容易互相唤醒到停不下来
+    const peersHint = peers ? (a.peers.hint || '') : ''
     // 变量一次备齐，每个模板自己取所需：实例覆盖了某个模板时，不会因为
     // 「代码只给那一版传了变量」而渲染出空占位符
     const vars = {
@@ -603,6 +606,7 @@ export class FeishuTransport {
       msg: m.message_id || '',
       self: self?.open_id || '未知',
       peers,
+      peersHint,
       sender,
       senderType: isBot ? a.senderType.bot : a.senderType.user,
       when: new Date(Number(m.create_time) || Date.now()).toLocaleString('zh-CN', { hour12: false }),
@@ -634,13 +638,14 @@ export class FeishuTransport {
       : render(a.ids.private, vars)
     // 私聊里没有群可 @，同伴行是死信息，不拼
     const peersLine = isGroup && peers ? render(a.peers.list, vars) : a.peers.empty || ''
+    const peersRule = isGroup && peers ? (a.peers.hint || '') : ''
     // 身份行：告诉模型「你是谁」。两个后端都注入了本实例凭证，只是注入点
     // 不同（pi 起子进程时、opencode 起 serve 时），文案按后端选一句；
     // opencode 那句额外提醒「serve 若不是由桥接脚本启动则未注入」。
     // 修的就是「Lil_P 的代理发出的问候以 Lil_O 的应用到达群里」那次事故
     const identity = this.identityLine(self)
 
-    return [origin, ids, identity, peersLine, always].filter(Boolean).join('\n')
+    return [origin, ids, identity, peersLine, peersRule, always].filter(Boolean).join('\n')
   }
 
   /**

@@ -33,7 +33,7 @@ const TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
 const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 const bad = (field, message) => new ApiError(400, 'invalid_member', message, { field })
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+export const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const str = (v) => (typeof v === 'string' ? v.trim() : '')
 
 export function isReservedEnvKey(key) {
@@ -95,34 +95,52 @@ export function normalizeAccess(f, ownerOpenId) {
 /**
  * 其他智体能不能派活给这个智体。
  *
- * scope 四档。智体按 app_id 识别：同一台机器上的智体在成员表里，能直接对出来；
- * 其他机器上的智体只能从群消息里认出来，无法事先登记，所以「同群的智体」是一个
- * 显式的放宽档（同一个群里被 @ 到就响应），适合把多台机器上的智体拉进同一个群的用法。
+ * 默认同群互通：同一个群里被 @ 到就响应。一个总开关负责全面关闭，一份黑名单
+ * 负责按 app_id 挡住具体几个。智体按 app_id 识别——同一台机器上的智体在成员表里
+ * 能直接对出来，其他机器上的只能从群消息里认出来，白名单无法事先登记。
  *
- * @returns {{scope:'same-chat'|'same-machine'|'listed'|'block', allowAppIds:string[]}}
+ * @param {object} f                 member.feishu
+ * @param {{patchHasBots?:boolean}} [o] 本次提交是否真的带了 bots，决定 legacyScope 去留
+ * @returns {{enabled:boolean, blockedAppIds:string[], legacyScope?:string}}
  */
-export function normalizeBots(f) {
-  const raw = f.bots ?? null
+export function normalizeBots(f, { patchHasBots = false } = {}) {
+  const raw = f?.bots ?? null
   if (raw !== null && !isPlainObject(raw)) throw bad('feishu.bots', 'feishu.bots 必须是对象')
-  let scope = raw?.scope
-  if (scope === undefined) {
-    // 旧字段换算：members=allow 视为本机智体；external=allow 放宽到同群；external=listed 归一为名单
-    const members = raw?.members
-    const external = raw?.external
-    if (members === undefined && external === undefined) scope = 'same-chat'
-    else scope = external === 'listed' ? 'listed' : external === 'allow' ? 'same-chat' : members === 'allow' ? 'same-machine' : 'block'
+  const blocked = raw?.blockedAppIds ?? []
+  if (!Array.isArray(blocked) || blocked.some((x) => typeof x !== 'string' || !x.startsWith('cli_'))) {
+    throw bad('feishu.bots.blockedAppIds', 'blockedAppIds 必须是 cli_ 开头的 app_id 数组')
   }
-  if (!['same-chat', 'same-machine', 'listed', 'block'].includes(scope)) {
-    throw bad('feishu.bots.scope', "scope 只能是 'same-chat' | 'same-machine' | 'listed' | 'block'")
+  const out = {
+    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : legacyEnabled(raw),
+    blockedAppIds: [...new Set(blocked)],
   }
-  const allowAppIds = raw?.allowAppIds ?? []
-  if (!Array.isArray(allowAppIds) || allowAppIds.some((x) => typeof x !== 'string' || !x.startsWith('cli_'))) {
-    throw bad('feishu.bots.allowAppIds', 'allowAppIds 必须是 cli_ 开头的 app_id 数组')
-  }
-  return { scope, allowAppIds: scope === 'listed' ? [...new Set(allowAppIds)] : [] }
+  // 旧值换算成新值后，行为可能变了，要在页面说一次。用户真正动过 bots 就丢掉这个标记
+  const legacy = legacyScopeOf(raw) || raw?.legacyScope || null
+  if (legacy && !patchHasBots) out.legacyScope = legacy
+  return out
 }
 
-export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString() } = {}) {
+/** 旧配置该不该互通：只有确实表达过「允许」的才为 true */
+function legacyEnabled(raw) {
+  if (!raw) return true
+  const scope = raw.scope
+  if (scope === 'same-chat' || scope === 'same-machine') return true
+  if (scope === 'block' || scope === 'listed') return false
+  return raw.external === 'allow' || raw.members === 'allow'
+}
+
+/** 行为与默认值不同的旧档位，需要在页面说明一次 */
+function legacyScopeOf(raw) {
+  const scope = raw?.scope
+  if (scope === 'same-machine' || scope === 'listed') return scope
+  if (scope === undefined && raw?.external !== undefined) {
+    if (raw.external === 'listed') return 'listed'
+    if (raw.external !== 'allow' && raw.members === 'allow') return 'same-machine'
+  }
+  return null
+}
+
+export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString(), patchHasBots = false } = {}) {
   if (!isPlainObject(input)) throw bad('', '成员必须是 JSON 对象')
   const mid = id || input.id
   if (!MEMBER_ID_RE.test(mid || '')) throw bad('id', 'id 只能包含小写字母、数字和连字符，最长 32 位')

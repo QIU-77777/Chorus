@@ -296,14 +296,14 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.getByTestId('people').getByText('王越').waitFor()
   assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.access.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
 
-  // 派活范围（智体）：四档范围，选「名单里的智体」时列出已识别到的智体
-  await page.getByTestId('bots-scope').selectOption('block')
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.scope === 'block')
-  await page.getByTestId('bots-scope').selectOption('listed')
+  // 智体之间：默认互通，关掉即全部不响应；不响应的智体从已识别列表里勾
+  await page.getByTestId('bots-enabled').uncheck()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === false)
+  await page.getByTestId('bots-enabled').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === true)
   await page.getByTestId('ext-bots').getByText('值班助手').waitFor()
   await page.getByTestId('ext-bots').getByText('值班助手').click()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.allowAppIds.includes('cli_ext_ops'))
-  await page.getByTestId('bots-scope').selectOption('same-chat')
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.blockedAppIds.includes('cli_ext_ops'))
   // 切到「群内所有人」后名单不再展示，也不再保留
   await page.getByTestId('access-mode-chat').click()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'chat')

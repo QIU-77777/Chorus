@@ -284,7 +284,7 @@ class OcbAccess extends Panel {
   }
   async loadExternalBots() {
     try {
-      const { bots } = await api.externalBots(this.memberId)
+      const { bots } = await api.botCandidates(this.memberId)
       this.setState({ ext: bots || [] })
     } catch {
       // 成员没在运行时没有已识别列表，不影响其他设置
@@ -292,6 +292,10 @@ class OcbAccess extends Panel {
   }
   nameOf(id) {
     return this.state.names[id] || `${t.access.unknownPerson} ${shortId(id)}`
+  }
+  /** 当前不响应的智体：处理事件时现读，避免与刚保存的配置错开 */
+  blocked() {
+    return this.m.feishu.bots?.blockedAppIds || []
   }
   async savePeople(list) {
     const access = this.m.feishu.access || { mode: 'custom', allowFrom: [] }
@@ -350,7 +354,7 @@ class OcbAccess extends Panel {
   render() {
     const m = this.m
     const access = m.feishu.access || { mode: 'owner', allowFrom: [] }
-    const bots = m.feishu.bots || { scope: 'same-chat', allowAppIds: [] }
+    const bots = m.feishu.bots || { enabled: true, blockedAppIds: [] }
     const list = access.allowFrom || []
     const only = list.length <= 1
     const pm = { mode: m.permissions?.mode || 'ask', autoAllowKinds: m.permissions?.autoAllowKinds || [] }
@@ -371,18 +375,14 @@ class OcbAccess extends Panel {
       </section>
       <section class="section" data-testid="bots-section">
         <div class="section-head"><h2>${t.access.bots}</h2>${hint(t.access.botsHint)}</div>
-        <div class="row"><div class="grow row"><strong>${t.access.botsScope}</strong><span class="muted">${t.access.scopeHints[bots.scope] || ''}</span></div>
-          <select class="input" style="width:auto" data-act="bots-scope" data-testid="bots-scope" ${disabled}>
-            ${['same-chat', 'same-machine', 'listed', 'block'].map((k) => html`<option value="${k}" ${bots.scope === k ? 'selected' : ''}>${t.access.scopes[k]}</option>`)}
-          </select></div>
-        ${bots.scope === 'listed'
-          ? html`<div class="stack-sm" style="margin-top:14px" data-testid="ext-bots">
-              <div class="muted">${t.access.listTitle}</div>
-              ${this.state.ext.length
-                ? html`<div class="check-list">${this.state.ext.map((b) => html`<label><span class="grow">${b.name || b.appId}<span class="muted"> ${b.appId}</span></span><input type="checkbox" data-act="ext-bot" data-id="${b.appId}" ${(bots.allowAppIds || []).includes(b.appId) ? 'checked' : ''} ${disabled}></label>`)}</div>`
-                : html`<div class="muted">${t.access.extEmpty}</div>`}
-            </div>`
-          : ''}
+        <label class="row"><input type="checkbox" data-act="bots-enabled" data-testid="bots-enabled" ${bots.enabled !== false ? 'checked' : ''} ${disabled}> ${t.access.botsEnabled}<span class="muted">${t.access.botsEnabledHint}</span></label>
+        ${bots.legacyScope ? html`<div class="banner banner-warn" style="margin-top:12px" data-testid="bots-legacy"><span class="grow">${t.access.botsLegacy[bots.legacyScope] || ''}</span></div>` : ''}
+        <div class="stack-sm" style="margin-top:14px" data-testid="ext-bots">
+          <div class="row"><strong class="grow">${t.access.listTitle}</strong><span class="muted">${t.access.listNote}</span></div>
+          ${this.state.ext.length
+            ? html`<div class="check-list">${this.state.ext.map((b) => html`<label><span class="grow">${b.name || t.access.unknownBot}${b.appId ? html`<span class="muted"> ${b.appId}</span>` : ''}</span><input type="checkbox" data-act="ext-bot" data-id="${b.appId}" ${(bots.blockedAppIds || []).includes(b.appId) ? 'checked' : ''} ${disabled}></label>`)}</div>`
+            : html`<div class="muted">${t.access.extEmpty}</div>`}
+        </div>
       </section>
       <section class="section" data-testid="permission-section">
         <div class="section-head"><h2>${t.access.permission}</h2>${hint(t.access.permissionHint)}</div>
@@ -403,13 +403,12 @@ class OcbAccess extends Panel {
         const access = this.m.feishu.access || { mode: 'owner', allowFrom: [] }
         return this.saveFeishu({ access: { ...access, mode: e.target.value } })
       }
-      if (act === 'bots-scope') return this.saveFeishu({ bots: { ...(this.m.feishu.bots ?? {}), scope: e.target.value } })
+      if (act === 'bots-enabled') return this.saveFeishu({ bots: { enabled: e.target.checked, blockedAppIds: this.blocked() } })
       if (act === 'ext-bot') {
-        const cur = this.m.feishu.bots || { scope: 'listed', allowAppIds: [] }
-        const set = new Set(cur.allowAppIds || [])
+        const set = new Set(this.blocked())
         if (e.target.checked) set.add(e.target.dataset.id)
         else set.delete(e.target.dataset.id)
-        return this.saveFeishu({ bots: { ...cur, allowAppIds: [...set] } })
+        return this.saveFeishu({ bots: { enabled: this.m.feishu.bots?.enabled !== false, blockedAppIds: [...set] } })
       }
     })
   }

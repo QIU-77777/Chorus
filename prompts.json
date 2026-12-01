@@ -5,6 +5,7 @@
         "<profile>",
         "**你的身份**：{{identity}}",
         "**你的同伴**（可@的open_id）：{{peers}}",
+        "{{peersHint}}",
         "**行为准则**：\n{{rules}}",
         "</profile>"
       ],
@@ -60,7 +61,8 @@
     },
     "peers": {
       "list": "可@的 id · {{peers}}",
-      "empty": ""
+      "empty": "",
+      "hint": "**与同伴说话的规矩**：只有确实需要另一个智体做事时才 @ 它；回复、同步进度、确认收到都不要 @。少 @ 一次就少唤醒一轮。"
     },
     "sender": {
       "named": "{{name}} · {{id}}",

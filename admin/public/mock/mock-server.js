@@ -69,7 +69,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         id: 'atlas',
         name: 'Atlas',
         agent: { registryId: 'claude-acp', model: 'claude-sonnet-4', cwd: `${HOME}/projects/web-app`, extraArgs: [] },
-        feishu: { appId: 'cli_a1b2c3d4', domain: 'feishu', appSecretRef: 'secret://atlas/feishu.appSecret', botOpenId: 'ou_bot_atlas', botName: 'Atlas', ownerOpenId: 'ou_me', access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] }, bots: { scope: 'same-chat', allowAppIds: [] } },
+        feishu: { appId: 'cli_a1b2c3d4', domain: 'feishu', appSecretRef: 'secret://atlas/feishu.appSecret', botOpenId: 'ou_bot_atlas', botName: 'Atlas', ownerOpenId: 'ou_me', access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] }, bots: { enabled: true, blockedAppIds: [] } },
         github: { mode: 'app', gitName: 'atlas', gitEmail: null, app: { appId: '98123', slug: 'atlas-bot', botLogin: 'atlas-bot[bot]', installationId: '5512', privateKeyRef: 'secret://atlas/github.privateKey', clientSecretRef: null, webhookSecretRef: null }, pat: null },
         toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://atlas/tool.npm' }],
       },
@@ -80,7 +80,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         id: 'nova',
         name: 'Nova',
         agent: { registryId: 'codex-acp', model: null, cwd: `${HOME}/projects/api-server`, extraArgs: [] },
-        feishu: { appId: 'cli_e5f6a7b8', domain: 'feishu', appSecretRef: 'secret://nova/feishu.appSecret', botOpenId: 'ou_bot_nova', botName: 'Nova', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { scope: 'same-chat', allowAppIds: [] } },
+        feishu: { appId: 'cli_e5f6a7b8', domain: 'feishu', appSecretRef: 'secret://nova/feishu.appSecret', botOpenId: 'ou_bot_nova', botName: 'Nova', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
         github: { mode: 'pat', gitName: null, gitEmail: null, app: null, pat: { tokenRef: 'secret://nova/github.pat', login: 'demo-user' } },
       },
       'error',
@@ -90,7 +90,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       id: 'pixel',
       name: 'Pixel',
       agent: { registryId: 'pi-acp', model: null, cwd: `${HOME}/notes`, extraArgs: [] },
-      feishu: { appId: 'cli_c9d0e1f2', domain: 'feishu', appSecretRef: 'secret://pixel/feishu.appSecret', botOpenId: 'ou_bot_pixel', botName: 'Pixel', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { scope: 'same-chat', allowAppIds: [] } },
+      feishu: { appId: 'cli_c9d0e1f2', domain: 'feishu', appSecretRef: 'secret://pixel/feishu.appSecret', botOpenId: 'ou_bot_pixel', botName: 'Pixel', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
       github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     })
   }
@@ -102,7 +102,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       name: 'Legacy',
       enabled: false,
       agent: { registryId: 'unmapped', model: null, cwd: HOME, extraArgs: [] },
-      feishu: { appId: 'cli_legacy', domain: 'feishu', appSecretRef: 'secret://legacy/feishu.appSecret', botOpenId: null, botName: 'Legacy', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { scope: 'same-chat', allowAppIds: [] } },
+      feishu: { appId: 'cli_legacy', domain: 'feishu', appSecretRef: 'secret://legacy/feishu.appSecret', botOpenId: null, botName: 'Legacy', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
       github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     })
   }
@@ -279,7 +279,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const id = (body.id || body.name || 'member').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `member-${rid().slice(0, 4)}`
       if (members.has(id)) return err(409, 'member_exists', '成员 id 已存在')
       if (!body.name) return err(400, 'invalid_member', '名称必填', { field: 'name' })
-      addMember({ id, name: body.name, agent: { model: null, extraArgs: [], ...body.agent }, feishu: { ownerOpenId: body.feishu?.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { scope: 'same-chat', allowAppIds: [] }, ...body.feishu }, github: body.github || { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, toolAccounts: body.toolAccounts || [] })
+      addMember({ id, name: body.name, agent: { model: null, extraArgs: [], ...body.agent }, feishu: { ownerOpenId: body.feishu?.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] }, ...body.feishu }, github: body.github || { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, toolAccounts: body.toolAccounts || [] })
       emit('member.created', { id })
       if (body.start !== false) memberStart(id)
       return ok(view(id), 201)
@@ -361,8 +361,15 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       }
     }
 
-    if ((m = path.match(/^\/api\/members\/([^/]+)\/external-bots$/))) {
-      return members.has(m[1]) ? ok({ bots: externalBots }) : err(404, 'member_not_found', '成员不存在')
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/bot-candidates$/))) {
+      const me = members.get(m[1])
+      if (!me) return err(404, 'member_not_found', '智体不存在')
+      const cands = [...members.values()]
+        .filter((x) => x.id !== me.id && x.feishu?.appId)
+        .map((x) => ({ appId: x.feishu.appId, name: x.feishu.botName || x.name, source: 'member', memberId: x.id }))
+      const known = new Set(cands.map((c) => c.appId))
+      for (const b of externalBots) if (!known.has(b.appId)) cands.push({ appId: b.appId, name: b.name, source: 'external' })
+      return ok({ bots: cands })
     }
     if (path === '/api/agents') return ok({ agents, scannedAt: iso(-30e3), registryFetchedAt: iso(-3600e3) })
     if (path === '/api/agents/scan') {
