@@ -53,7 +53,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       updatedAt: iso(-3600e3),
       enabled: state === 'running',
       toolAccounts: [],
-      permissions: { mode: 'auto', askKinds: ['execute'] },
+      permissions: { askKinds: [] },
       importedFrom: null,
       ...m,
     }

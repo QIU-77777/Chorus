@@ -303,10 +303,9 @@ const zh = {
     extLearned: '已识别',
     unknownPerson: '未命名的用户',
     permission: '权限请求',
-    permissionHint: '本地 agent 要执行操作时会申请权限。默认全部放行；勾中的操作会在群里发卡片，等人点了才继续。只读与搜索不列出来，它们没有破坏性',
-    permissionAuto: '自动放行，勾选的操作需要确认',
-    permissionAsk: '每次操作都确认',
-    kinds: { execute: '执行命令', edit: '编辑文件', delete: '删除文件', move: '移动文件', fetch: '访问网页', other: '其他未知操作' },
+    permissionHint: '本地 agent 要执行操作时会申请权限。默认全部放行，勾中的操作才会在群里发卡片，等人点了才继续',
+    permissionList: '需要确认的操作',
+    permissionNote: '类别用 ACP 的 ToolKind，不勾选就是全部放行',
     permissionSaved: '权限设置已保存',
   },
   chats: {

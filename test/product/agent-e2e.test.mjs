@@ -88,8 +88,8 @@ test('端到端：忙时消息排队，/stop 中止当前回合后排队的消�
 test('端到端：权限请求变成卡片，点按钮后回传给智能体；拒绝同理', async () => {
   const s = await setup()
   try {
-    // 默认全部放行，这条用例专门验卡片，先切到逐次确认
-    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { mode: 'ask' } })
+    // 默认全部放行，这条用例专门验卡片，先把 edit 勾成需要确认
+    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: ['edit'] } })
     await s.say('perm 请求')
     const permCard = await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')), { what: '权限卡片' })
     const txt = cardText(permCard.card)
@@ -114,11 +114,11 @@ test('端到端：权限请求变成卡片，点按钮后回传给智能体；�
   } finally { await s.d.close() }
 })
 
-test('端到端：权限默认全部放行；勾中的高风险类别发卡片；改回逐次确认热生效', async () => {
+test('端到端：权限默认全部放行；勾中的类别发卡片；改回全放行热生效', async () => {
   const s = await setup()
   try {
     // 假智能体的权限请求类别是 edit
-    const patch = await s.d.api('PATCH', '/api/members/fakebot', { permissions: { mode: 'auto', askKinds: [] } })
+    const patch = await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: [] } })
     assert.equal(patch.status, 200, patch.text)
     assert.equal(patch.json.restartRequired, false, '权限模式热生效')
     await s.say('perm 自动')
@@ -133,8 +133,8 @@ test('端到端：权限默认全部放行；勾中的高风险类别发卡片�
     await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')), { what: '勾中的类别发权限卡片' })
     await s.say('/stop')
 
-    // 逐次确认模式：一切操作都发卡片
-    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { mode: 'ask' } })
+    // 全部类别都要确认：同样的请求重新开始发卡片
+    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other'] } })
     const before = s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length
     await s.say('perm 回到确认')
     await waitFor(() => s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length > before, { what: 'ask 模式发卡片' })

@@ -113,9 +113,8 @@
   "toolAccounts": [                    // 任意 CLI 凭证，以环境变量注入子进程
     { "name": "npm", "envKey": "NPM_TOKEN", "valueRef": "secret://alice/tool.npm" }
   ],
-  "permissions": {                     // 本地 agent 申请操作权限时桥接如何处理（见下文「权限模式」）
-    "mode": "auto",                    // "auto" 默认全部放行（默认值） | "ask" 每次操作都发卡片
-    "askKinds": ["execute"]            // mode=auto 时生效；勾中的类别发卡片等人点，取值 execute edit delete move fetch other
+  "permissions": {                     // 本地 agent 申请操作权限时桥接如何处理（见下文「权限请求」）
+    "askKinds": []                     // 默认全部放行；勾中的类别发卡片等人点，取值即 ACP 的 ToolKind
   },
   "importedFrom": null                 // 迁移来源：{ name, configDir, at }
 }
@@ -125,7 +124,7 @@
 
 - `toolAccounts[].name`：`^[a-z0-9][a-z0-9-]{0,31}$`，智体内唯一。`envKey`：`^[A-Z_][A-Z0-9_]{0,63}$`，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
-- **权限模式**（`permissions`）：本地 agent 经 ACP `session/request_permission` 申请操作时，`mode:'auto'`（默认）除 `askKinds` 里勾中的类别外，一律自动选「允许一次」并发卡片；`mode:'ask'` 每次操作都发卡片。界面反过来给用户选：默认全部放行，只把高风险类别报到人面前，默认只勾 `execute`。`askKinds` 只能取 `execute edit delete move fetch other`；`read`、`search`、`think` 没有破坏性，不出现在可勾清单里。`kind` 缺失或认不出时按 `other` 处理，与界面上的「其他未知操作」对齐。自动放行只选「允许一次」，不会替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。旧字段 `autoAllowKinds` 只在读盘升级时换算：`askKinds = ASKABLE_KINDS - autoAllowKinds - other`；`PATCH` 里再传旧字段不生效，读的是 `permissions.askKinds`。违规取值 400 `invalid_member`，`field` 为 `permissions.mode` 或 `permissions.askKinds`。
+- **权限请求**（`permissions`）：本地 agent 经 ACP `session/request_permission` 申请操作时，默认全部放行——桥接直接选「允许一次」，不发卡片。`askKinds` 里勾中的类别发卡片等人点。`askKinds` 的取值就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文，不另起中文名。`kind` 缺失或认不出来时按 `other` 处理。自动放行只选「允许一次」，不会替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。读盘升级：旧字段 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other`，旧 `mode:'ask'` 换算成全部勾选；两者都只在读盘时生效，`PATCH` 里不再认。违规取值 400 `invalid_member`，`field` 为 `permissions.askKinds`。
 - 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
 - 热生效字段：`feishu.access`、`feishu.bots`、`permissions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
 

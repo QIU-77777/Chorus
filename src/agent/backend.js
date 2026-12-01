@@ -19,7 +19,7 @@ export class AcpBackend {
   /**
    * @param {{driver:import('./driver.js').AgentDriver & {status():any}, sessions:import('./sessions.js').SessionIndex,
    *   defaultDirectory:string, registryId:string, label:string, getModel?:()=>string|null,
-   *   getPermissions?:()=>({mode:string, askKinds:string[]}|null), host?:object, logger?:any}} o
+   *   getPermissions?:()=>({askKinds:string[]}|null), host?:object, logger?:any}} o
    */
   constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, host = null, logger = console }) {
     this.driver = driver
@@ -204,8 +204,7 @@ export class AcpBackend {
         const pm = this.getPermissions?.()
         const once = (d.options || []).find((o) => o.kind === 'allow_once')
         const kind = d.kind || 'other'
-        const ask = (pm?.mode || 'auto') === 'ask' || (pm?.askKinds || []).includes(kind)
-        if (!ask && once) {
+        if (!(pm?.askKinds || []).includes(kind) && once) {
           this.log.info?.(`权限请求按成员设置自动放行（${kind}）：${d.title || d.id}`)
           this.driver.answerPermission(d.id, once.optionId)
           return

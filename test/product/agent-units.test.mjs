@@ -167,8 +167,8 @@ test('AcpBackend：权限决定映射到 ACP 选项；拒绝但无拒绝选项�
   const t = tempHome()
   try {
     // 逐次确认：不自动应答，所有申请都变成卡片
-    const b = new AcpBackend({ driver, sessions: new SessionIndex(join(t.dir, 's')), defaultDirectory: '/tmp', registryId: 'x', label: 'X', getPermissions: () => ({ mode: 'ask', askKinds: [] }) })
-    const ask = (id, kinds) => driver.events.emit('event', { type: 'permission_request', sessionId: 's', data: { id, options: kinds.map((k) => ({ optionId: `o-${k}`, kind: k })) } })
+    const b = new AcpBackend({ driver, sessions: new SessionIndex(join(t.dir, 's')), defaultDirectory: '/tmp', registryId: 'x', label: 'X', getPermissions: () => ({ askKinds: ['execute'] }) })
+    const ask = (id, kinds) => driver.events.emit('event', { type: 'permission_request', sessionId: 's', data: { id, kind: 'execute', options: kinds.map((k) => ({ optionId: `o-${k}`, kind: k })) } })
     b.subscribe(() => {}, () => {})
     ask('p1', ['allow_once', 'allow_always', 'reject_once'])
     await b.replyPermission('s', 'p1', 'always')

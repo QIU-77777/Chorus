@@ -120,7 +120,7 @@ async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, 
     agent: { registryId: 'fake-acp', cwd },
     feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
     toolAccounts: [],
-    permissions: { mode: 'ask' },
+    permissions: { askKinds: ['edit'] },
     start: true,
   }
   for (const [envKey, value] of Object.entries(tools)) body.toolAccounts.push({ name: envKey.toLowerCase().replace(/_/g, '-'), envKey, valueRef: await stage(`tool.${envKey.toLowerCase().replace(/_/g, '-')}`, value) })

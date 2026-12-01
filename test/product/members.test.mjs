@@ -192,25 +192,26 @@ test('HTTP：启动失败记录 error 状态并返回业务错误码（智能体
   } finally { await h.close() }
 })
 
-test('权限模式：默认全部放行、只把执行命令交给人工确认；校验类别；合并补丁', async () => {
+test('权限请求：默认全部放行，勾中的类别才要确认；校验类别；合并补丁', async () => {
   const h = await startTestDaemon()
   try {
     const cwd = h.mkdir('work')
     const staged = await h.api('POST', '/api/secrets/stage', { key: 's', value: 'v' })
     const base = memberInput(cwd, { feishu: { appId: 'c', appSecretRef: staged.json.ref } })
-    const bad = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'yolo' }, start: false })
+    const bad = await h.api('POST', '/api/members', { ...base, permissions: { askKinds: ['yolo'] }, start: false })
     assert.equal(bad.status, 400)
-    assert.equal(bad.json.field, 'permissions.mode')
-    const bad2 = await h.api('POST', '/api/members', { ...base, permissions: { mode: 'auto', askKinds: ['read'] }, start: false })
-    assert.equal(bad2.status, 400, '只读类不需要确认，不在可勾清单里')
+    assert.equal(bad.json.field, 'permissions.askKinds')
+    const bad2 = await h.api('POST', '/api/members', { ...base, permissions: { askKinds: 'execute' }, start: false })
+    assert.equal(bad2.status, 400, '必须是数组')
     assert.equal(bad2.json.field, 'permissions.askKinds')
     const c = await h.api('POST', '/api/members', { ...base, start: false })
     assert.equal(c.status, 201, c.text)
-    assert.deepEqual(c.json.permissions, { mode: 'auto', askKinds: ['execute'] })
-    const p = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'auto', askKinds: ['edit', 'edit', 'fetch'] } })
-    assert.deepEqual(p.json.permissions, { mode: 'auto', askKinds: ['edit', 'fetch'] }, '去重且按固定顺序')
+    assert.deepEqual(c.json.permissions, { askKinds: [] })
+    const p = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { askKinds: ['edit', 'edit', 'fetch'] } })
+    assert.deepEqual(p.json.permissions, { askKinds: ['edit', 'fetch'] }, '去重且按固定顺序')
+    // 旧字段 mode 只在读盘升级时换算，PATCH 里不再生效
     const q = await h.api('PATCH', `/api/members/${c.json.id}`, { permissions: { mode: 'ask' } })
-    assert.deepEqual(q.json.permissions, { mode: 'ask', askKinds: ['edit', 'fetch'] }, '只改模式时保留清单')
+    assert.deepEqual(q.json.permissions, { askKinds: ['edit', 'fetch'] })
   } finally { await h.close() }
 })
 

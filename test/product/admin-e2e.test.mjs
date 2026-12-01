@@ -381,24 +381,21 @@ test('模拟层：设置页、开机自启、旧版配置导入', skip, async ()
   await page.ctx.close()
 })
 
-test('模拟层：权限模式——默认全部放行，只把勾中的高风险操作发卡片', skip, async () => {
+test('模拟层：权限请求——默认全部放行，勾中的 ACP 类别才发卡片', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('1', '#/m/atlas/access'))
   await page.getByTestId('permission-section').waitFor()
-  // 默认全部放行，只把「执行命令」交给人工确认
-  assert.equal(await page.getByTestId('perm-auto').isChecked(), true)
-  assert.equal(await page.getByTestId('perm-kind-execute').isChecked(), true)
-  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').permissions.askKinds), ['execute'])
-  await page.getByTestId('perm-kind-delete').check()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.askKinds.includes('delete'))
+  // 默认全放行
+  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').permissions.askKinds), [])
+  await page.getByTestId('perm-kind-execute').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.askKinds.includes('execute'))
+  await page.getByTestId('perm-kind-edit').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.askKinds.includes('edit'))
   await page.getByTestId('perm-kind-execute').uncheck()
   await page.waitForFunction(() => !window.__ocbMock.members.get('atlas').permissions.askKinds.includes('execute'))
-  // 切到每次确认后，类别不可勾选
-  await page.getByTestId('perm-ask').check()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.mode === 'ask')
-  assert.equal(await page.getByTestId('perm-kind-delete').isDisabled(), true, '每次确认模式下类别不可勾选')
-  await page.getByTestId('perm-auto').check()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.mode === 'auto')
+  // 类别名直接用 ACP 的 ToolKind
+  assert.equal(await page.getByTestId('perm-kind-switch_mode').getAttribute('value'), 'switch_mode')
+  assert.equal(await page.locator('[data-testid="perm-kind-switch_mode"]').locator('xpath=..').innerText(), 'switch_mode')
   // 热生效：不出现「需要重启」
   assert.equal(await page.getByText('改动需要重启智体后生效').isVisible(), false)
   await shot(page, '28-member-permissions')

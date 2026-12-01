@@ -249,9 +249,8 @@ define('ocb-member-directory', OcbDirectory)
 
 // 权限 -------------------------------------------------------------------
 
-/** 会发卡片等人点的高风险类别（契约 §3.2「权限模式」）；只读与搜索默认放行，不列出来 */
-const ASK_KINDS = ['execute', 'edit', 'delete', 'move', 'fetch', 'other']
-const DEFAULT_ASK_KINDS = ['execute']
+/** 类别直接用 ACP 的 ToolKind 取值，界面上照原样显示 */
+const TOOL_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
 
 class OcbAccess extends Panel {
   sig() {
@@ -318,18 +317,12 @@ class OcbAccess extends Panel {
     this.setState({ busy: false })
     this.update()
   }
-  /** 权限模式与需要确认的类别：热生效，保存后立即用于下一次权限申请 */
+  /** 需要确认的类别：热生效，保存后立即用于下一次权限申请 */
   async savePermissions(target) {
-    const cur = this.m.permissions || { mode: 'auto', askKinds: DEFAULT_ASK_KINDS }
-    let next
-    if (target.dataset.act === 'perm-mode') {
-      next = { mode: target.value, askKinds: cur.askKinds ?? DEFAULT_ASK_KINDS }
-    } else {
-      const set = new Set(cur.askKinds || [])
-      if (target.checked) set.add(target.value)
-      else set.delete(target.value)
-      next = { mode: 'auto', askKinds: ASK_KINDS.filter((k) => set.has(k)) }
-    }
+    const set = new Set(this.m.permissions?.askKinds || [])
+    if (target.checked) set.add(target.value)
+    else set.delete(target.value)
+    const next = { askKinds: TOOL_KINDS.filter((k) => set.has(k)) }
     this.setState({ busy: true })
     try {
       await savePatch(this, this.memberId, { permissions: next }, t.access.permissionSaved)
@@ -356,7 +349,7 @@ class OcbAccess extends Panel {
     const bots = m.feishu.bots || { enabled: true, blockedAppIds: [] }
     const list = access.allowFrom || []
     const only = list.length <= 1
-    const pm = { mode: m.permissions?.mode || 'auto', askKinds: m.permissions?.askKinds || DEFAULT_ASK_KINDS }
+    const askKinds = m.permissions?.askKinds || []
     const disabled = this.state.busy ? 'disabled' : ''
     return html`<div class="card">
       <section class="section" data-testid="access-section">
@@ -385,11 +378,8 @@ class OcbAccess extends Panel {
       </section>
       <section class="section" data-testid="permission-section">
         <div class="section-head"><h2>${t.access.permission}</h2>${hint(t.access.permissionHint)}</div>
-        <div class="stack-sm">
-          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="auto" data-testid="perm-auto" ${pm.mode === 'auto' ? 'checked' : ''} ${disabled}> ${t.access.permissionAuto}</label>
-          <div class="chips" style="margin-left:24px">${ASK_KINDS.map((k) => html`<label class="dir-chip"><input type="checkbox" data-act="perm-kind" value="${k}" data-testid="perm-kind-${k}" ${pm.askKinds.includes(k) ? 'checked' : ''} ${pm.mode === 'auto' && !this.state.busy ? '' : 'disabled'}> ${t.access.kinds[k]}</label>`)}</div>
-          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="ask" data-testid="perm-ask" ${pm.mode === 'ask' ? 'checked' : ''} ${disabled}> ${t.access.permissionAsk}</label>
-        </div>
+        <div class="row" style="margin-bottom:8px"><strong class="grow">${t.access.permissionList}</strong><span class="muted">${t.access.permissionNote}</span></div>
+        <div class="chips">${TOOL_KINDS.map((k) => html`<label class="dir-chip"><input type="checkbox" data-act="perm-kind" value="${k}" data-testid="perm-kind-${k}" ${askKinds.includes(k) ? 'checked' : ''} ${disabled}> <code>${k}</code></label>`)}</div>
       </section>
     </div>`
   }
@@ -397,7 +387,7 @@ class OcbAccess extends Panel {
     super.connectedCallback()
     this.addEventListener('change', async (e) => {
       const act = e.target.dataset?.act
-      if (act === 'perm-mode' || act === 'perm-kind') return this.savePermissions(e.target)
+      if (act === 'perm-kind') return this.savePermissions(e.target)
       if (act === 'access-mode') {
         const access = this.m.feishu.access || { mode: 'owner', allowFrom: [] }
         return this.saveFeishu({ access: { ...access, mode: e.target.value } })
