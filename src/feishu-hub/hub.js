@@ -16,13 +16,14 @@
  *
  * @typedef {object} FeishuHub
  * @property {(member:import('../daemon/member-schema.js').Member, handlers:HubHandlers) => Promise<void>} connect
- *   为成员建立独立长连接；消息闸门（allowFrom、@我、visibleToMembers、去重）在 hub 内完成。重复 connect 先断开旧连接。
+ *   为成员建立独立长连接；消息闸门（access、bots、@我、去重）在 hub 内完成。重复 connect 先断开旧连接。
  * @property {(memberId:string) => Promise<void>} disconnect  幂等
  * @property {(memberId:string) => import('./workspace.js').WorkspaceTransport} transport  connect 之前即可取，发送时才建立 REST 客户端
  * @property {(memberId:string) => HubStatus} status
  * @property {(memberId:string) => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
- * @property {(memberId:string, chatId:string) => Promise<{openId:string, name:string, avatar:string|null, isBot:boolean}[]>} listChatMembers
+ * @property {(memberId:string, chatId:string) => Promise<{users:object[], bots:object[]}>} listChatMembers
  *   机器人不在该群时抛 ApiError(404, 'chat_not_found')
+ * @property {(memberId:string) => object[]} listExternalBots  已识别到的外部机器人（按 app_id）
  */
 import { join } from 'node:path'
 import { FeishuTransport } from '../feishu.js'
@@ -30,6 +31,7 @@ import { DEFAULTS } from '../config.js'
 import * as cards from '../cards.js'
 import { ApiError } from '../daemon/api-error.js'
 import { PeerBook } from './peers.js'
+import { ExternalBotBook } from './external-bots.js'
 import { decide } from './gate.js'
 
 /** 卡片更新节流：飞书对单条消息的更新有频率限制 */
@@ -41,7 +43,7 @@ const PATCH_MIN_INTERVAL_MS = 1000
  * @returns {FeishuHub & {inspect(memberId:string):object|null}}
  */
 export function createFeishuHub(ctx, deps = {}) {
-  /** @type {Map<string, {conn:FeishuTransport, peers:PeerBook, handlers:HubHandlers|null, logged:Set<string>, connectError:object|null, started:boolean}>} */
+  /** @type {Map<string, {conn:FeishuTransport, peers:PeerBook, externalBots:ExternalBotBook, handlers:HubHandlers|null, logged:Set<string>, connectError:object|null, started:boolean}>} */
   const entries = new Map()
   /** 并发的 ensure 合并成一次，避免同一成员建出两个连接对象 */
   const pending = new Map()
@@ -60,11 +62,11 @@ export function createFeishuHub(ctx, deps = {}) {
     return m
   }
 
-  /** 本成员视角下可 @ 的同伴：对其他成员可见、且已认出 open_id 的成员 */
+  /** 本成员视角下可 @ 的同伴：互唤醒开着、且已认出 open_id 的成员 */
   function peerNames(id, peers) {
     const out = {}
     for (const o of ctx.members.list()) {
-      if (o.id === id || !o.feishu.visibleToMembers) continue
+      if (o.id === id || o.feishu.bots?.members !== 'allow') continue
       const openId = peers.idOf(o.id)
       if (openId) out[openId] = o.feishu.botName || o.name
     }
@@ -78,8 +80,9 @@ export function createFeishuHub(ctx, deps = {}) {
       throw Object.assign(new Error('找不到这个成员的飞书 appSecret，请在成员详情里重新填写'), { code: 'secret_missing' })
     }
     const peers = new PeerBook({ file: join(ctx.layout.memberDir(id), 'peers.json') })
+    const externalBots = new ExternalBotBook({ file: join(ctx.layout.memberDir(id), 'external-bots.json') })
     const logger = log(id)
-    const entry = { conn: null, peers, handlers: null, logged: new Set(), started: false }
+    const entry = { conn: null, peers, externalBots, handlers: null, logged: new Set(), started: false }
 
     // 热生效字段用 getter 现读 member.json 的内存副本；appId/secret/domain 变化走重启
     const feishu = {
@@ -104,19 +107,25 @@ export function createFeishuHub(ctx, deps = {}) {
       const m = ctx.members.get(id)
       if (!m) return false
       let peer = null
+      let senderAppId = ''
       if (p.isBot && p.isGroup) {
         peer = peers.get(p.userId)
         if (!peer) {
-          // 机器人发送者的 open_id 对不上任何已知同伴：查消息拿它的 app_id，再对成员表
+          // 机器人发送者：open_id 对不上任何已知同伴时，查消息拿它的 app_id。
+          // 机器人只有 app_id 是跨应用一致的，成员之间比对、外部机器人登记都用它
           const s = await entry.conn.fetchMessageSender(p.m.message_id).catch(() => null)
-          const other = s?.idType === 'app_id' ? ctx.members.list().find((x) => x.id !== id && x.feishu.appId === s.id) : null
+          senderAppId = s?.idType === 'app_id' ? s.id : ''
+          const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu.appId === senderAppId) : null
           if (other) {
             peers.learn(p.userId, other.id, other.feishu.botName || other.name)
-            peer = { memberId: other.id }
+            peer = { memberId: other.id, appId: senderAppId }
+          } else if (senderAppId) {
+            // 认不出是本机成员的，登记成外部机器人，供「仅指定」列表使用
+            entry.externalBots.learn(senderAppId, '')
           }
         }
       }
-      const verdict = decide({ feishu: m.feishu, userId: p.userId, selfOpenId: p.self?.open_id || null, isBot: p.isBot, isGroup: p.isGroup, peer })
+      const verdict = decide({ feishu: m.feishu, userId: p.userId, selfOpenId: p.self?.open_id || null, isBot: p.isBot, isGroup: p.isGroup, peer, senderAppId })
       if (!verdict.allow && verdict.reason !== 'self') {
         // 每个发送者每种原因只记一次，防止群里刷屏时日志爆量；open_id 抄错是最常见的静默失败，必须看得见
         const k = `${p.userId}|${verdict.reason}`
@@ -130,7 +139,7 @@ export function createFeishuHub(ctx, deps = {}) {
     const gateAction = async ({ userId }) => {
       const m = ctx.members.get(id)
       if (!m) return false
-      return decide({ feishu: m.feishu, userId, selfOpenId: entry.conn?.self?.open_id || null, isBot: false, isGroup: true, peer: null }).allow
+      return decide({ feishu: m.feishu, userId, selfOpenId: entry.conn?.self?.open_id || null, isBot: false, isGroup: true, peer: null, senderAppId: '' }).allow
     }
     const observe = ({ mentions, self }) => {
       // 被 @ 的名字等于某个成员的机器人名，该 mention 的 id 就是它在我视角下的 open_id
@@ -264,15 +273,33 @@ export function createFeishuHub(ctx, deps = {}) {
 
     async listChatMembers(id, chatId) {
       const e = await ensure(id)
-      let list
+      let users
+      let bots
       try {
-        list = await e.conn.listChatMembers(chatId)
+        users = await e.conn.listChatMembers(chatId)
+        bots = await e.conn.listChatBots(chatId).catch(() => [])
       } catch (err) {
         throw new ApiError(502, 'feishu_api_error', `读取群成员失败：${err.message}`, { feishuCode: err.feishuCode })
       }
-      if (!list) throw new ApiError(404, 'chat_not_found', '机器人不在这个群里，或群已解散')
-      const self = ctx.members.get(id)?.feishu.botOpenId
-      return list.map((m) => ({ ...m, isBot: m.openId === self || Boolean(e.peers.get(m.openId)) }))
+      if (!users) throw new ApiError(404, 'chat_not_found', '机器人不在这个群里，或群已解散')
+      // 用户与机器人分成两桶：用户按 open_id 进白名单，机器人按 app_id 归到外部机器人设置里
+      const known = new Map(e.externalBots.list().map((b) => [b.appId, b.name]))
+      return {
+        users: users.map((m) => ({ openId: m.openId, name: m.name, avatar: m.avatar || null })),
+        bots: (bots || []).map((b) => ({
+          openId: b.openId,
+          name: b.name,
+          avatar: b.avatar || null,
+          // 群机器人列表接口只给该应用视角下的 open_id 与名字，app_id 要等它发过言才知道
+          appId: [...known.entries()].find(([, n]) => n && n === b.name)?.[0] || null,
+        })),
+      }
+    },
+
+    listExternalBots(id) {
+      const e = entries.get(id)
+      if (!e) return []
+      return e.externalBots.list()
     },
 
     /** 测试与诊断用：取成员当前的连接对象 */

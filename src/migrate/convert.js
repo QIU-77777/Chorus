@@ -67,13 +67,18 @@ export function planMember({ name, configDir, config, state, memberId, homeDir =
   const botOpenId = str(f.botOpenId) || null
   const botName = (botOpenId && str(names[botOpenId])) || null
 
-  // 白名单与监听名单在旧桥接里都是「能到达我」的名单，合并成 allowFrom 才能保持原有的可达性
+  // 旧桥接用 allowlist 管「谁能派活」、listen 管白名单没命中时找谁兜底。
+  // 新版拆成 access（用户）与 bots（机器人）：旧版白名单为空等于对所有人开放，
+  // 对应到「群内所有人」这一档；机器人由独立开关控制，不再参与这份名单
   const strList = (v) => (Array.isArray(v) ? v.map(str).filter(Boolean) : [])
   const allowlist = strList(f.allowlist)
-  const listen = strList(f.listen)
-  const allowFrom = [...new Set([...allowlist, ...listen])]
-  if (!allowlist.length) warnings.push('旧配置的白名单为空（不限制），导入后需要在成员详情里指定谁能使唤这个成员')
-  if (allowFrom.some((x) => !x.startsWith('ou_'))) warnings.push('白名单里有不是 open_id 的条目（如 user_id），可能无法匹配，请在成员详情里重新选择人员')
+  const access = allowlist.length
+    ? { mode: 'custom', allowFrom: [...new Set(allowlist)] }
+    : { mode: 'chat', allowFrom: [] }
+  // 本机成员之间默认互通：旧版没有这个概念，导入后保持与旧版接近的松散可达性
+  const bots = { members: 'allow', external: 'block', allowAppIds: [] }
+  if (!allowlist.length) warnings.push('旧配置的白名单为空（对所有人开放），导入后按「群内所有人」处理，可在成员详情里收窄')
+  if (allowlist.some((x) => !x.startsWith('ou_'))) warnings.push('白名单里有不是 open_id 的条目（如 user_id），可能无法匹配，请在成员详情里重新选择人员')
   if (f.requireMention === false) warnings.push('旧配置允许群里不 @ 机器人也响应，新版群聊需要 @ 机器人')
 
   // 智能体
@@ -151,8 +156,7 @@ export function planMember({ name, configDir, config, state, memberId, homeDir =
     feishu: {
       appId, domain,
       appSecretRef: ref('feishu.appSecret', appSecret),
-      botOpenId, botName, ownerOpenId: null, allowFrom,
-      visibleToMembers: listen.length > 0,
+      botOpenId, botName, ownerOpenId: null, access, bots,
     },
     github,
     toolAccounts,

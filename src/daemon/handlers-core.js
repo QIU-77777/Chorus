@@ -48,7 +48,7 @@ export function memberView(ctx, m) {
   return { ...m, status: ctx.supervisor.status(m.id) }
 }
 
-/** 哪些字段变化需要重启成员才能生效（allowFrom / visibleToMembers 由 hub 实时读取、permissions 由后端每次申请时读取，均热生效） */
+/** 哪些字段变化需要重启成员才能生效（feishu.access / feishu.bots 由 hub 每条消息现读、permissions 由后端每次申请時读取，均热生效） */
 function needsRestart(before, after) {
   const j = JSON.stringify
   return (

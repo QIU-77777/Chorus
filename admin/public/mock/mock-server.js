@@ -69,7 +69,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         id: 'atlas',
         name: 'Atlas',
         agent: { registryId: 'claude-acp', model: 'claude-sonnet-4', cwd: `${HOME}/projects/web-app`, extraArgs: [] },
-        feishu: { appId: 'cli_a1b2c3d4', domain: 'feishu', appSecretRef: 'secret://atlas/feishu.appSecret', botOpenId: 'ou_bot_atlas', botName: 'Atlas', ownerOpenId: 'ou_me', allowFrom: ['ou_me', 'ou_lin'], visibleToMembers: true },
+        feishu: { appId: 'cli_a1b2c3d4', domain: 'feishu', appSecretRef: 'secret://atlas/feishu.appSecret', botOpenId: 'ou_bot_atlas', botName: 'Atlas', ownerOpenId: 'ou_me', access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
         github: { mode: 'app', gitName: 'atlas', gitEmail: null, app: { appId: '98123', slug: 'atlas-bot', botLogin: 'atlas-bot[bot]', installationId: '5512', privateKeyRef: 'secret://atlas/github.privateKey', clientSecretRef: null, webhookSecretRef: null }, pat: null },
         toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://atlas/tool.npm' }],
       },
@@ -80,7 +80,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         id: 'nova',
         name: 'Nova',
         agent: { registryId: 'codex-acp', model: null, cwd: `${HOME}/projects/api-server`, extraArgs: [] },
-        feishu: { appId: 'cli_e5f6a7b8', domain: 'feishu', appSecretRef: 'secret://nova/feishu.appSecret', botOpenId: 'ou_bot_nova', botName: 'Nova', ownerOpenId: 'ou_me', allowFrom: ['ou_me'], visibleToMembers: false },
+        feishu: { appId: 'cli_e5f6a7b8', domain: 'feishu', appSecretRef: 'secret://nova/feishu.appSecret', botOpenId: 'ou_bot_nova', botName: 'Nova', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
         github: { mode: 'pat', gitName: null, gitEmail: null, app: null, pat: { tokenRef: 'secret://nova/github.pat', login: 'demo-user' } },
       },
       'error',
@@ -90,7 +90,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       id: 'pixel',
       name: 'Pixel',
       agent: { registryId: 'pi-acp', model: null, cwd: `${HOME}/notes`, extraArgs: [] },
-      feishu: { appId: 'cli_c9d0e1f2', domain: 'feishu', appSecretRef: 'secret://pixel/feishu.appSecret', botOpenId: 'ou_bot_pixel', botName: 'Pixel', ownerOpenId: 'ou_me', allowFrom: ['ou_me'], visibleToMembers: false },
+      feishu: { appId: 'cli_c9d0e1f2', domain: 'feishu', appSecretRef: 'secret://pixel/feishu.appSecret', botOpenId: 'ou_bot_pixel', botName: 'Pixel', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
       github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     })
   }
@@ -102,7 +102,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       name: 'Legacy',
       enabled: false,
       agent: { registryId: 'unmapped', model: null, cwd: HOME, extraArgs: [] },
-      feishu: { appId: 'cli_legacy', domain: 'feishu', appSecretRef: 'secret://legacy/feishu.appSecret', botOpenId: null, botName: 'Legacy', ownerOpenId: 'ou_me', allowFrom: ['ou_me'], visibleToMembers: false },
+      feishu: { appId: 'cli_legacy', domain: 'feishu', appSecretRef: 'secret://legacy/feishu.appSecret', botOpenId: null, botName: 'Legacy', ownerOpenId: 'ou_me', access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
       github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     })
   }
@@ -113,12 +113,15 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     { chatId: 'oc_3', name: '产品评审', avatar: null, memberCount: 5, joinedAt: iso(-86400e3) },
   ]
   const people = [
-    { openId: 'ou_me', name: '林夕', avatar: null, isBot: false },
-    { openId: 'ou_lin', name: '陈琳', avatar: null, isBot: false },
-    { openId: 'ou_wang', name: '王越', avatar: null, isBot: false },
-    { openId: 'ou_zhou', name: '周宁', avatar: null, isBot: false },
-    { openId: 'ou_bot_nova', name: 'Nova', avatar: null, isBot: true },
+    { openId: 'ou_me', name: '林夕', avatar: null },
+    { openId: 'ou_lin', name: '陈琳', avatar: null },
+    { openId: 'ou_wang', name: '王越', avatar: null },
+    { openId: 'ou_zhou', name: '周宁', avatar: null },
   ]
+  /** 群里的机器人：飞书只给该应用视角下的 open_id 与名字，app_id 要等对方发过言 */
+  const chatBots = [{ openId: 'ou_bot_nova', name: 'Nova', avatar: null, appId: null }]
+  /** 已经从这个群的消息里认出来的外部机器人 */
+  const externalBots = [{ appId: 'cli_ext_ops', name: '值班机器人', at: iso(-3600e3) }]
   const sessions = [
     { key: 'chat:oc_1', kind: 'chat', chatId: 'oc_1', chatName: '前端小组', threadId: null, title: '修复登录页的样式回归', updatedAt: iso(-900e3), messageCount: 14, readonly: false, imported: false },
     { key: 'thread:oc_1:t9', kind: 'thread', chatId: 'oc_1', chatName: '前端小组', threadId: 't9', title: '性能优化讨论', updatedAt: iso(-7200e3), messageCount: 6, readonly: false, imported: false },
@@ -276,7 +279,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const id = (body.id || body.name || 'member').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `member-${rid().slice(0, 4)}`
       if (members.has(id)) return err(409, 'member_exists', '成员 id 已存在')
       if (!body.name) return err(400, 'invalid_member', '名称必填', { field: 'name' })
-      addMember({ id, name: body.name, agent: { model: null, extraArgs: [], ...body.agent }, feishu: { allowFrom: body.feishu?.ownerOpenId ? [body.feishu.ownerOpenId] : [], visibleToMembers: false, ...body.feishu }, github: body.github || { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, toolAccounts: body.toolAccounts || [] })
+      addMember({ id, name: body.name, agent: { model: null, extraArgs: [], ...body.agent }, feishu: { ownerOpenId: body.feishu?.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] }, ...body.feishu }, github: body.github || { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, toolAccounts: body.toolAccounts || [] })
       emit('member.created', { id })
       if (body.start !== false) memberStart(id)
       return ok(view(id), 201)
@@ -303,7 +306,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         }
         members.set(id, { ...merge(cur, body), id, updatedAt: iso() })
         emit('member.updated', { id })
-        const hot = Object.keys(body).every((k) => k === 'name' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['allowFrom', 'visibleToMembers'].includes(x))) || (k === 'permissions'))
+        const hot = Object.keys(body).every((k) => k === 'name' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['access', 'bots'].includes(x))) || k === 'permissions')
         return ok({ ...view(id), restartRequired: !hot && statuses.get(id).state === 'running' })
       }
       return ok(view(id))
@@ -354,10 +357,13 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         if (st.state !== 'running') return err(409, 'member_not_running', '成员未运行')
         if (!rest) return ok({ chats })
         const mm = rest.match(/^([^/]+)\/members$/)
-        if (mm) return chats.some((c) => c.chatId === mm[1]) ? ok({ members: people }) : err(404, 'chat_not_found', '机器人不在该群')
+        if (mm) return chats.some((c) => c.chatId === mm[1]) ? ok({ users: people, bots: chatBots }) : err(404, 'chat_not_found', '机器人不在该群')
       }
     }
 
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/external-bots$/))) {
+      return members.has(m[1]) ? ok({ bots: externalBots }) : err(404, 'member_not_found', '成员不存在')
+    }
     if (path === '/api/agents') return ok({ agents, scannedAt: iso(-30e3), registryFetchedAt: iso(-3600e3) })
     if (path === '/api/agents/scan') {
       setTimeout(() => emit('agents.updated', { registryId: '*', state: 'scanned' }), delay * 0.5)

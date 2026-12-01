@@ -82,7 +82,8 @@ test('扫码建应用：scan(awaiting_user，带链接与用户码) → permissi
       feishu: { appId: done.result.appId, appSecretRef: done.result.appSecretRef, ownerOpenId: done.result.ownerOpenId, botOpenId: done.result.botOpenId, botName: done.result.botName },
     })
     assert.equal(c.status, 201)
-    assert.deepEqual(c.json.feishu.allowFrom, ['ou_owner'], '默认仅创建者本人')
+    assert.deepEqual(c.json.feishu.access, { mode: 'owner', allowFrom: [] }, '默认仅创建者本人')
+    assert.equal(c.json.feishu.ownerOpenId, 'ou_owner')
     assert.equal(await e.h.secrets.get(c.json.feishu.appSecretRef), 'secret-new')
   } finally { await e.close() }
 })

@@ -110,8 +110,9 @@ test('预览：返回将创建的成员、警告与需补充项，不写任何�
     assert.equal(k.member.name, 'Lil_K')
     assert.equal(k.member.agent.registryId, 'claude-acp')
     assert.equal(k.member.agent.cwd, s.legacy.work)
-    assert.deepEqual(k.member.feishu.allowFrom, ['ou_owner_k', 'ou_friend_k', 'ou_bot_o'])
-    assert.equal(k.member.feishu.visibleToMembers, true)
+    // 旧版白名单非空 → 自定义名单；旧版 listen 是「机器人」的可达名单，不再混进用户白名单
+    assert.deepEqual(k.member.feishu.access, { mode: 'custom', allowFrom: ['ou_owner_k', 'ou_friend_k'] })
+    assert.deepEqual(k.member.feishu.bots, { members: 'allow', external: 'block', allowAppIds: [] })
     assert.equal(k.member.feishu.botOpenId, 'ou_bot_k')
     assert.equal(k.member.feishu.appSecretRef, '将导入')
     assert.equal(k.member.github.mode, 'app')

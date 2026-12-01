@@ -128,6 +128,7 @@ export const api = {
   feishuPermissionCheck: (b) => post('/api/feishu/permission-checks', b),
   memberChats: (id) => get(`/api/members/${enc(id)}/chats`),
   chatMembers: (id, chatId) => get(`/api/members/${enc(id)}/chats/${enc(chatId)}/members`),
+  externalBots: (id) => get(`/api/members/${enc(id)}/external-bots`),
   memberInvite: (id) => get(`/api/members/${enc(id)}/invite`),
 
   // 迁移

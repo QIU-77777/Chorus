@@ -118,7 +118,7 @@ async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, 
   const body = {
     id, name,
     agent: { registryId: 'fake-acp', cwd },
-    feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', visibleToMembers: true },
+    feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] }, bots: { members: 'allow', external: 'block', allowAppIds: [] } },
     toolAccounts: [],
     start: true,
   }
@@ -144,7 +144,8 @@ test('链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限�
     assert.equal(m.github.mode, 'pat')
     // 创建者就是默认的唯一使唤人；机器人身份已回填
     const alice = (await api('GET', '/api/members/alice')).json
-    assert.deepEqual(alice.feishu.allowFrom, ['ou_owner'])
+    assert.deepEqual(alice.feishu.access, { mode: 'owner', allowFrom: [] })
+    assert.equal(alice.feishu.bots.members, 'allow')
     assert.equal(alice.feishu.botOpenId, ME.alice)
     assert.equal((await api('GET', '/api/members/alice/status')).json.feishu.connected, true)
 
@@ -363,7 +364,7 @@ test('迁移：用旧实例 fixture 导入 → 成员出现在成员墙 → 配�
     const lp = (await api('GET', '/api/members/lil-p')).json
     assert.equal(lp.agent.registryId, 'pi-acp')
     assert.equal(lp.github.mode, 'pat')
-    assert.deepEqual(lp.feishu.allowFrom, ['ou_owner_p'])
+    assert.deepEqual(lp.feishu.access, { mode: 'custom', allowFrom: ['ou_owner_p'] })
     assert.equal((await api('GET', '/api/members/lil-p/status')).json.feishu.connected, true)
 
     const x = await api('POST', '/api/members/lil-x/start', {})

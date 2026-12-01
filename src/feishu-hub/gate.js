@@ -1,36 +1,60 @@
 /**
- * 消息闸门：每个成员一份，决定一条已确认「@ 了我（或私聊）」的消息能否进入 handler。
- * 全部是纯判断，成员配置由调用方每次现读，allowFrom 等热生效字段改了立即起作用。
+ * 消息闸门：决定一条已确认「@ 了我（或私聊）」的消息能否进入 handler。
+ *
+ * 两套身份分开判：
+ *  - 用户（真人）：按 access.mode 四档 + 自定义名单，身份键是 open_id；
+ *  - 机器人（飞书应用）：按 bots.members / bots.external，身份键是 app_id。
+ *    机器人在不同应用视角下的 open_id 不同，用 open_id 做白名单会随应用漂移。
+ *
+ * 全部是纯判断，成员配置由调用方每次现读，改了立即生效。
  */
 
-/** 谁能使唤这个成员：allowFrom；空时退回创建者；两者都空则无人可用 */
-export function effectiveAllowFrom(feishu) {
-  if (feishu?.allowFrom?.length) return feishu.allowFrom
-  return feishu?.ownerOpenId ? [feishu.ownerOpenId] : []
+/** 模式对「用户」的默认放行范围：群里是否放行陌生人、私聊是否放行陌生人 */
+export const USER_POLICY = {
+  owner: { group: 'owner', private: 'owner' },
+  custom: { group: 'listed', private: 'listed' },
+  chat: { group: 'anyone', private: 'owner' },
+  all: { group: 'anyone', private: 'anyone' },
 }
 
 /**
  * @param {object} p
- * @param {object} p.feishu      member.feishu 的当前值
- * @param {string} p.userId      发送者 open_id（本应用视角）
+ * @param {object} p.feishu        member.feishu 的当前值
+ * @param {string} p.userId        发送者 open_id（本应用视角）
  * @param {string|null} p.selfOpenId
  * @param {boolean} p.isBot
  * @param {boolean} p.isGroup
- * @param {{memberId:string}|null} p.peer  发送者若是本守护进程里的另一个成员
+ * @param {{memberId:string, appId:string}|null} p.peer  发送者若是本守护进程里的另一个成员
+ * @param {string} p.senderAppId   机器人发送者的 app_id（用户消息为空）
  * @returns {{allow:boolean, reason:string}}
  */
-export function decide({ feishu, userId, selfOpenId, isBot, isGroup, peer }) {
-  if (selfOpenId && userId === selfOpenId) return { allow: false, reason: 'self' }
+export function decide({ feishu, userId, selfOpenId, isBot, isGroup, peer = null, senderAppId = '' }) {
+  if (!isBot && selfOpenId && userId === selfOpenId) return { allow: false, reason: 'self' }
+
   if (isBot) {
-    // 其他机器人只在群里、且只有对方是本守护进程的成员、本成员开了「对其他成员可见」才放行；
-    // 陌生机器人一律不理，否则任何人拉个机器人进群就能使唤本地智能体
-    if (!isGroup) return { allow: false, reason: 'bot_in_private' }
-    if (!feishu.visibleToMembers) return { allow: false, reason: 'not_visible_to_members' }
-    if (!peer) return { allow: false, reason: 'unknown_bot' }
-    return { allow: true, reason: 'peer' }
+    if (peer) {
+      if (!isGroup) return { allow: false, reason: 'peer_in_private' }
+      if (feishu?.bots?.members !== 'allow') return { allow: false, reason: 'peer_blocked' }
+      return { allow: true, reason: 'peer' }
+    }
+    const external = feishu?.bots?.external || 'block'
+    if (external === 'block') return { allow: false, reason: 'external_blocked' }
+    if (external === 'listed') {
+      const appId = senderAppId || ''
+      if (!appId || !(feishu?.bots?.allowAppIds || []).includes(appId)) return { allow: false, reason: 'external_not_listed' }
+    }
+    return isGroup ? { allow: true, reason: 'external_bot' } : { allow: false, reason: 'external_bot_in_private' }
   }
-  const allow = effectiveAllowFrom(feishu)
-  if (!allow.length) return { allow: false, reason: 'no_allowed_users' }
-  if (!allow.includes(userId)) return { allow: false, reason: 'not_in_allow_from' }
-  return { allow: true, reason: 'allow_from' }
+
+  const mode = feishu?.access?.mode || 'owner'
+  const policy = USER_POLICY[mode] || USER_POLICY.owner
+  const scope = policy[isGroup ? 'group' : 'private']
+  if (scope === 'anyone') return { allow: true, reason: `mode_${mode}` }
+  if (scope === 'owner') {
+    if (!feishu?.ownerOpenId) return { allow: false, reason: 'no_owner' }
+    return userId === feishu.ownerOpenId ? { allow: true, reason: 'owner' } : { allow: false, reason: 'not_owner' }
+  }
+  const list = feishu?.access?.allowFrom || []
+  if (!list.length) return { allow: false, reason: 'empty_allow_list' }
+  return list.includes(userId) ? { allow: true, reason: 'allow_from' } : { allow: false, reason: 'not_in_allow_list' }
 }

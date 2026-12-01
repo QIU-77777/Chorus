@@ -256,41 +256,63 @@ const DEFAULT_AUTO_KINDS = ['read', 'search', 'fetch', 'think']
 class OcbAccess extends Panel {
   sig() {
     const m = this.m
-    return JSON.stringify([m?.feishu?.allowFrom, m?.feishu?.visibleToMembers, m?.feishu?.ownerOpenId, m?.status?.state, m?.permissions])
+    return JSON.stringify([m?.feishu?.access, m?.feishu?.bots, m?.feishu?.ownerOpenId, m?.status?.state, m?.permissions, this.state?.ext?.length])
   }
   mount() {
-    this.state = { names: {}, busy: false }
+    this.state = { names: {}, ext: [], busy: false }
     this.loadNames()
+    this.loadExternalBots()
   }
   async loadNames() {
     if (!this.running) return
     try {
       const { chats } = await api.memberChats(this.memberId)
       const names = { ...this.state.names }
-      const loadChat = async (c) => {
-        try {
-          const r = await api.chatMembers(this.memberId, c.chatId)
-          for (const p of r.members) names[p.openId] = p.name
-        } catch {
-          // 单个群读取失败不影响其他群的名字解析
-        }
-        return null
-      }
-      await Promise.all(chats.slice(0, 6).map(loadChat))
+      await Promise.all(
+        chats.slice(0, 6).map(async (c) => {
+          try {
+            const r = await api.chatMembers(this.memberId, c.chatId)
+            for (const p of r.users || []) names[p.openId] = p.name
+          } catch {
+            // 单个群读取失败不影响其他群的名字解析
+          }
+          return null
+        }),
+      )
       this.setState({ names })
     } catch {}
+  }
+  async loadExternalBots() {
+    try {
+      const { bots } = await api.externalBots(this.memberId)
+      this.setState({ ext: bots || [] })
+    } catch {
+      // 成员没在运行时没有已识别列表，不影响其他设置
+    }
   }
   nameOf(id) {
     return this.state.names[id] || `${t.access.unknownPerson} ${shortId(id)}`
   }
   async savePeople(list) {
+    const access = this.m.feishu.access || { mode: 'custom', allowFrom: [] }
     this.setState({ busy: true })
     try {
-      await savePatch(this, this.memberId, { feishu: { allowFrom: list } }, t.access.savedPeople)
+      await savePatch(this, this.memberId, { feishu: { access: { ...access, mode: 'custom', allowFrom: list } } }, t.access.savedPeople)
     } catch (err) {
       toast(err.message, 'error')
     }
     this.setState({ busy: false })
+  }
+  /** 派活范围与机器人开关：都是热生效字段，改完下一次消息即按新规则判 */
+  async saveFeishu(patch) {
+    this.setState({ busy: true })
+    try {
+      await savePatch(this, this.memberId, { feishu: patch }, t.access.savedAccess)
+    } catch (err) {
+      toast(err.message, 'error')
+    }
+    this.setState({ busy: false })
+    this.update()
   }
   /** 权限模式与自动放行的类别：热生效，保存后立即用于下一次权限申请 */
   async savePermissions(target) {
@@ -315,36 +337,57 @@ class OcbAccess extends Panel {
     this.update()
   }
   async openPicker() {
-    const m = this.m
+    const access = this.m.feishu.access || { mode: 'custom', allowFrom: [] }
     const el = document.createElement('ocb-people-picker')
     el.memberId = this.memberId
-    el.exclude = m.feishu.allowFrom
+    el.exclude = access.allowFrom || []
     const picked = await showDialog({ title: t.access.pickTitle, content: el, wide: true }).result
     if (picked?.length) {
       for (const p of picked) this.state.names[p.openId] = p.name
-      await this.savePeople([...m.feishu.allowFrom, ...picked.map((p) => p.openId)])
+      await this.savePeople([...(access.allowFrom || []), ...picked.map((p) => p.openId)])
     }
   }
   render() {
     const m = this.m
-    const list = m.feishu.allowFrom || []
+    const access = m.feishu.access || { mode: 'owner', allowFrom: [] }
+    const bots = m.feishu.bots || { members: 'allow', external: 'block', allowAppIds: [] }
+    const list = access.allowFrom || []
     const only = list.length <= 1
     const pm = { mode: m.permissions?.mode || 'ask', autoAllowKinds: m.permissions?.autoAllowKinds || [] }
+    const disabled = this.state.busy ? 'disabled' : ''
     return html`<div class="card">
-      <section class="section">
-        <div class="section-head"><h2>${t.access.who}</h2>${hint(t.access.whoHint)}<button class="btn btn-sm" data-act="add" data-testid="people-add" ${this.running ? '' : 'disabled'}>${t.access.add}</button></div>
+      <section class="section" data-testid="access-section">
+        <div class="section-head"><h2>${t.access.who}</h2>${hint(t.access.whoHint)}</div>
         ${this.running ? '' : html`<div class="banner banner-warn"><span class="grow">${t.chats.needRun}</span><button class="btn btn-sm" data-act="start">${t.member.startNow}</button></div>`}
-        <div class="people" data-testid="people">${list.map((id) => html`<span class="person">${avatar(this.nameOf(id), { size: 26 })}<span>${this.nameOf(id)}</span>${id === m.feishu.ownerOpenId ? html`<span class="tag">${t.access.owner}</span>` : ''}<button class="x" data-act="remove" data-id="${id}" ${only || this.state.busy ? 'disabled' : ''} title="${only ? t.access.removeLast : t.common.remove}" aria-label="${t.common.remove} ${this.nameOf(id)}">✕</button></span>`)}</div>
+        <div class="stack-sm">
+          ${['owner', 'custom', 'chat', 'all'].map(
+            (k) => html`<label class="row" title="${t.access.modeHints[k]}"><input type="radio" name="access-mode" data-act="access-mode" value="${k}" data-testid="access-mode-${k}" ${access.mode === k ? 'checked' : ''} ${disabled}> ${t.access.modes[k]}<span class="muted">${t.access.modeHints[k]}</span></label>`,
+          )}
+        </div>
+        ${access.mode === 'custom'
+          ? html`<div class="section-head" style="margin-top:14px"><h2>${t.access.customList}</h2><button class="btn btn-sm" data-act="add" data-testid="people-add" ${this.running ? '' : 'disabled'}>${t.access.add}</button></div>
+              <div class="people" data-testid="people">${list.map((id) => html`<span class="person">${avatar(this.nameOf(id), { size: 26 })}<span>${this.nameOf(id)}</span>${id === m.feishu.ownerOpenId ? html`<span class="tag">${t.access.owner}</span>` : ''}<button class="x" data-act="remove" data-id="${id}" ${only || this.state.busy ? 'disabled' : ''} title="${only ? t.access.removeLast : t.common.remove}" aria-label="${t.common.remove} ${this.nameOf(id)}">✕</button></span>`)}</div>`
+          : ''}
       </section>
-      <section class="section">
-        <div class="row"><div class="grow row"><strong>${t.access.visible}</strong>${hint(t.access.visibleHint)}</div>
-          <label class="switch"><input type="checkbox" data-act="visible" data-testid="visible-switch" aria-label="${t.access.visible}" ${m.feishu.visibleToMembers ? 'checked' : ''} ${this.state.busy ? 'disabled' : ''}></label></div>
+      <section class="section" data-testid="bots-section">
+        <div class="section-head"><h2>${t.access.bots}</h2></div>
+        <div class="row"><div class="grow row"><strong>${t.access.botsMembers}</strong>${hint(t.access.botsMembersHint)}</div>
+          <label class="switch"><input type="checkbox" data-act="bots-members" data-testid="bots-members" aria-label="${t.access.botsMembers}" ${bots.members === 'allow' ? 'checked' : ''} ${disabled}></label></div>
+        <div class="row" style="margin-top:12px"><div class="grow row"><strong>${t.access.botsExternal}</strong>${hint(t.access.botsExternalHint)}</div>
+          <select class="input" style="width:auto" data-act="bots-external" data-testid="bots-external" ${disabled}>
+            ${['block', 'listed', 'allow'].map((k) => html`<option value="${k}" ${bots.external === k ? 'selected' : ''}>${t.access.extModes[k]}</option>`)}
+          </select></div>
+        ${bots.external === 'listed'
+          ? html`<div class="check-list" style="margin-top:12px" data-testid="ext-bots">${this.state.ext.length
+              ? this.state.ext.map((b) => html`<label><span class="grow">${b.name || b.appId}<span class="muted"> ${b.appId}</span></span><input type="checkbox" data-act="ext-bot" data-id="${b.appId}" ${(bots.allowAppIds || []).includes(b.appId) ? 'checked' : ''} ${disabled}></label>`)
+              : html`<div class="muted">${t.access.extEmpty}</div>`}</div>`
+          : ''}
       </section>
       <section class="section" data-testid="permission-section">
         <div class="section-head"><h2>${t.access.permission}</h2>${hint(t.access.permissionHint)}</div>
         <div class="stack-sm">
-          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="ask" data-testid="perm-ask" ${pm.mode === 'ask' ? 'checked' : ''} ${this.state.busy ? 'disabled' : ''}> ${t.access.permissionAsk}</label>
-          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="auto" data-testid="perm-auto" ${pm.mode === 'auto' ? 'checked' : ''} ${this.state.busy ? 'disabled' : ''}> ${t.access.permissionAuto}</label>
+          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="ask" data-testid="perm-ask" ${pm.mode === 'ask' ? 'checked' : ''} ${disabled}> ${t.access.permissionAsk}</label>
+          <label class="row"><input type="radio" name="perm-mode" data-act="perm-mode" value="auto" data-testid="perm-auto" ${pm.mode === 'auto' ? 'checked' : ''} ${disabled}> ${t.access.permissionAuto}</label>
           <div class="chips" style="margin-left:24px">${AUTO_KINDS.map((k) => html`<label class="dir-chip"><input type="checkbox" data-act="perm-kind" value="${k}" data-testid="perm-kind-${k}" ${pm.autoAllowKinds.includes(k) ? 'checked' : ''} ${pm.mode === 'auto' && !this.state.busy ? '' : 'disabled'}> ${t.access.kinds[k]}</label>`)}</div>
         </div>
       </section>
@@ -355,22 +398,25 @@ class OcbAccess extends Panel {
     this.addEventListener('change', async (e) => {
       const act = e.target.dataset?.act
       if (act === 'perm-mode' || act === 'perm-kind') return this.savePermissions(e.target)
-      if (act !== 'visible') return
-      this.setState({ busy: true })
-      try {
-        await savePatch(this, this.memberId, { feishu: { visibleToMembers: e.target.checked } })
-      } catch (err) {
-        toast(err.message, 'error')
-        e.target.checked = !e.target.checked
+      if (act === 'access-mode') {
+        const access = this.m.feishu.access || { mode: 'owner', allowFrom: [] }
+        return this.saveFeishu({ access: { ...access, mode: e.target.value } })
       }
-      this.setState({ busy: false })
+      if (act === 'bots-members') return this.saveFeishu({ bots: { ...(this.m.feishu.bots ?? {}), members: e.target.checked ? 'allow' : 'block' } })
+      if (act === 'bots-external') return this.saveFeishu({ bots: { ...(this.m.feishu.bots ?? {}), external: e.target.value } })
+      if (act === 'ext-bot') {
+        const cur = this.m.feishu.bots || { members: 'allow', external: 'listed', allowAppIds: [] }
+        const set = new Set(cur.allowAppIds || [])
+        if (e.target.checked) set.add(e.target.dataset.id)
+        else set.delete(e.target.dataset.id)
+        return this.saveFeishu({ bots: { ...cur, allowAppIds: [...set] } })
+      }
     })
   }
   actions = {
     add: () => this.openPicker(),
-    remove: (_e, el) => this.savePeople(this.m.feishu.allowFrom.filter((x) => x !== el.dataset.id)),
+    remove: (_e, el) => this.savePeople((this.m.feishu.access?.allowFrom || []).filter((x) => x !== el.dataset.id)),
     start: async () => setStatus(this.memberId, await api.startMember(this.memberId)),
-    visible: () => {},
   }
 }
 define('ocb-member-access', OcbAccess)
@@ -393,8 +439,8 @@ class OcbPeoplePicker extends OcbElement {
   async pickChat(chatId) {
     this.setState({ chatId, people: null })
     try {
-      const { members } = await api.chatMembers(this.memberId, chatId)
-      if (this.state.chatId === chatId) this.setState({ people: members.filter((p) => !p.isBot && !this.exclude.includes(p.openId)) })
+      const { users } = await api.chatMembers(this.memberId, chatId)
+      if (this.state.chatId === chatId) this.setState({ people: (users || []).filter((p) => !this.exclude.includes(p.openId)) })
     } catch (err) {
       this.setState({ error: err })
     }

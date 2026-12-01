@@ -27,8 +27,8 @@ test('创建成员：落盘 member.json、建沙盒目录与会话目录，默�
     const m = r.create(input())
     assert.equal(m.id, 'alice')
     assert.equal(m.enabled, true)
-    assert.deepEqual(m.feishu.allowFrom, ['ou_1'], '默认仅创建者本人')
-    assert.equal(m.feishu.visibleToMembers, false)
+    assert.deepEqual(m.feishu.access, { mode: 'owner', allowFrom: [] }, '默认仅创建者本人')
+    assert.deepEqual(m.feishu.bots, { members: 'allow', external: 'block', allowAppIds: [] }, '机器人：本机成员互通、外部默认不响应')
     assert.equal(m.github.mode, 'off')
     assert.deepEqual(m.toolAccounts, [])
     const l = r.layout
@@ -93,12 +93,16 @@ test('update 使用 JSON Merge Patch：嵌套合并、数组整体替换、id/cr
   try {
     const r = reg(t)
     const m0 = r.create(input())
-    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', agent: { model: 'opus' }, feishu: { allowFrom: ['ou_1', 'ou_2'], visibleToMembers: true } })
+    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', agent: { model: 'opus' }, feishu: { access: { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] }, bots: { members: 'block' } } })
     assert.equal(m1.id, 'alice')
     assert.equal(m1.createdAt, m0.createdAt)
     assert.equal(m1.agent.model, 'opus')
     assert.equal(m1.agent.registryId, 'claude-acp')
-    assert.deepEqual(m1.feishu.allowFrom, ['ou_1', 'ou_2'])
+    assert.deepEqual(m1.feishu.access, { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] })
+    assert.equal(m1.feishu.bots.members, 'block')
+    // 非 custom 档不保留名单，避免切回自定义时冒出旧名单
+    const m3 = r.update('alice', { feishu: { access: { mode: 'chat' } } })
+    assert.deepEqual(m3.feishu.access, { mode: 'chat', allowFrom: [] })
     const m2 = r.update('alice', { agent: { model: null } })
     assert.equal(m2.agent.model, null)
     assert.throws(() => r.update('ghost', {}), (e) => e.code === 'member_not_found')
@@ -148,7 +152,7 @@ test('HTTP：成员 CRUD、密钥暂存过户、restartRequired、删除', async
     const one = await h.api('GET', `/api/members/${id}`)
     assert.equal(one.json.name, 'Alice Bot')
 
-    const patched = await h.api('PATCH', `/api/members/${id}`, { feishu: { allowFrom: ['ou_me', 'ou_2'] } })
+    const patched = await h.api('PATCH', `/api/members/${id}`, { feishu: { access: { mode: 'custom', allowFrom: ['ou_me', 'ou_2'] } } })
     assert.equal(patched.status, 200)
     assert.equal(patched.json.restartRequired, false)
 

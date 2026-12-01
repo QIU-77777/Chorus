@@ -18,6 +18,8 @@ export async function startFeishuMock(over = {}) {
     registration: { pendingPolls: 1, result: { client_id: 'cli_new', client_secret: 'secret-new', user_info: { open_id: 'ou_owner', tenant_brand: 'feishu' } }, failWith: null, beginFails: false },
     chats: [{ chat_id: 'oc_1', name: '研发群', avatar: 'a1' }, { chat_id: 'oc_2', name: '运营群', avatar: '' }],
     members: { oc_1: [{ member_id: 'ou_u1', name: '张三' }, { member_id: 'ou_u2', name: '李四' }], oc_2: [] },
+    // 飞书的用户桶不含机器人，机器人走 /members/bots
+    chatBots: { oc_1: [{ bot_id: 'ou_bot_ops', bot_name: '值班机器人' }], oc_2: [] },
     threadMessages: [],
     messageSenders: {},
     patchFailOnce: 0,
@@ -100,6 +102,10 @@ export async function startFeishuMock(over = {}) {
       return send({ code: 0, data: { items: state.threadMessages, has_more: false } })
     }
     if (url.pathname === '/open-apis/im/v1/chats') return send({ code: 0, data: { items: state.chats, has_more: false } })
+    if ((m = /^\/open-apis\/im\/v1\/chats\/([^/]+)\/members\/bots$/.exec(url.pathname))) {
+      const bots = state.chatBots[m[1]]
+      return bots ? send({ code: 0, data: { items: bots, has_more: false } }) : send({ code: 230002, msg: 'bot not in chat' }, 400)
+    }
     if ((m = /^\/open-apis\/im\/v1\/chats\/([^/]+)\/members$/.exec(url.pathname))) {
       const list = state.members[m[1]]
       return list ? send({ code: 0, data: { items: list, has_more: false } }) : send({ code: 230002, msg: 'bot not in chat' }, 400)

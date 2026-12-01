@@ -21,11 +21,11 @@ async function env({ hubDeps = {}, mockOver = {} } = {}) {
     await h.secrets.set(`secret://${id}/feishu.appSecret`, mock.state.apps[appId])
     return ctx.members.create({
       id, name, agent: { registryId: 'claude-acp', cwd },
-      feishu: { appId, appSecretRef: `secret://${id}/feishu.appSecret`, ownerOpenId: 'ou_owner', allowFrom: ['ou_owner', 'ou_u1'], ...extra },
+      feishu: { appId, appSecretRef: `secret://${id}/feishu.appSecret`, ownerOpenId: 'ou_owner', access: { mode: 'custom', allowFrom: ['ou_owner', 'ou_u1'] }, ...extra },
     })
   }
   const alice = await mk('alice', 'Alice', 'cli_a1')
-  const bob = await mk('bob', 'Bob', 'cli_b2', { visibleToMembers: true })
+  const bob = await mk('bob', 'Bob', 'cli_b2', { bots: { members: 'allow', external: 'block', allowAppIds: [] } })
   const hub = ctx.modules.feishuHub.hub
   const got = { messages: [], actions: [] }
   const handlers = {
@@ -135,20 +135,20 @@ test('闸门：只放行 allowFrom 里的人；创建者兜底；热生效；群
     assert.equal(e.got.messages[1].isGroup, false)
     assert.equal(e.got.messages[1].mentionedMe, false)
 
-    // 热生效：把陌生人加进 allowFrom，下一条立即放行，不用重连
-    e.ctx.members.update('alice', { feishu: { allowFrom: ['ou_u1', 'ou_stranger'] } })
+    // 热生效：把陌生人加进自定义名单，下一条立即放行，不用重连
+    e.ctx.members.update('alice', { feishu: { access: { mode: 'custom', allowFrom: ['ou_u1', 'ou_stranger'] } } })
     await emit(groupMsg({ id: 'om_7', from: 'ou_stranger', text: 'hi', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await flush()
     assert.equal(e.got.messages.length, 3)
 
-    // allowFrom 为空时退回创建者：创建者放行，其他人不放行
-    e.ctx.members.update('alice', { feishu: { allowFrom: [] } })
+    // 「仅创建者」：创建者放行，其他人不放行
+    e.ctx.members.update('alice', { feishu: { access: { mode: 'owner', allowFrom: [] } } })
     await emit(privateMsg({ id: 'om_8', from: 'ou_owner', text: 'x' }))
     await emit(privateMsg({ id: 'om_9', from: 'ou_u1', text: 'x' }))
     await flush()
     assert.deepEqual(e.got.messages.slice(3).map((m) => m.messageId), ['om_8'])
-    // 没有创建者、名单也为空：无人可用
-    e.ctx.members.update('alice', { feishu: { allowFrom: [], ownerOpenId: null } })
+    // 没有创建者：无人可用
+    e.ctx.members.update('alice', { feishu: { access: { mode: 'owner', allowFrom: [] }, ownerOpenId: null } })
     await emit(privateMsg({ id: 'om_10', from: 'ou_owner', text: 'x' }))
     await flush()
     assert.equal(e.got.messages.length, 4)
@@ -162,12 +162,14 @@ test('闸门：其他机器人只在群里、对方是本守护进程的成员�
     const botMsg = (id, from) => groupMsg({ id, from, senderType: 'bot', text: '帮我看下', mentions: [{ openId: ME, name: 'Alice Bot' }] })
     const flush = () => settle(e)
 
-    // alice 没开「对其他成员可见」：Bob 的 @ 不放行
+    // alice 关掉「本机成员可以互相唤醒」：Bob 的 @ 不放行
+    e.ctx.members.update('alice', { feishu: { bots: { members: 'block', external: 'block', allowAppIds: [] } } })
     await e.ws.emitMessage(botMsg('om_b1', 'ou_bob_in_a'))
     await flush()
     assert.equal(e.got.messages.length, 0)
 
-    e.ctx.members.update('alice', { feishu: { visibleToMembers: true } })
+    // 打开后放行，热生效
+    e.ctx.members.update('alice', { feishu: { bots: { members: 'allow', external: 'block', allowAppIds: [] } } })
     await e.ws.emitMessage(botMsg('om_b1', 'ou_bob_in_a'))
     await flush()
     assert.equal(e.got.messages.length, 1)
@@ -211,7 +213,7 @@ test('同伴通讯录：从 @ 的名字认出其他成员，写进提示词的�
     assert.equal(file.peers.ou_bob_in_a.memberId, 'bob')
     assert.match(e.got.messages[0].origin + JSON.stringify(e.got.messages[0].layout), /Bob Bot=ou_bob_in_a|Bob Bot/)
     // bob 关闭可见后，名单里不再出现
-    e.ctx.members.update('bob', { feishu: { visibleToMembers: false } })
+    e.ctx.members.update('bob', { feishu: { bots: { members: 'block', external: 'block', allowAppIds: [] } } })
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
     assert.ok(!/ou_bob_in_a/.test(e.got.messages[1].origin))
@@ -320,7 +322,9 @@ test('群与人员选择器：成员必须在运行；群列表、群成员（�
 
     r = await e.h.api('GET', '/api/members/alice/chats/oc_1/members')
     assert.equal(r.status, 200)
-    assert.deepEqual(r.json.members.map((m) => [m.openId, m.name, m.isBot]), [['ou_u1', '张三', false], ['ou_u2', '李四', false]])
+    // 用户与机器人分两个桶：用户进白名单，机器人归到「外部机器人」设置
+    assert.deepEqual(r.json.users.map((m) => [m.openId, m.name]), [['ou_u1', '张三'], ['ou_u2', '李四']])
+    assert.deepEqual(r.json.bots.map((b) => [b.name, b.appId]), [['值班机器人', null]])
 
     r = await e.h.api('GET', '/api/members/alice/chats/oc_nope/members')
     assert.equal(r.status, 404)

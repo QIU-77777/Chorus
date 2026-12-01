@@ -70,7 +70,13 @@ export function createRoutes(flows) {
 
     'GET /api/members/:id/chats/:chatId/members': async (req, ctx) => {
       runningMember(ctx, req.params.id)
-      return { members: await hubOf(ctx).listChatMembers(req.params.id, req.params.chatId) }
+      // 用户与机器人分桶：用户按 open_id 进白名单，机器人按 app_id 归到外部机器人设置
+      return hubOf(ctx).listChatMembers(req.params.id, req.params.chatId)
+    },
+
+    'GET /api/members/:id/external-bots': (req, ctx) => {
+      const m = ctx.members.require(req.params.id)
+      return { bots: hubOf(ctx).listExternalBots(m.id) }
     },
 
     'GET /api/members/:id/invite': (req, ctx) => {

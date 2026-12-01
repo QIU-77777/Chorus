@@ -70,6 +70,51 @@ function checkRef(field, ref, memberId) {
  * @param {{id:string, checkCwd?:boolean, now?:string}} o
  * @returns {import('./member-schema.js').Member}
  */
+/**
+ * 谁能派活给这个成员（只针对用户；机器人由 bots 单独判）。
+ *
+ * mode 四档，allowFrom 只在 custom 档有意义。旧配置只有 allowFrom 与 visibleToMembers，
+ * 换算规则：allowFrom 非空视为「自定义」，否则「仅创建者」。
+ *
+ * @returns {{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]}}
+ */
+export function normalizeAccess(f, ownerOpenId) {
+  const raw = f.access ?? null
+  if (raw !== null && !isPlainObject(raw)) throw bad('feishu.access', 'feishu.access 必须是对象')
+  let mode = raw?.mode
+  if (mode === undefined) {
+    const legacy = f.allowFrom ?? (ownerOpenId ? [ownerOpenId] : [])
+    mode = legacy.length > 1 ? 'custom' : 'owner'
+  }
+  if (!['owner', 'custom', 'chat', 'all'].includes(mode)) throw bad('feishu.access.mode', "mode 只能是 'owner' | 'custom' | 'chat' | 'all'")
+  const allowFrom = raw?.allowFrom ?? f.allowFrom ?? []
+  if (!Array.isArray(allowFrom) || allowFrom.some((x) => typeof x !== 'string' || !x)) throw bad('feishu.access.allowFrom', 'allowFrom 必须是 open_id 字符串数组')
+  return { mode, allowFrom: mode === 'custom' ? [...new Set(allowFrom)] : [] }
+}
+
+/**
+ * 机器人能不能派活给这个成员。
+ *
+ * members：本守护进程内的其他成员，按 app_id 认，默认允许
+ * external：外部机器人，block 全拦 / allow 全放 / listed 只放 allowAppIds 里的
+ *
+ * @returns {{members:'allow'|'block', external:'block'|'allow'|'listed', allowAppIds:string[]}}
+ */
+export function normalizeBots(f) {
+  const raw = f.bots ?? null
+  if (raw !== null && !isPlainObject(raw)) throw bad('feishu.bots', 'feishu.bots 必须是对象')
+  // 旧字段 visibleToMembers 等于「本机成员可以互相唤醒」
+  const members = raw?.members ?? (f.visibleToMembers === true ? 'allow' : 'allow')
+  if (!['allow', 'block'].includes(members)) throw bad('feishu.bots.members', "members 只能是 'allow' | 'block'")
+  const external = raw?.external ?? 'block'
+  if (!['block', 'allow', 'listed'].includes(external)) throw bad('feishu.bots.external', "external 只能是 'block' | 'allow' | 'listed'")
+  const allowAppIds = raw?.allowAppIds ?? []
+  if (!Array.isArray(allowAppIds) || allowAppIds.some((x) => typeof x !== 'string' || !x.startsWith('cli_'))) {
+    throw bad('feishu.bots.allowAppIds', 'allowAppIds 必须是 cli_ 开头的 app_id 数组')
+  }
+  return { members, external, allowAppIds: external === 'listed' ? [...new Set(allowAppIds)] : [] }
+}
+
 export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString() } = {}) {
   if (!isPlainObject(input)) throw bad('', '成员必须是 JSON 对象')
   const mid = id || input.id
@@ -102,17 +147,18 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
   const domain = f.domain ?? 'feishu'
   if (domain !== 'feishu' && domain !== 'lark') throw bad('feishu.domain', "domain 只能是 'feishu' 或 'lark'")
   checkRef('feishu.appSecretRef', f.appSecretRef, mid)
-  const allowFrom = f.allowFrom ?? (f.ownerOpenId ? [f.ownerOpenId] : [])
-  if (!Array.isArray(allowFrom) || allowFrom.some((x) => typeof x !== 'string' || !x)) throw bad('feishu.allowFrom', 'allowFrom 必须是 open_id 字符串数组')
+  const ownerOpenId = str(f.ownerOpenId) || null
+  const access = normalizeAccess(f, ownerOpenId)
+  const bots = normalizeBots(f)
   const feishu = {
     appId,
     domain,
     appSecretRef: f.appSecretRef,
     botOpenId: str(f.botOpenId) || null,
     botName: str(f.botName) || null,
-    ownerOpenId: str(f.ownerOpenId) || null,
-    allowFrom: [...new Set(allowFrom)],
-    visibleToMembers: f.visibleToMembers === true,
+    ownerOpenId,
+    access,
+    bots,
   }
 
   const g = input.github ?? { mode: 'off' }
@@ -218,7 +264,9 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {string} updatedAt
  * @property {boolean} enabled
  * @property {{registryId:string, model:string|null, cwd:string, extraArgs:string[]}} agent
- * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null, allowFrom:string[], visibleToMembers:boolean}} feishu
+ * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null,
+ *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
+ *   bots:{members:'allow'|'block', external:'block'|'allow'|'listed', allowAppIds:string[]}}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{name:string, envKey:string, valueRef:string}[]} toolAccounts
  * @property {{mode:'ask'|'auto', autoAllowKinds:string[]}} permissions

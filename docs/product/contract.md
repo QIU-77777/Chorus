@@ -92,9 +92,16 @@
     "appSecretRef": "secret://alice/feishu.appSecret",
     "botOpenId": null,                 // 连接成功后由 T3 回填
     "botName": null,
-    "ownerOpenId": null,               // 创建者；allowFrom 缺省时取 [ownerOpenId]
-    "allowFrom": ["ou_xxx"],           // 谁能使唤这个成员（open_id）
-    "visibleToMembers": false          // true：其他成员（机器人）可见、可 @ 本成员
+    "ownerOpenId": null,               // 创建者
+    "access": {                        // 哪些「用户」能派活给这个成员
+      "mode": "owner",                 // "owner" 仅创建者 | "custom" 自定义名单 | "chat" 群内所有人 | "all" 所有人
+      "allowFrom": ["ou_xxx"]          // 仅 custom 生效，open_id 数组
+    },
+    "bots": {                          // 哪些「机器人」能派活给这个成员
+      "members": "allow",              // 本守护进程内的其他成员：allow | block
+      "external": "block",             // 外部机器人：block | listed | allow
+      "allowAppIds": ["cli_xxx"]       // 仅 listed 生效，app_id 数组
+    }
   },
   "github": {
     "mode": "off",                     // "off" | "app" | "pat"
@@ -121,7 +128,7 @@
 - 成员配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **权限模式**（`permissions`）：智能体经 ACP `session/request_permission` 申请操作时，`mode:'ask'`（默认）每次都发权限卡片；`mode:'auto'` 时，申请的操作类别（ACP `ToolKind`）在 `autoAllowKinds` 里就自动选「允许一次」，不发卡片，其余类别仍发卡片。`autoAllowKinds` 只能取 `read search fetch think edit`；`execute`、`delete`、`move`、`other` 的影响范围无法由类别判断，永远发卡片。自动放行只选「允许一次」，不会替用户做永久授权；智能体没有给出「允许一次」选项时仍发卡片。`mode:'auto'` 且清单为空等同 `ask`。页面切换到 `auto` 时预选 `read search fetch think`。违规取值 400 `invalid_member`，`field` 为 `permissions.mode` 或 `permissions.autoAllowKinds`。
 - 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
-- 热生效字段：`feishu.allowFrom`、`feishu.visibleToMembers`、`permissions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
+- 热生效字段：`feishu.access`、`feishu.bots`、`permissions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
 
 ## 4. 设置（`settings.json`）
 
@@ -221,7 +228,8 @@
 | POST | `/api/feishu/permission-checks` | T3 | session | 为某个应用创建权限检测 flow |
 | POST | `/api/feishu/lark-cli/ensure` | T3 | session | 检查并准备 lark-cli |
 | GET | `/api/members/:id/chats` | T3 | session | 机器人所在的群 |
-| GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群成员 |
+| GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群成员（用户与机器人分桶） |
+| GET | `/api/members/:id/external-bots` | T3 | session | 已识别到的外部机器人（按 app_id） |
 | GET | `/api/members/:id/invite` | T3 | session | 把机器人拉进新群的指引 |
 | GET | `/api/migrate/instances` | T5 | session | 探测旧实例 |
 | POST | `/api/migrate/preview` | T5 | session | 导入预览 |
@@ -434,7 +442,8 @@
 - `POST /api/feishu/existing-app/verify` 请求 `{appId, appSecret?, appSecretRef?, domain?}`（`appSecret` 与 `appSecretRef` 二选一，同时给或都不给 400 `invalid_request`；`appSecretRef` 只能是 `_flow-` 暂存引用，别的作用域 403 `forbidden`；明文只在此请求出现，立即暂存）→ 202 `Flow`（kind `feishu.verify`）。step：`credentials`（换取令牌，失败码 `invalid_credentials`/`secret_ref_expired`）→ `permissions`（同上）→ `verify`（同上）→ `done`，`result` 同 setup，`ownerOpenId` 恒为 null。
 - `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`，一次性，直接 `done`），`result:{ok, missingScopes, missingEvents, missingOptionalScopes, indeterminate, copyText, consoleUrl}`。
 - `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null}]}`；成员必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。
-- `GET /api/members/:id/chats/:chatId/members` → `{members:[{openId, name, avatar|null, isBot:boolean}]}`，用于「谁能使唤这个成员」人员选择器；不在该群 404 `chat_not_found`。飞书群成员接口不返回机器人，`isBot` 只对已认出的同伴与自己为 true；`avatar` 恒为 null。
+- `GET /api/members/:id/chats/:chatId/members` → `{users:[{openId, name, avatar|null}], bots:[{openId, name, avatar|null, appId}]}`，两个桶来自飞书两个不同接口（`/members` 只返回用户，`/members/bots` 只返回机器人）。不在该群 404 `chat_not_found`。机器人条目里的 `openId` 是**本应用视角**下的 open_id，`appId` 只有在消息里认出来过才有值；`avatar` 恒为 null。
+- `GET /api/members/:id/external-bots` → `{bots:[{appId, name, at}]}`，本成员从群消息里识别到的、不属于本守护进程的机器人，按最近识别时间倒序。成员未运行时返回空数组。
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与机器人私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入机器人」的链接，`qr` 恒为 null。成员不必在运行。
 
 ### 5.9 T5 端点（迁移）
@@ -584,15 +593,16 @@
 
 **标准化消息。** `handlers.onMessage(msg)` 的 `msg` 在契约原字段（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`）之外增加：`memberId`、`workspace:'feishu'`、`sender:{id,name,isBot}`、`mentionedMe`、`chatName`。`userId`、`isBot`、`chatType` 作为兼容字段保留给飞书层自己的测试，handler 只读 `sender`、`mentionedMe`、`isGroup`、`chatName`。`cmdText` 先在原文里剥掉开头的 @ 占位符再还原名字，机器人名带空格（如「Alice Bot」）时命令识别也正确。`handlers.onCardAction({memberId, chatId, userId, action, messageId})`，返回值是卡片回调响应（`{toast}`）；点击者的放行校验在 hub 内完成（`gateAction`），不通过时直接回「无权限」，不进入 handler。
 
-**WorkspaceTransport**（`hub.transport(id)`）：`sendCard(chatId, card, {replyTo})`、`patchCard(cardId, card)`、`sendText(chatId, text, {replyTo})`、`fetchRecent({chatId, threadId, limit})`（话题近况，标准化条目）、`listChats()`、`listChatMembers(chatId)`、`nameOf(personId)`、`workspace`，以及 **`cards`**：卡片构造器集合（`runCard textCard sessionsCard loginCard permissionCard queuedCard… helpCard statusCard`，即 `src/cards.js` 的导出）。handler 通过 `transport.cards.xxx(...)` 取卡片，不直接 `import src/cards.js`；自建协作空间提供自己的同名构造器。`sendCard` 返回的卡片 id 交给 `patchCard`。`patchCard` 对同一张卡片按最小间隔（1 秒）合并：间隔内到达的更新只发最新一份，所有等待者在它发出后一起返回，终态卡片不会被中间帧覆盖或丢弃；飞书限频错误自动退避重试。handler 自己的刷新节流可保留，二者叠加无副作用。
+**WorkspaceTransport**（`hub.transport(id)`）：`sendCard(chatId, card, {replyTo})`、`patchCard(cardId, card)`、`sendText(chatId, text, {replyTo})`、`fetchRecent({chatId, threadId, limit})`（话题近况，标准化条目）、`listChats()`、`listChatMembers(chatId)`（返回 `{users, bots}`）、`listExternalBots()`、`nameOf(personId)`、`workspace`，以及 **`cards`**：卡片构造器集合（`runCard textCard sessionsCard loginCard permissionCard queuedCard… helpCard statusCard`，即 `src/cards.js` 的导出）。handler 通过 `transport.cards.xxx(...)` 取卡片，不直接 `import src/cards.js`；自建协作空间提供自己的同名构造器。`sendCard` 返回的卡片 id 交给 `patchCard`。`patchCard` 对同一张卡片按最小间隔（1 秒）合并：间隔内到达的更新只发最新一份，所有等待者在它发出后一起返回，终态卡片不会被中间帧覆盖或丢弃；飞书限频错误自动退避重试。handler 自己的刷新节流可保留，二者叠加无副作用。
 
 **闸门规则**（hub 内，每条消息现读 `ctx.members.get(id)`，热生效）：
 1. 群消息必须 @ 的是本机器人（按 `botOpenId` 精确比对）；私聊不需要 @。
-2. 人类发送者必须在 `allowFrom` 里；`allowFrom` 为空时取 `[ownerOpenId]`；两者都空则无人可用。不被放行的人发任何内容（含图片等非文本）都不会收到回复。
-3. 机器人发送者（其他成员）：只在群里；本成员 `visibleToMembers=true`；发送者必须是本守护进程里的另一个成员（先查同伴通讯录，查不到就调「查消息」接口取发送者 app_id 对成员表的 `feishu.appId`）。陌生机器人一律不放行。自己发的消息（回流）不放行。
+2. 用户发送者按 `access.mode` 判：`owner` 仅创建者；`custom` 看 `allowFrom`（空则无人）；`chat` 群里任何人、私聊仅创建者；`all` 任何人。身份键是 open_id。
+3. 机器人发送者按 `bots` 判，身份键是 app_id：先查同伴通讯录，查不到就调「查消息」接口取发送者 `id_type=app_id`。命中本守护进程另一个成员 → 要求群聊且 `bots.members='allow'`；不命中 → 按 `bots.external`（`block` 全拦、`allow` 全放、`listed` 只放 `allowAppIds`），外部机器人同样只收群消息。自己发的消息（回流）不放行。
+   机器人在各应用视角下的 open_id 不同，因此白名单只收用户；机器人一律按 app_id 识别。
 4. 话题近况采集在闸门之前，没 @ 我的群消息照常进缓冲；重启后首次被 @ 时用接口补一次（每个话题只补一次，自己发的不记）。
 
-**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的成员在本成员眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某成员的 `botName`/`name`；或机器人发来的消息经「查消息」接口对上成员 `appId`。认出后落盘。提示词里的「可 @ 的同伴」就是「对其他成员可见（`visibleToMembers=true`）且已认出 open_id」的成员。
+**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的成员在本成员眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某成员的 `botName`/`name`；或机器人发来的消息经「查消息」接口对上成员 `appId`。认出后落盘。提示词里的「可 @ 的同伴」就是「`bots.members='allow'` 且已认出 open_id」的成员。识别不到本机成员的机器人记为**外部机器人**，落盘到 `members/<id>/external-bots.json`（`{appId: {name, at}}`），供 `bots.external='listed'` 时勾选。
 
 连接成功后，hub 通过 `ctx.members.update(id, {feishu:{botOpenId, botName}})` 回填机器人信息。
 

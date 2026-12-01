@@ -349,7 +349,7 @@ export class FeishuTransport {
       return
     }
 
-    // 放行闸门（allowFrom、其他成员可见性）。放在「暂不支持」提示之前：
+    // 放行闸门（谁能派活、机器人互通）。放在「暂不支持」提示之前：
     // 不被放行的人发图片，也不该收到机器人的任何回复
     if (this.gate) {
       const senderId = data?.sender?.sender_id?.open_id || data?.sender?.sender_id?.user_id || ''
@@ -888,6 +888,35 @@ export class FeishuTransport {
       for (const m of res.data?.items || []) {
         if (!m?.member_id) continue
         out.push({ openId: m.member_id, name: m.name || '', avatar: null, isBot: false })
+      }
+      pageToken = res.data?.page_token || ''
+      if (!res.data?.has_more || !pageToken) break
+    }
+    return out
+  }
+
+  /**
+   * 群内机器人列表。飞书的用户桶不含机器人，机器人要走 /members/bots；
+   * 这里只拿得到该应用视角下的 open_id 与名字，app_id 要等它发过消息才能解析。
+   * 机器人不在群里返回 null。
+   */
+  async listChatBots(chatId) {
+    const out = []
+    let pageToken = ''
+    for (let page = 0; page < 20; page++) {
+      const res = await this.api({
+        method: 'GET',
+        url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/bots`,
+        params: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
+      })
+      if (res?.code !== 0) {
+        if ([230002, 232009, 232011, 232033].includes(res?.code) || res?.code === 99991672) return null
+        throw Object.assign(new Error(`读取群机器人失败 code=${res?.code} msg=${res?.msg}`), { code: 'feishu_api_error', feishuCode: res?.code })
+      }
+      for (const b of res.data?.items || []) {
+        const openId = b?.bot_id || b?.member_id || ''
+        if (!openId) continue
+        out.push({ openId, name: b.bot_name || b.name || '', avatar: null })
       }
       pageToken = res.data?.page_token || ''
       if (!res.data?.has_more || !pageToken) break

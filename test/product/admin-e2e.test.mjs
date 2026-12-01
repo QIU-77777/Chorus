@@ -283,8 +283,10 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.getByText('改动需要重启成员后生效').waitFor()
   await shot(page, '21-member-directory')
 
-  // 权限：人员选择器 + 互相可见开关
+  // 派活范围（用户）：自定义名单 + 人员选择器
   await page.getByRole('link', { name: '权限' }).click()
+  await page.getByTestId('access-mode-custom').waitFor()
+  assert.equal(await page.getByTestId('access-mode-custom').isChecked(), true, '示例成员用的是自定义名单')
   await page.getByTestId('people').getByText('陈琳').waitFor()
   await page.getByTestId('people-add').click()
   await page.getByTestId('pp-chat').waitFor()
@@ -292,11 +294,23 @@ test('模拟层：成员详情各区块', skip, async () => {
   await shot(page, '22-member-people-picker')
   await page.getByTestId('pp-ok').click()
   await page.getByTestId('people').getByText('王越').waitFor()
-  const sw = page.getByTestId('visible-switch')
+  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.access.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
+
+  // 派活范围（机器人）：本机成员互通开关 + 外部机器人名单
+  const sw = page.getByTestId('bots-members')
   assert.equal(await sw.isChecked(), true)
   await sw.uncheck()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.visibleToMembers === false)
-  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.members === 'block')
+  await page.getByTestId('bots-external').selectOption('listed')
+  await page.getByTestId('ext-bots').getByText('值班机器人').waitFor()
+  await page.getByTestId('ext-bots').getByText('值班机器人').click()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.allowAppIds.includes('cli_ext_ops'))
+  await page.getByTestId('bots-external').selectOption('block')
+  // 切到「群内所有人」后名单不再展示，也不再保留
+  await page.getByTestId('access-mode-chat').click()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'chat')
+  await page.getByTestId('access-mode-custom').click()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'custom')
   // 提示气泡：默认不显示，点击问号后出现说明
   assert.equal(await page.locator('ocb-hint [popover]:popover-open').count(), 0)
   await page.locator('ocb-hint button').first().click()
