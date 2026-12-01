@@ -143,7 +143,7 @@ export class AgentCatalog {
     const e = this.registry.get(registryId)
     if (!e) return null
     const g = this.detect(e).installGuide
-    return { command: g.command, url: g.url, steps: g.steps }
+    return { command: g.command, packageCommand: g.packageCommand, url: g.url, steps: g.steps }
   }
 
   /** 握手缓存里记下的模型清单（登录判定时顺带取得） */

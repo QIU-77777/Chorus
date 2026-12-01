@@ -76,13 +76,18 @@ export function openAgentLogin(agent) {
 }
 
 /** 安装指引（折叠在「更多」里的未安装智能体） */
+/** 安装命令块。命令对所有智能体都成立（ocb agent install <id>），所以每一条都有 */
 export function installBlock(a) {
   const g = a.installGuide || {}
-  if (!g.command && !g.url) return html`<p class="muted">${t.welcome.install}</p>`
-  return html`<div class="stack-sm">
-    ${g.command ? html`<div class="install-cmd"><code>${g.command}</code><button class="btn btn-sm" data-act="copy-cmd" data-cmd="${g.command}">${t.common.copy}</button></div>` : ''}
-    ${g.url ? html`<a href="${g.url}" target="_blank" rel="noopener noreferrer">${t.welcome.installLink}</a>` : ''}
-  </div>`
+  if (!g.command) return html`<p class="muted">${t.welcome.install}</p>`
+  return html`<div class="install-cmd"><code>${g.command}</code><button class="btn btn-sm" data-act="copy-cmd" data-cmd="${g.command}">${t.common.copy}</button></div>`
+}
+
+/** 名称行右侧的官方说明链接；没有官网地址就不占位 */
+export function officialLink(a, cls = '') {
+  const url = a.installGuide?.url
+  if (!url) return ''
+  return html`<a class="${cls}" href="${url}" target="_blank" rel="noopener noreferrer">${t.welcome.installLink}</a>`
 }
 
 export async function handleCopyCmd(el) {

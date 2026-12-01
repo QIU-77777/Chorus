@@ -6,7 +6,7 @@
 import { readFileSync, realpathSync, unlinkSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { uptime } from 'node:os'
-import { resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BRAND, envName } from '../src/brand.js'
 import { createLayout } from '../src/layout.js'
@@ -24,20 +24,25 @@ const HELP = `用法：${BRAND.command} <命令>
   open [--no-open]               在浏览器中打开管理页面（--no-open 只打印链接）
   autostart enable|disable|status [--dry-run]
                                  开启、关闭或查看开机自启（--dry-run 只打印将执行的命令与文件）
+  agent install <id> [--dry-run] 安装一个本地智能体（装完在页面点「重新扫描」）
+  agent list                     列出注册表里的智能体与本机安装状态
   --version                      显示版本
 
 数据目录：环境变量 ${envName('HOME')}，默认 <home>
 `
 
 function parseArgs(argv) {
-  const o = { cmd: argv[0], sub: undefined, noOpen: false, port: undefined, home: undefined, force: false, dryRun: false }
+  const o = { cmd: argv[0], sub: undefined, rest: [], noOpen: false, port: undefined, home: undefined, force: false, dryRun: false }
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === '--no-open') o.noOpen = true
     else if (argv[i] === '--port') o.port = Number(argv[++i])
     else if (argv[i] === '--home') o.home = argv[++i]
     else if (argv[i] === '--force') o.force = true
     else if (argv[i] === '--dry-run') o.dryRun = true
-    else if (!argv[i].startsWith('-') && o.sub === undefined) o.sub = argv[i]
+    else if (!argv[i].startsWith('-')) {
+      if (o.sub === undefined) o.sub = argv[i]
+      else o.rest.push(argv[i])
+    }
   }
   return o
 }
@@ -152,6 +157,76 @@ async function autostartCommand(args, ctx) {
   return 0
 }
 
+/** 注册表数据：优先用守护进程刷过的缓存，没有就用随包发布的快照（离线也能装） */
+function loadRegistryAgents(layout) {
+  const files = [layout.registryCache]
+  const read = (f) => {
+    try {
+      const obj = JSON.parse(readFileSync(f, 'utf8'))
+      // 缓存文件是 { fetchedAt, registry: { agents } }；快照直接是 { agents }
+      const agents = Array.isArray(obj?.agents) ? obj.agents : obj?.registry?.agents
+      return Array.isArray(agents) ? agents : null
+    } catch {
+      return null
+    }
+  }
+  for (const f of files) {
+    const agents = read(f)
+    if (agents) return agents
+  }
+  const snapshot = read(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'agent', 'registry-snapshot.json'))
+  return snapshot?.agents || []
+}
+
+async function agentCommand(args, ctx) {
+  const { layout, platform, out } = ctx
+  const sub = args.sub
+  const usage = `用法：${BRAND.command} agent install <id> | ${BRAND.command} agent list`
+  if (sub !== 'install' && sub !== 'list') {
+    out(usage)
+    return 2
+  }
+  const agents = loadRegistryAgents(layout)
+  if (agents.length === 0) {
+    out('读不到智能体注册表：先运行一次 ' + BRAND.command + ' start 让它联网拉取')
+    return 1
+  }
+  if (sub === 'list') {
+    const { detectAgent } = await import('../src/agent/detect.js')
+    for (const a of agents) {
+      const det = detectAgent(a, { which: (bin) => platform.process.which(bin) })
+      out(`${det.installed ? '✓' : ' '} ${a.id.padEnd(20)} ${a.name}`)
+    }
+    out(`\n已安装的会标 ✓；安装：${BRAND.command} agent install <id>`)
+    return 0
+  }
+  const id = args.rest[0]
+  if (!id) {
+    out(usage)
+    return 2
+  }
+  const entry = agents.find((a) => a.id === id)
+  if (!entry) {
+    out(`注册表里没有 ${id}。可用 ${BRAND.command} agent list 查看`)
+    return 2
+  }
+  const { installAgent } = await import('../src/agent/install.js')
+  const { defaultExec } = await import('../src/platform/common.js')
+  try {
+    const r = await installAgent(entry, { platform, exec: platform.exec || defaultExec, log: (m) => out(m), dryRun: args.dryRun })
+    if (r.dryRun) {
+      out(`将安装 ${entry.name}（${r.kind}）：${r.note}`)
+      return 0
+    }
+    out(`已安装 ${entry.name}${r.target ? `：${r.target}` : ''}`)
+    out(`回到管理页面点「重新扫描」，或运行 ${BRAND.command} status 查看守护进程`)
+    return 0
+  } catch (err) {
+    out(`安装 ${entry.name} 失败：${err.message}`)
+    return 1
+  }
+}
+
 export async function main(argv = process.argv.slice(2), { platform: injected, out = console.log } = {}) {
   const args = parseArgs(argv)
   if (!args.cmd || args.cmd === '--help' || args.cmd === '-h') {
@@ -237,6 +312,8 @@ export async function main(argv = process.argv.slice(2), { platform: injected, o
     }
     case 'autostart':
       return autostartCommand(args, ctx)
+    case 'agent':
+      return agentCommand(args, ctx)
     case 'open': {
       const dj = await runningDaemon(layout, platform)
       if (!dj) {

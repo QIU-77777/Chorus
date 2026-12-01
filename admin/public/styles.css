@@ -52,7 +52,7 @@ ocb-app { display: block; min-height: 100vh; }
 .topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 20px; padding: 0 24px; height: 56px; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(10px); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px; color: var(--text); }
 .brand:hover { text-decoration: none; }
-.brand img { width: 24px; height: 24px; }
+.brand img { width: 24px; height: 24px; border-radius: 7px; }
 .topnav { display: flex; gap: 4px; flex: 1; }
 .topnav a { padding: 6px 12px; border-radius: 8px; color: var(--muted); font-weight: 520; }
 .topnav a:hover { background: var(--surface-2); text-decoration: none; color: var(--text); }
@@ -165,6 +165,10 @@ button.agent-card:hover { border-color: var(--accent); }
 .agent-card .meta { min-width: 0; flex: 1; }
 .agent-card .t { font-weight: 600; }
 .agent-card .d { color: var(--muted); font-size: 12.5px; }
+/* 「更多」里的智能体：官方说明与简介同排贴右边界；简介过长时单行省略，悬停看全文 */
+.agent-desc { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.agent-desc .muted { flex: 1; min-width: 0; }
+.agent-link { flex: none; font-size: 12.5px; white-space: nowrap; }
 .install-cmd { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--surface-2); border-radius: var(--radius-sm); }
 .install-cmd code { flex: 1; overflow-x: auto; white-space: nowrap; }
 

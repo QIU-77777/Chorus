@@ -105,14 +105,19 @@ test('本机探测：已装程序直接启动；只有底层产品时经 npx 启
 
   const d4 = detectAgent(claude, { which: whichOf({}), hints, platformId: 'darwin', arch: 'arm64' })
   assert.equal(d4.installed, false)
-  assert.equal(d4.installGuide.command, 'npm install -g @agentclientprotocol/claude-agent-acp@0.113.0')
+  // 安装命令对所有条目统一成 ocb 自己的子命令；具体包名放在 packageCommand 里
+  assert.equal(d4.installGuide.command, 'ocb agent install claude-acp')
+  assert.equal(d4.installGuide.packageCommand, 'npm install -g @agentclientprotocol/claude-agent-acp@0.113.0')
   assert.match(d4.installGuide.steps.at(-1), /重新扫描/)
 
   const goose = snap.agents.find((a) => a.id === 'goose')
-  assert.equal(installGuideOf(goose, launchCandidates(goose)).command, null)
-  assert.ok(installGuideOf(goose, launchCandidates(goose)).url)
+  // 二进制分发的条目也给安装命令：统一走 ocb agent install，不再出现「有的有、有的没有」
+  const gooseGuide = installGuideOf(goose, launchCandidates(goose))
+  assert.equal(gooseGuide.command, 'ocb agent install goose')
+  assert.equal(gooseGuide.packageCommand, null)
+  assert.ok(gooseGuide.url)
   const fast = snap.agents.find((a) => a.id === 'fast-agent')
-  assert.match(installGuideOf(fast, launchCandidates(fast)).command, /^uv tool install /)
+  assert.equal(installGuideOf(fast, launchCandidates(fast)).packageCommand, 'uv tool install fast-agent-acp==0.10.66')
 })
 
 function makeCatalog(t, { env = {}, bins = { 'fake-acp-agent': FAKE_AGENT }, entries = [FAKE_ENTRY, OTHER_ENTRY], events = [] } = {}) {
@@ -151,7 +156,7 @@ test('目录分类：可添加 / 需登录 / 未安装；握手结果写入缓�
     assert.equal(other.state, 'not_installed')
     assert.equal(other.group, 'more')
     assert.equal(other.installed, false)
-    assert.equal(other.installGuide.command, null)
+    assert.equal(other.installGuide.command, 'ocb agent install other-bin')
     assert.ok(other.installGuide.url)
     assert.deepEqual(catalog.models('fake-acp').models.map((m) => m.id), ['fake-small', 'fake-large'])
     assert.ok(events.some((e) => e.type === 'agents.updated' && e.data.registryId === 'fake-acp'))

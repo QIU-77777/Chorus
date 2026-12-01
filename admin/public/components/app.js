@@ -50,7 +50,7 @@ class OcbApp extends OcbElement {
     if (phase === 'login') return html`<ocb-login ${offline ? html`offline` : ''}></ocb-login>`
     return html`
       <header class="topbar">
-        <a class="brand" href="#/"><img src="/favicon.svg" alt="" width="24" height="24">${t.brand}</a>
+        <a class="brand" href="#/"><img src="/logo.png" alt="" width="24" height="24">${t.brand}</a>
         <nav class="topnav" aria-label="主导航">
           <a href="#/" data-nav="wall">${t.nav.members}</a>
           <a href="#/settings" data-nav="settings">${t.nav.settings}</a>
@@ -111,7 +111,7 @@ class OcbLogin extends OcbElement {
     const offline = this.hasAttribute('offline')
     return html`<div class="page page-narrow">
       <div class="card card-pad stack" style="margin-top:12vh">
-        <div class="row"><img src="/favicon.svg" alt="" width="28" height="28"><h1>${offline ? t.login.offline : t.login.title}</h1></div>
+        <div class="row"><img src="/logo.png" alt="" width="28" height="28"><h1>${offline ? t.login.offline : t.login.title}</h1></div>
         ${offline ? '' : html`<p class="muted">${t.login.text}</p>`}
         <form class="stack-sm" data-submit="submit">
           <div class="field">

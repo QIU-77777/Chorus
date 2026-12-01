@@ -7,7 +7,7 @@ import { api } from '../core/api.js'
 import { navigate } from '../core/router.js'
 import { store, subscribe, loadAgents } from '../core/store.js'
 import { stateBlock, errorBlock, spinner } from './ui.js'
-import { agentCard, agentIcon, openAgentLogin, installBlock, handleCopyCmd } from './agents.js'
+import { agentCard, agentIcon, officialLink, openAgentLogin, installBlock, handleCopyCmd } from './agents.js'
 
 class OcbWelcome extends OcbElement {
   mount() {
@@ -38,7 +38,7 @@ class OcbWelcome extends OcbElement {
         : ''}
       ${more.length
         ? html`<details class="fold" style="margin-top:22px"><summary>${t.welcome.groupMore} · ${more.length}</summary>
-          <div class="fold-body stack">${more.map((a) => html`<div class="stack-sm"><div class="row">${agentIcon(a)}<div class="grow"><div class="t" style="font-weight:600">${a.name}</div><div class="muted">${a.description || ''}</div></div></div>${installBlock(a)}</div>`)}</div></details>`
+          <div class="fold-body stack">${more.map((a) => html`<div class="stack-sm"><div class="row">${agentIcon(a)}<div class="grow"><div class="t">${a.name}</div><div class="agent-desc"><span class="muted ellipsis" title="${a.description || ''}">${a.description || ''}</span>${officialLink(a, 'agent-link')}</div></div></div>${installBlock(a)}</div>`)}</div></details>`
         : ''}
     </div>`
   }

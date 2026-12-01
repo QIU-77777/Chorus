@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchCandidates } from './registry.js'
+import { BRAND } from '../brand.js'
 
 const HINTS_PATH = join(dirname(fileURLToPath(import.meta.url)), 'agent-hints.json')
 
@@ -30,7 +31,7 @@ export function loadHints() {
  * @property {LaunchSpec|null} launch
  * @property {string|null} binPath 命中的可执行文件
  * @property {string|null} productBin 底层产品的命令行（通过 npx/uvx 跑适配器时才有），用于读产品自己的版本
- * @property {{command:string|null, url:string|null, steps:string[]}} installGuide
+ * @property {{command:string, packageCommand:string|null, url:string|null, steps:string[]}} installGuide
  */
 
 /**
@@ -72,23 +73,21 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
   return { installed: false, launch: null, binPath: null, productBin: null, installGuide: guide }
 }
 
-/** 安装指引：npm / uv 包给出一条全局安装命令，二进制分发给出项目主页 */
-export function installGuideOf(entry, cands) {
+/**
+ * 安装指引。命令一律是我们自己的 `ocb agent install <id>`：
+ * 三种分发方式（npx / uvx / 二进制压缩包）在页面上只呈现成一种操作，
+ * 用户不需要知道这个智能体是 npm 包还是压缩包。具体怎么做在 src/agent/install.js。
+ */
+export function installGuideOf(entry, cands, command = BRAND.command) {
   const url = entry.website || entry.repository || null
   const npx = cands.find((c) => c.kind === 'npx')
   const uvx = cands.find((c) => c.kind === 'uvx')
-  let command = null
-  if (npx) command = `npm install -g ${npx.package}`
-  else if (uvx) command = `uv tool install ${uvx.package}`
-  const steps = []
-  if (command) {
-    steps.push(npx ? '确认本机已安装 Node.js 20 或更高版本' : '确认本机已安装 uv')
-    steps.push(`在终端运行：${command}`)
-  } else if (url) {
-    steps.push(`打开 ${url}，按页面说明安装`)
-  }
-  steps.push('安装完成后回到这里点「重新扫描」')
-  return { command, url, steps }
+  const steps = [`在终端运行：${command} agent install ${entry.id}`]
+  if (npx) steps.push(`会通过 npm 全局安装 ${npx.package}`)
+  else if (uvx) steps.push(`会通过 uv 安装 ${uvx.package}`)
+  else steps.push('会下载官方发布包并放到本机的可执行目录')
+  steps.push('装好后回到这里点「重新扫描」')
+  return { command: `${command} agent install ${entry.id}`, packageCommand: npx ? `npm install -g ${npx.package}` : uvx ? `uv tool install ${uvx.package}` : null, url, steps }
 }
 
 /**
