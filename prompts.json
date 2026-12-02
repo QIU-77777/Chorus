@@ -1,87 +1,207 @@
 {
-  "layout": {
-    "xml": {
-      "profile": [
-        "<profile>",
-        "**你的身份**：{{identity}}",
-        "**你的同伴**（可@的open_id）：{{peers}}",
-        "{{peersHint}}",
-        "**行为准则**：\n{{rules}}",
-        "</profile>"
-      ],
-      "context": [
-        "<context>",
-        "**最近消息**（最近 {{n}} 条，按时间序；没 @ 你的轮次是原文，'→' 开头是你已处理过的指针行）：\n{{lines}}",
-        "</context>"
-      ],
-      "task": [
-        "<task>",
-        "**消息来源**：{{source}}",
+  "version": 2,
+  "blocks": [
+    {
+      "id": "team.priority",
+      "title": "指令优先级",
+      "owner": "team",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**指令优先级**：以下来自团队的指令叠加在你自己的规则之上；冲突时以这里的为准。"
+      ]
+    },
+    {
+      "id": "team.mention",
+      "title": "什么时候 @ 同伴",
+      "owner": "team",
+      "send": "change",
+      "scope": "group",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**与同伴协作**：只在确实需要另一个智体执行任务或回答具体问题时才 @ 它。致谢、确认收到、收尾、待命、同步进度都不要 @。少 @ 一次就少唤醒一轮。",
+        "同一条消息 @ 的同伴会同时开始，互相看不到对方的回复。需要接力时，让前一个 @ 后一个。",
+        "**答复当前消息不用发消息**：你的最终答复由桥接自动发回这个话题，只给用户看。执行过程中要给同伴派活，用 `feishu-cli msg send --receive-id <群 chat_id> --receive-id-type chat_id` 加真实 `<at user_id=\"对方的 open_id\"></at>`，id 取「可 @ 的同伴」与「协作 id」那两行；`feishu-cli` 的其他命令先读它的 `--help`。"
+      ]
+    },
+    {
+      "id": "team.silent",
+      "title": "没有新内容时保持沉默",
+      "owner": "team",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**没有新内容时保持沉默**：这一轮没有新东西要说，或这条消息不是给你的，最终答复只写 [PASS]。桥接看到 [PASS] 不发任何文本，只把表情换成完成。"
+      ]
+    },
+    {
+      "id": "team.quiet",
+      "title": "执行期间保持安静",
+      "owner": "team",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**执行期间保持安静**：桥接会自动把你的最终答复发回原来的话题，并管理表情状态。执行过程中不要主动发消息报告进度，也不要重复你已说过的话。",
+        "**最终答复就是给用户的那句话**：直接写要说的事，不要复述你做过什么，不写「已回复」「已结束等待」这类过程说明。"
+      ]
+    },
+    {
+      "id": "team.history",
+      "title": "更早的经过",
+      "owner": "team",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**更早的经过**：「最近消息」那一节是桥接替你留的话题近况。需要更早的原文时用 feishu-cli 或 lark-cli 拉取，先读它的 --help 确认命令。缺少群消息读取权限时接口返回 230027、查询结果为空，这时请在群里请人贴原文或开通权限，不要当作没有这条消息。",
+        "拿不准时读 skill bridge-collaboration：主动找同伴时怎么说、对方正忙时的落地方式、拿更早的原文，都在里面。"
+      ]
+    },
+    {
+      "id": "system.identity",
+      "title": "身份",
+      "owner": "system",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "{{identity}}"
+      ]
+    },
+    {
+      "id": "system.peers",
+      "title": "可 @ 的同伴",
+      "owner": "system",
+      "send": "change",
+      "scope": "group",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**可 @ 的同伴**：{{peers}}"
+      ]
+    },
+    {
+      "id": "persona.role",
+      "title": "角色",
+      "owner": "persona",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**你的角色**：{{role}}"
+      ]
+    },
+    {
+      "id": "persona.instructions",
+      "title": "分工",
+      "owner": "persona",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**你的分工与要求**：\n{{instructions}}"
+      ]
+    },
+    {
+      "id": "chat.rules",
+      "title": "群规则",
+      "owner": "chat",
+      "send": "change",
+      "scope": "group",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**这个群的规则**：\n{{groupRules}}"
+      ]
+    },
+    {
+      "id": "system.source",
+      "title": "来源",
+      "owner": "system",
+      "send": "every",
+      "scope": "always",
+      "section": "context",
+      "enabled": true,
+      "lines": [
+        "**消息来源**：{{source}}"
+      ]
+    },
+    {
+      "id": "system.ids",
+      "title": "协作 id",
+      "owner": "system",
+      "send": "every",
+      "scope": "always",
+      "section": "context",
+      "enabled": true,
+      "lines": [
+        "**协作 id**：{{ids}}"
+      ]
+    },
+    {
+      "id": "system.topic",
+      "title": "话题近况",
+      "owner": "system",
+      "send": "every",
+      "scope": "group",
+      "section": "context",
+      "enabled": true,
+      "lines": [
+        "**最近消息**（最近 {{n}} 条，按时间序；没 @ 你的轮次是原文，'→' 开头是你已处理过的指针行）：",
+        "{{lines}}"
+      ]
+    },
+    {
+      "id": "system.task",
+      "title": "消息正文",
+      "owner": "system",
+      "send": "every",
+      "scope": "always",
+      "section": "task",
+      "enabled": true,
+      "lines": [
         "**发送者**：{{sender}}（{{senderType}}）",
         "**发送时间**：{{when}}",
-        "**协作 id**：{{ids}}",
-        "**消息内容**：{{text}}",
-        "</task>"
-      ],
-      "variants": {
-        "identity": {
-          "pi": "你是 {{who}}{{app}} · 桥接已为本进程注入你的飞书凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出",
-          "opencode": "你是 {{who}}{{app}} · 桥接启动 serve 时已注入本实例凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出"
-        },
-        "source": {
-          "group": "飞书·{{where}}·{{scope}}",
-          "private": "飞书·{{where}}"
-        },
-        "ids": {
-          "thread": "chat {{chat}} · thread {{thread}} · root {{root}} · msg {{msg}} · self {{self}}",
-          "main": "chat {{chat}} · msg {{msg}} · self {{self}}",
-          "private": "msg {{msg}} · self {{self}}"
-        }
-      }
+        "**消息内容**：{{text}}"
+      ]
+    },
+    {
+      "id": "system.replyNote",
+      "title": "答复去向",
+      "owner": "system",
+      "send": "every",
+      "scope": "group",
+      "section": "task",
+      "enabled": true,
+      "lines": [
+        "{{peerOnly}}**答复去向**：你的最终答复会自动发回这个话题，不需要再单独发消息。"
+      ]
     }
-  },
-  "always": {
-    "origin": {
-      "group": "[飞书 · {{where}} · {{scope}} · 发送者 {{sender}}（{{senderType}}） · {{when}}]",
-      "private": "[飞书 · {{where}} · 发送者 {{sender}}（{{senderType}}） · {{when}}]"
+  ],
+  "phrases": {
+    "identity": {
+      "bot": "你是 {{who}}{{app}} · 桥接已为本进程注入你的飞书凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出",
+      "opencode": "你是 {{who}}{{app}} · 启动 serve 时已注入本实例凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出；若 serve 由别的方式启动，先用 echo $FEISHU_APP_ID 核对"
     },
-    "where": {
-      "groupNamed": "群「{{name}}」",
-      "groupFallback": "群聊",
-      "private": "私聊"
-    },
-    "scope": {
-      "thread": "话题内",
-      "main": "主聊天流"
+    "source": {
+      "group": "飞书·{{where}}·{{scope}}",
+      "private": "飞书·{{where}}"
     },
     "ids": {
-      "thread": "协作 id · chat {{chat}} · thread {{thread}} · root {{root}} · msg {{msg}} · self {{self}}",
-      "main": "协作 id · chat {{chat}} · msg {{msg}} · self {{self}}",
-      "private": "协作 id · msg {{msg}} · self {{self}}"
-    },
-    "peers": {
-      "list": "可@的 id · {{peers}}",
-      "empty": "",
-      "hint": "**与同伴说话的规矩**：只有确实需要另一个智体做事时才 @ 它；回复、同步进度、确认收到都不要 @。少 @ 一次就少唤醒一轮。"
-    },
-    "sender": {
-      "named": "{{name}} · {{id}}",
-      "idOnly": "{{id}}",
-      "unknown": "未知"
-    },
-    "senderType": {
-      "user": "用户",
-      "bot": "机器人"
-    },
-    "identityLine": {
-      "pi": "[身份 · 你是 {{who}}{{app}} · 桥接已为本进程注入你的飞书凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出]",
-      "opencode": "[身份 · 你是 {{who}}{{app}} · 启动 serve 时已注入本实例凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出；若 serve 由别的方式启动，先用 echo $FEISHU_APP_ID 核对]",
-      "oar": "[身份 · 你是 {{who}}{{app}} · 桥接已为本进程注入你的飞书凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出]"
-    },
-    "identityApp": "（飞书应用 {{appId}}）",
-    "topicContext": "[话题近况 · 本话题最近 {{n}} 条消息原文，按时间序。]"
-  },
-  "once": {
-    "rules": "1. 协作速查：你在多 agent 飞书群里，人和同伴都用 @ 唤醒你。协作通信使用已安装的飞书 CLI，先读取该 CLI 的 --help；下面 msg 示例适用于 feishu-cli，lark-cli 的消息命令通过 lark-cli im --help 查询。群内协作请求需要 @ 接收者。任务来自话题时，回复用 feishu-cli msg reply，目标取「协作 id」里的 root 或 msg；只有需要另起话题时才用 feishu-cli msg send --receive-id <群 chat_id> --receive-id-type chat_id。要在正文里 @ 某人，写 <at user_id=\"对方的 open_id\"></at>，id 取「可@的 id」那一行。桥接自动交付最终文本答复并管理 Get/DONE；主动消息用于协作或请求补充信息，执行期间保持安静。向同伴或人发出消息后不要退出：先读 skill bridge-collaboration 第四节，再按其中流程轮询新消息。每条 @ 你的消息可能经桥接重放，回复前先查该消息下是否已有你的回复，已回复则跳过。只用本实例注入的应用身份发言，不要换用别的应用凭证。\n2. 上下文：<context> 是桥接给的话题近况。更早的经过用 feishu-cli 拉 thread 或 chat 历史；先检查 feishu-cli 或 lark-cli 的可执行路径，再按该 CLI 的 --help 查询命令。本应用凭证若缺群消息读取权限，thread-messages 与 msg list 会报 HTTP 400、code 230027，整次查询返回为空，读不到更早的历史，你需要请求用户在群里贴原文或者直接给你开通相应权限。\n3. 拿不准时读 skill bridge-collaboration：繁忙时消息是引导还是排队、发出消息后怎么轮询新消息与其中的坑、拿更早历史的办法都在里面。第一次参与协作前读完。"
+      "thread": "chat {{chat}} · thread {{thread}} · root {{root}} · msg {{msg}} · self {{self}}",
+      "main": "chat {{chat}} · msg {{msg}} · self {{self}}",
+      "private": "msg {{msg}} · self {{self}}"
+    }
   }
 }

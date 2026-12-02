@@ -96,7 +96,11 @@ class FakeAgent {
     const id = `fake-${process.pid}-${++this.seq}`
     const s = this.#open(id, params)
     log({ m: 'newSession', cwd: params.cwd, mcpServers: params.mcpServers })
-    return { sessionId: id, configOptions: this.#configOptions(s) }
+    // 模拟 pi-acp：建会话后在 _meta 里给出启动信息，并稍后把同一段文本当一条
+    // agent 消息推下来（真实实现就是 setTimeout 之后整段发一次）
+    const startupInfo = process.env.FAKE_STARTUP_INFO === '1' ? 'fake 1.0.0\n---\n\n## Extensions\n- demo.ts\n' : null
+    if (startupInfo) setTimeout(() => { this.#say(id, startupInfo).catch(() => {}) }, 0)
+    return { sessionId: id, configOptions: this.#configOptions(s), ...(startupInfo ? { _meta: { piAcp: { startupInfo } } } : {}) }
   }
 
   async #restore(params, replay) {

@@ -526,20 +526,20 @@ if (process.argv.includes('--live')) {
   ok(got.length === 1, '降级后 @ 任何人都会响应（已知风险）')
 }
 
-// ---------- 6.4 给模型的来源标注 ----------
+// ---------- 6.4 给模型的事实（buildFacts） ----------
 {
   const { FeishuTransport } = await import('../src/feishu.js')
   const { loadConfig } = await import('../src/config.js')
   const got = []
   const names = new Map([['ou_lild', '小d']])
-  // 用真实默认配置（含 prompt.prefixes 的 rules once 条目），桩里只覆盖飞书凭证
   const cfg = loadConfig()
   // 只覆盖要用的字段，appId/appSecret 必须非空（Lark.Client 构造时校验）
-  cfg.feishu = { appId: 'cli_x', appSecret: 'sec_x', domain: 'feishu', requireMention: true, allowlist: [], names: {} }
+  cfg.feishu = { appId: 'cli_x', appSecret: 'sec_x', domain: 'feishu', requireMention: true, allowlist: [], names: { ou_peer: '同伴甲' } }
   const t = new FeishuTransport(cfg, {
       onMessage: async (m) => got.push(m),
       onCardAction: async () => {},
       nameOf: (id) => names.get(id) || '',
+      backendType: 'acp',
       logger: { info() {}, warn() {}, error() {} },
     },
   )
@@ -564,22 +564,18 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_lild' }, sender_type: 'app' },
   })
-  const o1 = got[0]?.origin || ''
-  ok(/群「桥接话题探针」/.test(o1), '来源标注带群名', o1)
-  ok(/主聊天流/.test(o1), '来源标注区分主聊天流 / 话题内', o1)
-  ok(/ou_lild（机器人）/.test(o1), '来源标注带发送者 open_id 和「人 / 机器人」', o1)
-  ok(/chat oc_g/.test(o1), '主聊天流的来源标注带群 id（@ 唤醒别人要用）', o1)
-  ok(/msg om_o1/.test(o1), '主聊天流的来源标注带本条消息 id', o1)
-  ok(/self ou_me/.test(o1), '来源标注带自己的 open_id', o1)
-  ok(/小d · ou_lild/.test(o1), '知道名字时显示「名字 · open_id」，id 保持完整以便 @ 回去', o1)
-  // 协作机制说明：默认每会话只带一次（oncePrefix），不再混在每条消息的 origin 里
-  // ——规则是静态的，第一条带过就在会话历史里，每轮重复只是白烧 token。
-  // 这里只断言「带没带、带在哪里」，不断言规则文案的具体措辞：文案放在
-  // prompts.json 里就是为方便改，为措辞写的断言只会一次次红。2026-11-10 实测：
-  // once.rules 改写让 13 条措辞断言全部失效，已删除
-  const o1once = got[0]?.oncePrefix || ''
-  ok(o1once.length > 0, '群消息的 oncePrefix 带上协作规则（每会话一次）')
-  ok(!o1.includes(o1once), '协作规则不混进每条消息的来源标注里（避免每轮重复）', o1)
+  const f1 = got[0]?.facts || {}
+  ok(f1.where === '群「桥接话题探针」', '事实里带群名', f1.where)
+  ok(f1.scope === '主聊天流', '事实区分主聊天流 / 话题内', f1.scope)
+  ok(f1.sender === '小d · ou_lild', '发送者给「名字 · open_id」，id 保持完整以便 @ 回去', f1.sender)
+  ok(f1.senderType === '机器人', '发送者类型：机器人')
+  ok(f1.chat === 'oc_g' && f1.msg === 'om_o1' && f1.self === 'ou_me', '协作 id：chat / msg / self', JSON.stringify(f1))
+  ok(f1.app === '（飞书应用 cli_x）', '身份句的应用部分来自配置', f1.app)
+  ok(f1.peers === '同伴甲=ou_peer', '可 @ 的同伴给本应用视角的 open_id', f1.peers)
+  ok(f1.peerOnly === '1', '发送者是同伴时带答复去向的开关')
+  // 句子与排版全在 prompts.json 的块里：事实里只有值，没有来源标注这类拼好的前缀
+  ok(got[0]?.origin === undefined && got[0]?.oncePrefix === undefined && got[0]?.topicContext === undefined && got[0]?.layout === undefined,
+    '消息里不再有 origin / oncePrefix / topicContext / layout 字段')
 
   await t.handleImMessage({
     message: {
@@ -594,16 +590,14 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
   })
-  ok(/话题内/.test(got[1]?.origin || ''), '话题里的消息标注为「话题内」')
-  ok(/root om_o1/.test(got[1]?.origin || ''), '话题里的来源标注带话题根消息 id（回话题发言要用）', got[1]?.origin)
-  ok(/msg om_o2/.test(got[1]?.origin || ''), '话题里的来源标注带本条消息 id', got[1]?.origin)
-  ok(/thread omt_1/.test(got[1]?.origin || ''), '话题里的来源标注带话题 id（拉话题历史要用）', got[1]?.origin)
-  ok(/ou_user（用户）/.test(got[1]?.origin || ''), '人类发送者标为「用户」')
-  ok(got[1]?.oncePrefix !== undefined, 'oncePrefix 字段每条消息都带（由上层决定拼不拼）')
+  const f2 = got[1]?.facts || {}
+  ok(f2.scope === '话题内' && f2.inThread === true, '话题里的消息事实是「话题内」')
+  ok(f2.root === 'om_o1' && f2.thread === 'omt_1' && f2.msg === 'om_o2', '话题里的三个 id 都在', JSON.stringify(f2))
+  ok(f2.senderType === '用户' && f2.peerOnly === '', '人类发送者标为「用户」，不带答复去向')
 
   // 主聊天流里的引用回复：root_id 有值、thread_id 缺失。飞书对任何回复都返回
   // root_id，只有真话题消息才带 thread_id——拿 root_id 判「在话题里」会把它
-  // 误标成话题内，thread 一行还会拿到 om_ 消息 id
+  // 误标成话题内
   await t.handleImMessage({
     message: {
       message_type: 'text',
@@ -616,11 +610,9 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
   })
-  ok(/主聊天流/.test(got[2]?.origin || ''), '主聊天流的引用回复标为主聊天流', got[2]?.origin)
-  ok(!/话题内/.test(got[2]?.origin || ''), '主聊天流的引用回复不标成话题内', got[2]?.origin)
-  ok(!/thread/.test(got[2]?.origin || ''), '没有 thread_id 就不出现 thread 段', got[2]?.origin)
-  ok(!/root/.test(got[2]?.origin || ''), '主聊天流不出现 root 段', got[2]?.origin)
-  ok(/msg om_o2q/.test(got[2]?.origin || ''), '主聊天流的引用回复带本条消息 id', got[2]?.origin)
+  const f3 = got[2]?.facts || {}
+  ok(f3.scope === '主聊天流' && f3.inThread === false, '引用回复仍是主聊天流，不标成话题内')
+  ok(f3.msg === 'om_o2q', '引用回复带本条消息 id')
 
   await t.handleImMessage({
     message: {
@@ -632,55 +624,9 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
   })
-  ok(/私聊/.test(got[3]?.origin || ''), '私聊标注为「私聊」')
-  ok(!(got[3]?.oncePrefix || ''), '私聊不带协作说明（群里没有其他 agent）')
-
-  // 配置化：text 填了就用用户的版本；自定义 always 条目并进每条消息的 origin
-  const t2 = new FeishuTransport(
-    {
-      feishu: { appId: 'cli_x', appSecret: 'sec_x', domain: 'feishu', requireMention: true, allowlist: [], names: {} },
-      prompt: {
-        prefixes: [
-          { id: 'rules', mode: 'once', text: '我的协作规则：先问再做。' },
-          { id: 'house-style', mode: 'always', text: '回答用中文。' },
-        ],
-      },
-    },
-    { onMessage: (m) => got.push(m), onCardAction() {}, nameOf: () => '' },
-  )
-  await t2.handleImMessage({
-    message: {
-      message_type: 'text',
-      chat_type: 'group',
-      chat_id: 'oc_g',
-      message_id: 'om_o4',
-      content: JSON.stringify({ text: '@_user_1 在吗' }),
-      mentions: me,
-    },
-    sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
-  })
-  ok(/我的协作规则：先问再做。/.test(got[4]?.oncePrefix || ''), 'rules 的 text 填了就覆盖内置默认', got[4]?.oncePrefix)
-  ok(/回答用中文。/.test(got[4]?.origin || ''), '自定义 always 前缀并进每条消息的来源标注', got[4]?.origin)
-  // 覆盖后只用用户版本：不等长拼接就说明内置默认还被留着
-  ok((got[4]?.oncePrefix || '') === '我的协作规则：先问再做。', '覆盖后不叠加内置默认')
-
-  // 删掉 rules 条目 = 关闭协作说明
-  const t3 = new FeishuTransport(
-    { feishu: { appId: 'cli_x', appSecret: 'sec_x', domain: 'feishu', requireMention: true, allowlist: [], names: {} }, prompt: { prefixes: [] } },
-    { onMessage: (m) => got.push(m), onCardAction() {}, nameOf: () => '' },
-  )
-  await t3.handleImMessage({
-    message: {
-      message_type: 'text',
-      chat_type: 'group',
-      chat_id: 'oc_g',
-      message_id: 'om_o5',
-      content: JSON.stringify({ text: '@_user_1 在吗' }),
-      mentions: me,
-    },
-    sender: { sender_id: { open_id: 'ou_user' }, sender_type: 'user' },
-  })
-  ok(!(got[5]?.oncePrefix || ''), 'prefixes 清空后不再拼任何 once 前缀')
+  const f4 = got[3]?.facts || {}
+  ok(f4.where === '私聊' && f4.scope === '', '私聊标注为「私聊」')
+  ok(f4.peers === '', '私聊没有群可 @，同伴名单为空')
 
   const cached = await t.resolveChatName('oc_g')
   ok(cached === '桥接话题探针' && t.chatNames.size === 1, '群名只取一次，后续走缓存')
@@ -700,11 +646,11 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_lild' }, sender_type: 'bot' },
   })
-  ok(/ou_lild（机器人）/.test(got[6]?.origin || ''), '事件里 sender_type=bot 也判为机器人发送者', got[6]?.origin)
-  ok(got[6]?.isBot === true, 'sender_type=bot 的消息带 isBot=true（忙等 steer 分支的判据）')
+  ok(got[4]?.facts?.senderType === '机器人', '事件里 sender_type=bot 也判为机器人发送者')
+  ok(got[4]?.isBot === true, 'sender_type=bot 的消息带 isBot=true（忙等 steer 分支的判据）')
 }
 
-// ---------- 6.5 来源标注确实拼进了 prompt ----------
+// ---------- 6.5 事实确实拼进了 prompt ----------
 {
   const { Bridge } = await import('../src/handler.js')
   let sentText = ''
@@ -725,70 +671,87 @@ if (process.argv.includes('--live')) {
     chatType: 'group',
     messageId: 'om_1',
     text: '帮我看下',
-    origin: '[飞书 · 群「探针」 · 主聊天流 · 发送者 ou_x（用户） · 2026/11/5 20:18:05]',
+    facts: {
+      where: '群「探针」', scope: '主聊天流', sender: 'ou_x · ou_x', senderType: '用户',
+      when: '2026/11/5 20:18:05', chat: 'oc_g', thread: '', root: '', msg: 'om_1', self: 'ou_me',
+      who: 'LiLO', app: '（飞书应用 cli_x）', appKind: 'acp', peers: '', isGroup: true, inThread: false,
+      topicLines: '', topicCount: 0, peerOnly: '',
+    },
   }
   await b.runPrompt(msg, b.ctxOf(msg))
-  ok(sentText.startsWith('[飞书 · '), 'prompt 第一行是来源标注', sentText.slice(0, 40))
-  ok(sentText.includes('帮我看下'), '正文没丢')
-  ok(sentText.indexOf(']') < sentText.indexOf('帮我看下'), '来源标注在正文之前')
+  ok(sentText.includes('**消息来源**：飞书·群「探针」·主聊天流'), '来源块进 prompt', sentText.slice(0, 80))
+  ok(sentText.includes('**消息内容**：帮我看下'), '正文没丢')
+  ok(sentText.indexOf('**消息来源**') < sentText.indexOf('**消息内容**：帮我看下'), '来源在正文之前')
+  ok(sentText.includes('<profile>') && sentText.includes('**指令优先级**'), '新会话首条带团队规则')
+
+  // 手工构造、没有事实的消息：直接给正文（没有来源与发送者可拼）
+  let bare = ''
+  const b2 = new Bridge({
+    oc: { getSession: async () => ({ id: 'ses_y', location: { directory: '/tmp' } }), prompt: async (_id, text) => { bare = text } },
+    store: sourceStore(true),
+    config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
+    transport: { ...T, sendCard: async () => 'card_1', sendText: async () => {} },
+    logger: { info() {}, warn() {}, error() {} },
+  })
+  await b2.runPrompt({ chatId: 'oc_g', text: '只有正文', messageId: 'om_bare' }, b2.ctxOf({ chatId: 'oc_g', text: '只有正文' }))
+  ok(bare === '只有正文', '没有事实的消息直接给正文，不拼空壳', bare)
 }
 
-// ---------- 6.6 once 前缀只在新会话的第一条消息拼 ----------
+// ---------- 6.6 块哈希：没变不重发，变了只发那一块 ----------
 {
   const { Bridge } = await import('../src/handler.js')
-  const RULES = '[协作 · 真 mention 的写法…]'
-  // getSession 决定走哪条路：抛错 = 绑定失效，重建新会话（once 要拼）；
-  // 返回会话 = 续聊（once 不拼）。store 里要有对应绑定，否则会再去建会话
-  const mk = (getSession, bound) => {
-    const sent = []
+  const sent = []
+  let persona = { role: '', instructions: '' }
+  const mk = (bound) => {
     const b = new Bridge({
       oc: {
-        getSession,
+        getSession: async () => ({ id: 'ses_x', location: { directory: '/tmp' } }),
         createSession: async () => ({ id: 'ses_new', location: { directory: '/tmp' } }),
         prompt: async (_id, text) => sent.push(text),
       },
       store: sourceStore(bound),
-      config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
+      config: { behavior: {}, agent: { defaultDirectory: '/tmp' }, getPersona: () => persona },
       transport: { ...T, sendCard: async () => 'card_1', sendText: async () => {} },
       logger: { info() {}, warn() {}, error() {} },
     })
-    return { b, sent }
+    return b
   }
-  const msg = {
-    chatId: 'oc_g',
-    chatType: 'group',
-    messageId: 'om_1',
-    text: '帮我看下',
-    origin: '[飞书 · 群「探针」]',
-    oncePrefix: RULES,
+  const facts = {
+    where: '群「探针」', scope: '主聊天流', sender: 'ou_x · ou_x', senderType: '用户',
+    when: '2026/11/5 20:18:05', chat: 'oc_g', thread: '', root: '', msg: 'om_1', self: 'ou_me',
+    who: 'LiLO', app: '（飞书应用 cli_x）', appKind: 'acp', peers: '', isGroup: true, inThread: false,
+    topicLines: '', topicCount: 0, peerOnly: '',
   }
+  const msg = { chatId: 'oc_g', chatType: 'group', messageId: 'om_1', text: '帮我看下', facts }
 
-  // 新会话（getSession 抛错 → 重建）：once 前缀要拼
-  {
-    const { b, sent } = mk(async () => {
-      throw new Error('不存在')
-    }, false)
-    await b.runPrompt(msg, b.ctxOf(msg))
-    ok(sent[0]?.includes(RULES), '新会话的第一条消息拼上 once 前缀', sent[0]?.slice(0, 120))
-    ok(sent[0]?.startsWith('[飞书 · 群「探针」]\n' + RULES), 'once 前缀拼在来源标注之后、正文之前')
-  }
+  // 新会话：哈希表是空的，所有不变的块全发一次
+  const b = mk(true)
+  await b.runPrompt(msg, b.ctxOf(msg))
+  ok(sent[0].includes('**指令优先级**') && sent[0].includes('**执行期间保持安静**'), '新会话把所有 change 块发一次', sent[0].slice(0, 120))
+  ok(sent[0].includes('**发送者**：ou_x · ou_x（用户）'), '任务块每条都发')
 
-  // 续聊会话（getSession 成功）：once 前缀不拼，规则已在会话历史里
-  {
-    const { b, sent } = mk(async () => ({ id: 'ses_x', location: { directory: '/tmp' } }), true)
-    await b.runPrompt(msg, b.ctxOf(msg))
-    ok(!sent[0]?.includes(RULES), '续聊会话不重复拼 once 前缀（靠上下文记住）', sent[0]?.slice(0, 120))
-    ok(sent[0]?.startsWith('[飞书 · 群「探针」]'), '来源标注仍然每条都带')
-  }
+  // 同会话再来一条、内容没变：profile 整段不出现
+  sent.length = 0
+  b.runs.get('ses_x').state.status = 'done'
+  await b.flushRun('ses_x')
+  await b.runPrompt({ ...msg, messageId: 'om_2', facts: { ...facts, msg: 'om_2' } }, b.ctxOf(msg))
+  ok(!sent[0].includes('<profile>'), '内容没变时不重复发块', sent[0].slice(0, 120))
+  ok(sent[0].includes('**消息内容**：帮我看下'), '正文照发')
 
-  // 没有 oncePrefix（比如私聊，或用户关了 rules 条目）：两种情况都不拼，不炸
-  {
-    const { b, sent } = mk(async () => {
-      throw new Error('不存在')
-    }, false)
-    await b.runPrompt({ ...msg, oncePrefix: '' }, b.ctxOf(msg))
-    ok(sent[0]?.startsWith('[飞书 · 群「探针」]') && !sent[0]?.includes('undefined'), 'oncePrefix 为空时干净退化成只有来源标注', sent[0]?.slice(0, 80))
-  }
+  // 改一条规则：只补发那一块，段首给一行约定
+  sent.length = 0
+  b.runs.get('ses_x').state.status = 'done'
+  await b.flushRun('ses_x')
+  persona = { role: '前端审查员', instructions: '' }
+  await b.runPrompt({ ...msg, messageId: 'om_3', facts: { ...facts, msg: 'om_3' } }, b.ctxOf(msg))
+  ok(sent[0].includes('**你的角色**：前端审查员'), '变了的块补发')
+  ok(!sent[0].includes('**执行期间保持安静**'), '没变的块不跟着重发', sent[0].slice(0, 160))
+  ok(sent[0].includes('**约定**：这是本回合变化的部分'), '只含变化块时给一行约定')
+
+  // 换会话（/new）：哈希记录清空，下一条全部重发
+  const b2 = mk(false)
+  await b2.runPrompt({ ...msg, messageId: 'om_4', facts: { ...facts, msg: 'om_4' } }, b2.ctxOf(msg))
+  ok(sent.at(-1).includes('**指令优先级**'), '没有哈希记录就等于新会话，全部重发')
 }
 
 // ---------- 6.6 名字只有一个来源：配置里的 feishu.names ----------
@@ -870,7 +833,7 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_lild' }, sender_type: 'app' },
   })
-  ok(/小d · ou_lild/.test(got[0]?.origin || ''), '成员列表可用时，发送者名字自动补上', got[0]?.origin)
+  ok(/小d · ou_lild/.test(got[0]?.facts?.sender || ''), '成员列表可用时，发送者名字自动补上', got[0]?.facts?.sender)
   ok(memberCalls === 1, '同一个群只拉一次成员列表', `调用了 ${memberCalls} 次`)
 
   await t.handleImMessage({
@@ -884,7 +847,7 @@ if (process.argv.includes('--live')) {
     },
     sender: { sender_id: { open_id: 'ou_human' }, sender_type: 'user' },
   })
-  ok(/邱璟光 · ou_human/.test(got[1]?.origin || ''), '第二个人也直接命中缓存')
+  ok(/邱璟光 · ou_human/.test(got[1]?.facts?.sender || ''), '第二个人也直接命中缓存', got[1]?.facts?.sender)
   ok(memberCalls === 1, '没有重复打接口')
 }
 

@@ -127,6 +127,9 @@ export class Store {
 
   set(key, patch) {
     const prev = this.data.chats[key] || { key }
+    // 绑定的会话换了（/new、/switch、/cd）：旧会话的块哈希跟着作废。新会话
+    // 有没有收到过这些块说不清，全部重发一次是唯一安全的选择
+    if (prev.sessionId && 'sessionId' in patch && prev.sessionId !== patch.sessionId) this.clearPromptMarks(prev.sessionId)
     // chatId 是「发消息的目标会话」，key 是「哪个话题/哪个私聊」的绑定键。
     // 私聊两者相同；群里 key 是 root:<话题根消息>，chatId 仍是群 id。
     const chatId = patch.chatId || prev.chatId || key
@@ -138,7 +141,39 @@ export class Store {
   clearSession(key) {
     const cur = this.data.chats[key]
     if (!cur) return
+    // 会话换掉就没人接着收这些块的续更：哈希一起清，下个会话从头全发
+    if (cur.sessionId) this.clearPromptMarks(cur.sessionId)
     this.data.chats[key] = { ...cur, sessionId: undefined, updatedAt: Date.now() }
+    this.scheduleSave()
+  }
+
+  // ---------- 提示词块的发送记录 ----------
+  //
+  // 按会话记「上次发出去的每一块渲染结果」的哈希（src/prompt-blocks.js）。只有变化的块
+  // 才重发，所以这张表不能跟着会话历史走——它属于桥接和这个会话之间的约定。
+
+  /** 某个会话上次发出去的块哈希；没有记录返回空对象（新会话 = 全部要发） */
+  promptMarks(sessionId) {
+    return { ...(this.data.promptMarks?.[sessionId] || {}) }
+  }
+
+  setPromptMarks(sessionId, marks) {
+    if (!sessionId) return
+    const all = this.data.promptMarks || (this.data.promptMarks = {})
+    if (!marks || !Object.keys(marks).length) {
+      if (!all[sessionId]) return
+      delete all[sessionId]
+      this.scheduleSave()
+      return
+    }
+    all[sessionId] = { ...marks }
+    this.scheduleSave()
+  }
+
+  /** 会话续接失败时清掉：下一个回合全部重发 */
+  clearPromptMarks(sessionId) {
+    if (!sessionId || !this.data.promptMarks?.[sessionId]) return
+    delete this.data.promptMarks[sessionId]
     this.scheduleSave()
   }
 

@@ -1,7 +1,5 @@
 import * as Lark from '@larksuiteoapi/node-sdk'
-import { PROMPT_TEMPLATES, deepMerge } from './config.js'
 import { TopicLog, contextKeyOf, flattenContent, renderTopicContext } from './topic-context.js'
-import { render } from './template.js'
 
 /**
  * 飞书侧传输层：长连接收事件 + 发/改卡片。
@@ -91,13 +89,6 @@ export class FeishuTransport {
     this.patchLast = new Map()
     this.recentFetched = new Set()
     this.cfg = config.feishu
-    // prompt 前缀配置（src/config.js 的 prompt 段）：来源标注是每条消息都带的
-    // 动态数据，协作规则这类静态说明走 once 模式，每个会话只带一次
-    this.promptCfg = config.prompt || {}
-    // 发给模型的文案模板。默认来自 prompts.json，按 always / once 分组，组内
-    // 字典是互斥选项。测试与探针直接构造时 config 里没有 templates，这里兜底。
-    // 深合并让实例只覆盖一个选项也能保留同组其余选项。
-    this.tpl = deepMerge(PROMPT_TEMPLATES, config.prompt?.templates || {})
     this.log = logger
     this.onMessage = onMessage
     this.onCardAction = onCardAction
@@ -315,7 +306,7 @@ export class FeishuTransport {
           this.topicLog.push(contextKeyOf(m), {
             messageId: m.message_id,
             // 飞书 im.message.receive_v1 的 message.create_time 是**毫秒**级
-            // 时间戳字符串（13 位）。buildPrefix 的 when 与 probe-msg 都直接
+            // 时间戳字符串（13 位）。buildFacts 的 when 与 probe-msg 都直接
             // new Date(Number(...))，这里必须同口径。写成 *1000 会把毫秒再乘
             // 一千倍，近况行的 [HH:MM] 落到公元五万年——实测探针抓到的
             ts: Number(m.create_time) || Date.now(),
@@ -429,43 +420,19 @@ export class FeishuTransport {
     const isBot = normSenderType(data?.sender?.sender_type) === 'app'
 
     /**
-     * 给模型拼前缀。
+     * 给模型的事实与 id。
      *
      * 以前只发正文，模型看到的就是一句光秃秃的中文，于是它得靠 `ls` / 读仓库
      * 反推「我在哪儿、谁在跟我说话」—— 实测一次打招呼花了 9 分 12 秒、48 步。
      * 名字只来自配置里的 feishu.names（人工声明）或群成员接口，攒不到就只给
      * id —— id 必须完整，截断了就 @ 不回去。
      *
-     * 四行：来源标注（在哪、谁说的）→ 协作 id → 身份 → 可@的同伴，最后拼配置里
-     * 的 always 前缀。拼装在 buildPrefix 里，纯函数，测试直接喂事件字段。
+     * 这里只算事实，不拼句子：哪一段、哪一行、发不发，全在 prompts.json 的块里。
      */
     const chatName = isGroup ? await this.resolveChatName(m.chat_id) : ''
     const nick = (await this.resolveSenderName(m.chat_id, userId)) || ''
-    // 配置里的 prompt 前缀，按模式分两路。always 的（含用户自定义）并进本条
-    // 消息的前缀；once 的（协作规则）单独交给上层——它只在该会话的第一条消息
-    // 拼，之后靠上下文记住，每轮重复只是白烧 token
-    const { always, once } = this.prefixTexts(isGroup)
-    const originBlock = this.buildPrefix({ m, self, userId, isBot, chatName, nick, always })
-    // 话题近况：群消息被 @ 唤醒时带上盲区原文（本条自身排除，它就是 prompt）。
-    // 拆出 header / lines / count：plain 要拼成一块字符串，xml 要单独的原文行
     if (isGroup && this.topicContextOn()) await this.backfillTopic(m, self).catch(() => {})
-    const tcp = isGroup ? this.topicContextParts(m) : { header: '', lines: '', count: 0 }
-    const topicContext = tcp.lines ? `${tcp.header}\n${tcp.lines}` : ''
-    // origin / oncePrefix / topicContext 三个字段两种模式都照旧生成：它们是
-    // msg 的稳定契约（排队快照、命令分流、既有测试都靠它们）。xml 只是额外
-    // 带一份结构化 layout，由 runPrompt 决定最终用哪套拼 body。
-    const layout = this.promptLayout() === 'xml'
-      ? {
-          mode: 'xml',
-          xml: this.tpl.layout.xml,
-          parts: this.buildLayoutParts({
-            m, self, userId, isBot, chatName, nick,
-            rules: [always, once].filter(Boolean).join('\n'),
-            topicLines: tcp.lines,
-            topicCount: tcp.count,
-          }),
-        }
-      : null
+    const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick })
 
     await this.onMessage({
       memberId: this.memberId,
@@ -481,10 +448,7 @@ export class FeishuTransport {
       isGroup,
       userId,
       isBot,
-      origin: originBlock,
-      oncePrefix: once,
-      topicContext,
-      layout,
+      facts,
       text,
       // 命令判定用剥掉开头 @ 的版本。@ 占位符全部还原之后，群里
       // 「@Lil_P /help」的 text 不再以 / 开头，handler 的命令分流认不出它，
@@ -497,15 +461,6 @@ export class FeishuTransport {
   }
 
   /**
-   * 把配置里的 prompt 前缀按模式分成两堆。
-   *
-   * always：每条消息都拼，静态文本并进来源标注那段。
-   * once：每个会话的第一条消息拼一次，由上层决定要不要拼。
-   *
-   * id 为 rules 的条目：text 留空用 templates.once.rules（prompts.json），
-   * 填写则用你的版本。只在群里拼，私聊没有同伴。删掉条目即关闭该前缀。
-   */
-  /**
    * 话题近况的开关与限额。默认开：这是「话题内失忆」的直接补法，关掉的人
    * 自己知道为什么。条数 / 字数都留了配置口。
    */
@@ -514,19 +469,12 @@ export class FeishuTransport {
   }
 
   /**
-   * body 结构开关：xml = 三段 XML 键值，plain = 旧的方括号线性拼装。
-   * 只认这两个值；写错配置按 xml 处理，不静默退回旧行为。
-   */
-  promptLayout() {
-    return this.behaviorCfg.promptLayout === 'plain' ? 'plain' : 'xml'
-  }
-
-  /**
-   * 话题近况拆成 header / lines / count：plain 要「头 + 行」一整块字符串，
-   * xml 要单独的原文行与条数去填「话题近况」键。快照是纯读，一次算完共用。
+   * 话题近况的原文行与条数。快照是纯读，一次算完交给 buildFacts。
+   * 不给 header：标题在 prompts.json 的 system.topic 块里，模型看到的那句
+   * 「最近 N 条，按时间序」由文件里的模板拼。
    */
   topicContextParts(m) {
-    const empty = { header: '', lines: '', count: 0 }
+    const empty = { lines: '', count: 0 }
     if (!this.topicContextOn()) return empty
     const limit = Number(this.behaviorCfg.topicContextMessages) || 20
     const maxChars = Number(this.behaviorCfg.topicContextChars) || 2500
@@ -534,43 +482,25 @@ export class FeishuTransport {
     if (!items.length) return empty
     const { text, count } = renderTopicContext(items, (id) => this.nameOf?.(id) || '', { maxChars })
     if (!text) return empty
-    return { header: render(this.tpl.always.topicContext, { n: count }), lines: text, count }
-  }
-
-  /** 兼容旧调用：拼成 plain 模式要的「头 + 行」一块 */
-  buildTopicContext(m) {
-    const { header, lines } = this.topicContextParts(m)
-    return lines ? `${header}\n${lines}` : ''
-  }
-
-  prefixTexts(isGroup) {
-    const list = this.promptCfg?.prefixes || []
-    let always = ''
-    let once = ''
-    const append = (bucket, text) => {
-      if (bucket) bucket += '\n'
-      return bucket + text
-    }
-    for (const p of list) {
-      if (!p || typeof p !== 'object') continue
-      let text
-      if (p.id === 'rules') {
-        if (!isGroup) continue // 协作规则只在群里有意义
-        text = p.text || this.tpl.once.rules
-      } else {
-        text = p.text
-      }
-      if (!text) continue
-      if (p.mode === 'once') once = append(once, text)
-      else always = append(always, text)
-    }
-    return { always, once }
+    return { lines: text, count }
   }
 
   /**
-   * 把一条消息的事实算成一组变量：来源标注、协作 id、身份、可@的同伴。
-   * plain 与 xml 两套布局共用同一份事实，避免「方括号版本说在话题内、
-   * XML 版本说在主聊天流」这类分叉。
+   * 可 @ 的同伴：来源只有配置里的 feishu.names。open_id 按应用隔离——我眼里
+   * Lil_O 的 id 和 Lil_O 眼里自己的 id 不是同一个值，所以这里给的必须是
+   * 「本应用视角」的那一个，也正是 @ 唤醒时要传的值。按 id 排自己；自身
+   * open_id 没拿到时（bot/v3/info 失败且没配 botOpenId）退一级按名字排，
+   * 否则名单里会有自己，@ 自己会直接起循环。
+   */
+  peerList(self) {
+    return Object.entries(this.cfg.names || {})
+      .filter(([id, name]) => id && id !== self?.open_id && name !== self?.name)
+      .map(([id, name]) => `${name || '?'}=${id}`)
+      .join('，')
+  }
+
+  /**
+   * 把一条消息的事实算成一组变量：谁、在哪、谁说的、什么时候、协作 id、近况。
    *
    * 为什么把 id 全给出来：飞书里 agent 之间的每一次互动都要落到具体的
    * chat / thread / message 上——@ 唤醒别人要 chat_id，拉话题历史要
@@ -579,124 +509,40 @@ export class FeishuTransport {
    * logs/bridge.log 里翻剩下的（真实事故：回复话题前满仓库找 root 消息 id）。
    *
    * 纯函数、不碰网络：测试直接喂事件字段（scripts/test-prompt-ids.mjs）。
+   * 这里只描述事实，不排版面：哪条落到哪一段、什么时候发，全由
+   * prompts.json 的块决定（src/prompt-blocks.js）。
    */
-  prefixVars({ m, self, userId = '', isBot = false, chatName = '', nick = '' }) {
-    const a = this.tpl.always
+  buildFacts({ m, self, userId = '', isBot = false, chatName = '', nick = '' }) {
     const isGroup = m.chat_type === 'group'
-    const sender = nick
-      ? render(a.sender.named, { name: nick, id: userId })
-      : userId
-        ? render(a.sender.idOnly, { id: userId })
-        : a.sender.unknown
-    // 可@的同伴：来源只有配置里的 feishu.names。open_id 按应用隔离——我眼里
-    // Lil_O 的 id 和 Lil_O 眼里自己的 id 不是同一个值，所以这里给的必须是
-    // 「本应用视角」的那一个，也正是 @ 唤醒时要传的值。按 id 排自己；自身
-    // open_id 没拿到时（bot/v3/info 失败且没配 botOpenId）退一级按名字排，
-    // 否则名单里会有自己，@ 自己会直接起循环
-    const peers = Object.entries(this.cfg.names || {})
-      .filter(([id, name]) => id && id !== self?.open_id && name !== self?.name)
-      .map(([id, name]) => `${name || '?'}=${id}`)
-      .join(' · ')
-    // 在可@名单之后补一句使用规矩：智体之间靠 mention 通信，回一条话不等于
-    // 要 @ 对方；这句话缺了，两边容易互相唤醒到停不下来
-    const peersHint = peers ? (a.peers.hint || '') : ''
-    // 变量一次备齐，每个模板自己取所需：实例覆盖了某个模板时，不会因为
-    // 「代码只给那一版传了变量」而渲染出空占位符
-    const vars = {
-      name: chatName,
+    // 会话 id 是溯源主键：只有真话题消息才带 thread_id。root_id 在任何回复
+    // 场景都会返回——主聊天流里一句普通的引用回复也带 root_id（指向被引用的
+    // 那条），拿它当「在话题里」的判据会把主聊天流的回复误标成话题内，thread
+    // 一行还会拿到 om_ 消息 id，模型照着跑 msg thread-messages 必然失败。所以
+    // 位置与 id 的判定一律看 thread_id
+    const inThread = isGroup && Boolean(m.thread_id)
+    const { lines, count } = this.topicContextParts(m)
+    return {
+      who: self?.name || this.cfg.botName || '',
+      app: this.cfg.appId ? `（飞书应用 ${this.cfg.appId}）` : '',
+      appKind: this.backendType || '',
+      where: isGroup ? (chatName ? `群「${chatName}」` : '群聊') : '私聊',
+      scope: isGroup ? (inThread ? '话题内' : '主聊天流') : '',
+      sender: nick ? `${nick} · ${userId}` : userId || '未知',
+      senderType: isBot ? '机器人' : '用户',
+      when: new Date(Number(m.create_time) || Date.now()).toLocaleString('zh-CN', { hour12: false }),
       chat: m.chat_id || '',
       thread: m.thread_id || '',
       root: m.root_id || '',
       msg: m.message_id || '',
       self: self?.open_id || '未知',
-      peers,
-      peersHint,
-      sender,
-      senderType: isBot ? a.senderType.bot : a.senderType.user,
-      when: new Date(Number(m.create_time) || Date.now()).toLocaleString('zh-CN', { hour12: false }),
-    }
-    const where = isGroup
-      ? chatName
-        ? render(a.where.groupNamed, vars)
-        : a.where.groupFallback
-      : a.where.private
-    // 会话 id 是溯源主键：只有真话题消息才带 thread_id。root_id 在任何回复
-    // 场景都会返回——主聊天流里一句普通的引用回复也带 root_id（指向被引用的
-    // 那条），拿它当「在话题里」的判据会把主聊天流的回复误标成话题内，thread
-    // 一行还会拿到 om_ 消息 id，模型照着跑 msg thread-messages 必然失败。所以
-    // 位置与 id 的判定一律看 thread_id；id 本身在下面的 ids 行
-    const inThread = isGroup && Boolean(m.thread_id)
-    vars.where = where
-    vars.scope = isGroup ? render(inThread ? a.scope.thread : a.scope.main, vars) : ''
-    return { a, isGroup, inThread, peers, vars }
-  }
-
-  /** plain 布局：来源标注 + 协作 id + 身份 + 可@的同伴 + 自定义前缀 */
-  buildPrefix({ m, self, userId = '', isBot = false, chatName = '', nick = '', always = '' }) {
-    const { a, isGroup, inThread, peers, vars } = this.prefixVars({ m, self, userId, isBot, chatName, nick })
-    const origin = isGroup ? render(a.origin.group, vars) : render(a.origin.private, vars)
-    const ids = isGroup
-      ? inThread
-        ? render(a.ids.thread, vars)
-        : render(a.ids.main, vars)
-      : render(a.ids.private, vars)
-    // 私聊里没有群可 @，同伴行是死信息，不拼
-    const peersLine = isGroup && peers ? render(a.peers.list, vars) : a.peers.empty || ''
-    const peersRule = isGroup && peers ? (a.peers.hint || '') : ''
-    // 身份行：告诉模型「你是谁」。两个后端都注入了本实例凭证，只是注入点
-    // 不同（pi 起子进程时、opencode 起 serve 时），文案按后端选一句；
-    // opencode 那句额外提醒「serve 若不是由桥接脚本启动则未注入」。
-    // 修的就是「Lil_P 的代理发出的问候以 Lil_O 的应用到达群里」那次事故
-    const identity = this.identityLine(self)
-
-    return [origin, ids, identity, peersLine, peersRule, always].filter(Boolean).join('\n')
-  }
-
-  /**
-   * xml 布局要填的字段。所有文案仍在 prompts.json：where / scope / sender /
-   * senderType 复用 always 组的模板值，身份句用 layout.xml.identityLine，
-   * 这里只做取值和分隔符转换，不写任何发给模型的句子。
-   *
-   * rules = 配置里的 always + once 前缀，一并放进 <profile>：它们本来就是
-   * 静态说明，首条发过之后靠会话历史记住，与 once 的省 token 契约一致。
-   */
-  buildLayoutParts({ m, self, userId = '', isBot = false, chatName = '', nick = '', rules = '', topicLines = '', topicCount = 0 }) {
-    const { isGroup, inThread, peers, vars } = this.prefixVars({ m, self, userId, isBot, chatName, nick })
-    const { who, app, key } = this.identityParts(self)
-    return {
-      ...vars,
+      peers: isGroup ? this.peerList(self) : '',
       isGroup,
       inThread,
-      peers: isGroup && peers ? peers.split(' · ').join('，') : '',
-      who,
-      app,
-      identityKey: key,
-      rules,
-      topicLines,
-      topicCount,
+      topicLines: lines,
+      topicCount: count,
+      // 发送者是同伴时，答复去向那句话才出现（块里用它当整行的开关）
+      peerOnly: isBot ? '1' : '',
     }
-  }
-
-  /** 身份文案的变量：两个后端注入点不同，文案按后端选一句 */
-  identityParts(self) {
-    const a = this.tpl.always
-    return {
-      who: self?.name || this.cfg.botName || '',
-      app: this.cfg.appId ? render(a.identityApp, { appId: this.cfg.appId }) : '',
-      // acp：成员子进程的环境由守护进程按成员注入飞书凭证，文案与 pi 一致
-      key: this.backendType === 'pi' || this.backendType === 'acp' ? 'pi' : this.backendType === 'oar' ? 'oar' : 'opencode',
-    }
-  }
-
-  /**
-   * 身份声明行（plain 用）：本机器人是谁、飞书应用是哪个、飞书 CLI 的身份
-   * 从哪来。拿不到名字时返回空串（不加行），老行为不变。
-   * xml 用的是 layout.xml.identityLine，不带方括号。
-   */
-  identityLine(self) {
-    const { who, app, key } = this.identityParts(self)
-    if (!who) return ''
-    return render(this.tpl.always.identityLine[key], { who, app })
   }
 
   async handleCardAction(data) {

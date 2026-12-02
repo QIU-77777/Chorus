@@ -57,6 +57,16 @@ export class TaskDelivery {
   finish(record, state, meta) {
     if (record.phase === 'pending' || record.phase === 'cleanup') return
     const endedAt = state.endedAt || Date.now()
+    record.endedAt = endedAt
+    record.status = state.status
+    record.phase = 'pending'
+    // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把 Get 换成 DONE。
+    // 只裁掉文本：失败与中止的说明照旧发，那两句话用户必须看到
+    if (state.status === 'done' && String(state.finalText || '').trim() === '[PASS]') {
+      record.pieces = []
+      this.store.saveDelivery(record)
+      return
+    }
     const elapsed = Number.isFinite(state.startedAt) ? `${Math.max(0, (endedAt - state.startedAt) / 1000).toFixed(1)}s` : '未知'
     const footer = `目录：${meta.directory || '未知'} · 模型：${meta.model || '未知'} · 耗时：${elapsed} · 步数：${Number.isFinite(state.steps) ? state.steps : '未知'}`
     const body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
@@ -71,9 +81,6 @@ export class TaskDelivery {
       record.deliveryError = err.message
       this.log.warn?.(`任务答复分片失败 ${record.taskId}: ${err.message}`)
     }
-    record.endedAt = endedAt
-    record.status = state.status
-    record.phase = 'pending'
     record.pieces = texts.map((text, index) => ({ text, uuid: createHash('sha256').update(`${record.ownerId}:${record.memberId}:${record.taskId}:${index}`).digest('hex').slice(0, 40), ...(record.deliveryError ? { blocked: true, error: record.deliveryError } : {}) }))
     this.store.saveDelivery(record)
   }

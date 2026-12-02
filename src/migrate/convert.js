@@ -15,7 +15,7 @@ const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 const BEHAVIOR_DEFAULTS = {
   streamIntervalMs: 1800, showReasoning: false, showTools: false, maxBodyChars: 6000,
   idleTimeoutMs: 300000, toolIdleTimeoutMs: 1800000, maxParallel: 2,
-  topicContext: true, topicContextMessages: 20, topicContextChars: 2500, promptLayout: 'xml',
+  topicContext: true, topicContextMessages: 20, topicContextChars: 2500,
 }
 
 /** 从署名邮箱推出 GitHub 账号名：`12345+name[bot]@users.noreply.github.com` → `name[bot]` */

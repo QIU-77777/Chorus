@@ -8,8 +8,8 @@
  *      renderTopicContext（原文行、指针行、两级截断、保尾）
  *   2. FeishuTransport 集成：采集发生在 @ 闸门**之前**（没 @ 的轮次被留下），
  *      被唤醒时快照随消息下发、自身排除；私聊不带；主聊天流按群聚
- *   3. Bridge 集成：runPrompt 把近况拼进 prompt（规则在前、近况贴正文），
- *      排队条目也带上快照
+ *   3. Bridge 集成：runPrompt 把近况块拼进 <context>，规则在 <profile>、
+ *      正文在 <task>；排队条目也带着入队时的事实
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -195,8 +195,8 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   )
   await t.handleImMessage(ev({ id: 'om_3', text: '@_user_1 按刚才的方案继续', mentions: ME }))
   ok(seen.length === 1, '没 @ 我的消息不触发 onMessage（闸门语义不变）')
-  const ctx = seen[0]?.topicContext || ''
-  ok(ctx.includes('[话题近况'), '唤醒消息带上话题近况头')
+  const ctx = seen[0]?.facts?.topicLines || ''
+  ok(seen[0]?.facts?.topicCount === 2, '唤醒消息带上近况条数（头的文案在 prompts.json 的 system.topic 块里）')
   ok(ctx.includes('10:00') && !ctx.includes('NaN'), 'create_time 按毫秒口径渲染（不是秒，也不是公元五万年）')
   ok(ctx.includes('方案A更好'), '没 @ 我的轮次原文在近况里')
   ok(ctx.includes('李四（机器人）') && ctx.includes('先改配置'), '其他 agent 的发言在近况里（带机器人标注）')
@@ -210,7 +210,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   await t.handleImMessage(ev({ id: 'om_1', text: '方案A更好' }))
   await t.handleImMessage(ev({ id: 'om_2', text: '@_user_1 先查一下现状', mentions: ME }))
   await t.handleImMessage(ev({ id: 'om_3', text: '@_user_1 好了继续', mentions: ME }))
-  const ctx = seen.at(-1)?.topicContext || ''
+  const ctx = seen.at(-1)?.facts?.topicLines || ''
   ok(ctx.includes('→ ') && ctx.includes('（已 @ 我）') && ctx.includes('先查一下现状'), '更早 @ 我的轮次给指针行')
   ok(!ctx.includes('好了继续'), '当前消息排除')
   ok(ctx.includes('方案A更好'), '没 @ 我的轮次仍给全文')
@@ -222,7 +222,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   await t.handleImMessage(ev({ id: 'om_1', text: '方案A更好' }))
   await t.handleImMessage(ev({ id: 'om_2', senderId: 'ou_me', senderType: 'app', type: 'interactive', content: '{}' }))
   await t.handleImMessage(ev({ id: 'om_3', text: '@_user_1 继续', mentions: ME }))
-  const ctx = seen[0]?.topicContext || ''
+  const ctx = seen[0]?.facts?.topicLines || ''
   ok(!ctx.includes('[卡片]'), '自己的卡片不进近况（模型知道自己说过什么）')
 }
 
@@ -231,7 +231,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   const { t, seen } = mkTransport()
   await t.handleImMessage(ev({ id: 'om_1', text: '主聊天流闲聊', rootId: null }))
   await t.handleImMessage(ev({ id: 'om_2', text: '@_user_1 帮我干个活', rootId: null, mentions: ME }))
-  const ctx = seen[0]?.topicContext || ''
+  const ctx = seen[0]?.facts?.topicLines || ''
   ok(ctx.includes('主聊天流闲聊'), '主聊天流的近况按群聚（那里每次 @ 都是新会话，近况是唯一上下文）')
 }
 
@@ -240,7 +240,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   const { t, seen } = mkTransport()
   await t.handleImMessage(ev({ id: 'om_1', text: '别的话题的讨论', rootId: 'om_other' }))
   await t.handleImMessage(ev({ id: 'om_2', text: '@_user_1 开始', rootId: 'om_r', mentions: ME }))
-  const ctx = seen[0]?.topicContext || ''
+  const ctx = seen[0]?.facts?.topicLines || ''
   ok(!ctx.includes('别的话题的讨论'), '别的话题（root）的近况不串扰')
 }
 
@@ -251,7 +251,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   await t.handleImMessage(priv('om_1', '私聊第一句'))
   await t.handleImMessage(priv('om_2', '私聊第二句'))
   ok(seen.length === 2, '私聊消息条条都处理（无 @ 闸门）')
-  ok(seen.every((m) => !m.topicContext), '私聊不带话题近况')
+  ok(seen.every((m) => !m.facts.topicLines), '私聊不带话题近况')
 }
 
 {
@@ -259,7 +259,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   const { t, seen } = mkTransport({ behavior: { topicContext: false } })
   await t.handleImMessage(ev({ id: 'om_1', text: '方案A更好' }))
   await t.handleImMessage(ev({ id: 'om_2', text: '@_user_1 继续', mentions: ME }))
-  ok(!seen[0].topicContext, 'topicContext=false 时不带近况')
+  ok(!seen[0].facts.topicLines, 'topicContext=false 时不带近况')
 }
 
 {
@@ -273,7 +273,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
     }),
   )
   await t.handleImMessage(ev({ id: 'om_2', text: '@_user_1 继续', mentions: ME }))
-  ok(seen[0].topicContext.includes('富文本讨论内容'), 'post 富文本拉平后进近况')
+  ok(seen[0].facts.topicLines.includes('富文本讨论内容'), 'post 富文本拉平后进近况')
 }
 
 // ---------- Bridge 集成：runPrompt 拼进 prompt ----------
@@ -308,48 +308,61 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
     switchAgent: async () => true,
     replyPermission: async () => true,
   }
+  // 个性规则随回合变：改一个字就能看出「只发变化块」的效果
+  let persona = { role: '', instructions: '' }
   const cfg = {
     feishu: { allowlist: [], names: {} },
     agent: { defaultDirectory: '/tmp', defaultModel: '' },
     behavior: { streamIntervalMs: 1800, maxParallel: 0, idleTimeoutMs: 0, maxBodyChars: 6000 },
+    getPersona: () => persona,
+    getGroupRules: () => '',
   }
   const bridge = new Bridge({ oc, store, config: cfg, transport, capabilities: { type: 'opencode' } })
   const ctx = { key: 'root:om_r', chatId: 'oc_c', replyTo: 'om_r' }
 
-  const block = '[话题近况 · 本话题最近 2 条消息原文，按时间序。没 @ 我的轮次我原本收不到，这段是桥接替我带上的；→ 开头的已 @ 过我，正文我已收到过]\n[10:00] 张三: 方案A更好\n[10:05] 李四: 先改配置'
-  await bridge.runPrompt(
-    { text: '按刚才的方案继续', origin: '[飞书 · 群「X」]', oncePrefix: 'RULES', topicContext: block, isGroup: true, messageId: 'om_9', userId: 'ou_u1' },
-    ctx,
-  )
+  const facts = {
+    who: 'LiLO', app: '（飞书应用 cli_x）', appKind: 'acp',
+    where: '群「X」', scope: '话题内', sender: '张三 · ou_u1', senderType: '用户',
+    when: '2026/11/11 10:00:00', chat: 'oc_c', thread: 'omt_1', root: 'om_r', msg: 'om_9', self: 'ou_me',
+    peers: '', isGroup: true, inThread: true,
+    topicLines: '[10:00] 张三: 方案A更好\n[10:05] 李四: 先改配置', topicCount: 2, peerOnly: '',
+  }
+  await bridge.runPrompt({ text: '按刚才的方案继续', facts, isGroup: true, messageId: 'om_9', userId: 'ou_u1' }, ctx)
   const body1 = promptCalls[0] || ''
-  ok(body1.includes('[飞书 · 群「X」]'), 'origin 前缀进 prompt')
-  ok(body1.includes('RULES'), '新会话首条带 once 规则')
-  ok(body1.includes('方案A更好') && body1.includes('话题近况'), '话题近况块进 prompt')
-  const iOrigin = body1.indexOf('[飞书')
-  const iRules = body1.indexOf('RULES')
-  const iCtx = body1.indexOf('话题近况')
-  const iBody = body1.indexOf('按刚才的方案继续')
-  ok(iOrigin < iRules && iRules < iCtx && iCtx < iBody, '拼装顺序：来源→规则→近况→正文')
+  ok(body1.includes('**消息来源**：飞书·群「X」·话题内'), '来源块进 <context>')
+  ok(body1.includes('**最近消息**（最近 2 条'), '话题近况的头来自 prompts.json 的 system.topic 块')
+  ok(body1.includes('方案A更好') && body1.includes('先改配置'), '近况原文进 <context>')
+  const iProfile = body1.indexOf('<profile>')
+  const iRules = body1.indexOf('**指令优先级**')
+  const iContext = body1.indexOf('<context>')
+  const iTopic = body1.indexOf('**最近消息**')
+  const iTask = body1.indexOf('<task>')
+  const iBody = body1.indexOf('**消息内容**：按刚才的方案继续')
+  ok(iProfile >= 0 && iRules > iProfile, '团队规则落在 <profile>')
+  ok(iRules < iContext && iContext < iTopic && iTopic < iTask && iTask < iBody, '拼装顺序：规则→来源/近况→正文')
 
-  // 第二条（同会话）：规则不重复，近况仍带
+  // 第二条（同会话）：只发变了的块——给智体写了角色，profile 里只有这一块加一行约定
   bridge.runs.get('ses_1').state.status = 'done'
   await bridge.flushRun('ses_1')
-  await bridge.runPrompt(
-    { text: '继续改', origin: '', oncePrefix: 'RULES', topicContext: block, isGroup: true, messageId: 'om_10', userId: 'ou_u1' },
-    ctx,
-  )
+  persona = { role: '审查员', instructions: '' }
+  await bridge.runPrompt({ text: '继续改', facts: { ...facts, msg: 'om_10' }, isGroup: true, messageId: 'om_10', userId: 'ou_u1' }, ctx)
   const body2 = promptCalls[1] || ''
-  ok(!body2.includes('RULES'), '后续消息不重复 once 规则')
-  ok(body2.includes('话题近况'), '后续消息近况照带（讨论在演进）')
+  ok(!body2.includes('**指令优先级**'), '后续消息不重复已成不变的规则块')
+  ok(body2.includes('**你的角色**：审查员'), '变了的个性规则补发一次')
+  ok(body2.indexOf('**约定**') > body2.indexOf('<profile>'), '只含变化块时 <profile> 段首给一行约定')
+  ok(body2.includes('**最近消息**'), '后续消息近况照带（讨论在演进）')
 
-  // 忙碌排队：快照跟着队列条目走
+  // 第三条：没有新的变化，<profile> 整段不出现
+  bridge.runs.get('ses_1').state.status = 'done'
+  await bridge.flushRun('ses_1')
+  await bridge.runPrompt({ text: '再聊一句', facts: { ...facts, msg: 'om_12' }, isGroup: true, messageId: 'om_12', userId: 'ou_u1' }, ctx)
+  ok(!(promptCalls[2] || '').includes('<profile>'), '没有变化时 <profile> 整段不出现')
+
+  // 忙碌排队：入队时的事实跟着队列条目走
   bridge.runs.get('ses_1').state.status = 'running'
-  await bridge.runPrompt(
-    { text: '再补一句', origin: '', oncePrefix: '', topicContext: block, isGroup: true, messageId: 'om_11', userId: 'ou_u1' },
-    ctx,
-  )
+  await bridge.runPrompt({ text: '再补一句', facts, isGroup: true, messageId: 'om_11', userId: 'ou_u1' }, ctx)
   const queued = store.data?.queue?.['root:om_r']?.[0]
-  ok(queued?.topicContext === block, '排队条目带上入队时的近况快照')
+  ok(queued?.facts?.topicLines === facts.topicLines, '排队条目带着入队时的事实快照')
 
   rmSync(root, { recursive: true, force: true })
 }

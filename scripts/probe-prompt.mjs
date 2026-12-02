@@ -1,25 +1,24 @@
 #!/usr/bin/env node
 /**
- * 提示词实测探针：把「真正发给模型的 body」原样截下来打印。
+ * 提示词实测探针：把「真正发给模型的 body」原样截下来打印，并逐块说明这一回合
+ * 为什么发、为什么不发。
  *
- *   node scripts/probe-prompt.mjs                     # 默认 xml 布局，5 个场景
- *   node scripts/probe-prompt.mjs --plain             # behavior.promptLayout=plain 的回退形态
- *   node scripts/probe-prompt.mjs --diff              # xml 与 plain 逐行差异
+ *   node scripts/probe-prompt.mjs                     # 四个场景，输出 Markdown
+ *   node scripts/probe-prompt.mjs --diff              # 群聊首条 与 群聊更新 的逐行差异
  *   node scripts/probe-prompt.mjs --all --out docs/prompt-samples.md
  *
  * 为什么叫「实测」而不是示意：走的是生产拼装链路——
  *   FeishuTransport.handleImMessage（含 @ 闸门与话题近况采集）
- *     → onMessage（Bridge 命令分流、白名单、去重）
- *     → runPrompt（xml 三段包裹 / plain 线性拼装，由 behavior.promptLayout 切换）
+ *     → onMessage（Bridge 命令分流、去重）
+ *     → runPrompt（读取块文档、按会话哈希选块、拼三段 XML）
  *     → oc.prompt(sessionId, body)
  * 只 stub 掉飞书 HTTP（client.request）和后端（prompt 捕获 body），
- * 前缀拼接、模板渲染、变量替换、近况快照全是真实代码。不连飞书、不发消息、
+ * 块渲染、变量填充、哈希判定、近况快照全是真实代码。不连飞书、不发消息、
  * 不起 serve，也不写用户配置目录（store 落在临时目录）。
  *
  * 用途：改 prompts.json 的文案后重跑，直接看模型实际会收到什么。
  */
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -27,9 +26,9 @@ import { FeishuTransport } from '../src/feishu.js'
 import { Bridge } from '../src/handler.js'
 import * as cards from '../src/cards.js'
 import { Store } from '../src/store.js'
+import { BUILTIN_PROMPTS_PATH, loadPrompts, renderBlocks } from '../src/prompt-blocks.js'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
-const CURRENT = join(REPO, 'prompts.json')
 
 const argv = process.argv.slice(2)
 const argOf = (flag) => {
@@ -44,32 +43,34 @@ const ME = { key: '@_user_1', id: { open_id: 'ou_self', user_id: 'ou_self' }, na
 const HUMAN = 'ou_human'
 const OTHER_BOT = 'ou_o'
 
-function cfgOf(tpl, backendType, layout) {
-  return {
-    feishu: {
-      appId: 'cli_a1b2c3d4e5f6g7h8',
-      appSecret: 'secret',
-      requireMention: true,
-      allowlist: [],
-      botOpenId: 'ou_self',
-      botName: 'Lil_P',
-      names: { [OTHER_BOT]: 'Lil_O', [HUMAN]: '邱琪光' },
-    },
-    prompt: { templates: tpl, prefixes: [{ id: 'rules', mode: 'once', text: '' }] },
-    behavior: {
-      topicContext: true,
-      topicContextMessages: 20,
-      topicContextChars: 2500,
-      promptLayout: layout,
-      maxParallel: 0,
-      streamIntervalMs: 1800,
-      idleTimeoutMs: 0,
-      maxBodyChars: 6000,
-    },
-    agent: { defaultDirectory: '/Users/me/proj', defaultModel: '' },
-    _backendType: backendType,
-  }
-}
+/** 探针里这个智体的分工与某个群的规则：让 profile 的每一种块都能被看到 */
+const PERSONA = { role: '审查员', instructions: '只评审前端改动，指出问题但不动手改代码' }
+const GROUP_RULES = '这个群只讨论发布流程，代码问题去别的群'
+
+const cfgOf = ({ persona, groupRules } = {}) => ({
+  feishu: {
+    appId: 'cli_a1b2c3d4e5f6g7h8',
+    appSecret: 'secret',
+    requireMention: true,
+    allowlist: [],
+    botOpenId: 'ou_self',
+    botName: 'Lil_P',
+    names: { [OTHER_BOT]: 'Lil_O', [HUMAN]: '邱琪光' },
+  },
+  behavior: {
+    topicContext: true,
+    topicContextMessages: 20,
+    topicContextChars: 2500,
+    maxParallel: 0,
+    streamIntervalMs: 1800,
+    idleTimeoutMs: 0,
+    maxBodyChars: 6000,
+  },
+  agent: { defaultDirectory: '/Users/me/proj', defaultModel: '' },
+  getPrompts: () => loadPrompts(BUILTIN_PROMPTS_PATH, null).doc,
+  getPersona: () => persona,
+  getGroupRules: () => groupRules || '',
+})
 
 const ocStub = (captured) => ({
   health: async () => ({ ok: true }),
@@ -92,8 +93,9 @@ const ocStub = (captured) => ({
   replyPermission: async () => true,
 })
 
-function makeHarness(tpl, backendType, dir, layout) {
-  const cfg = cfgOf(tpl, backendType, layout)
+function makeHarness(over = {}) {
+  const dir = harnessDir
+  const cfg = cfgOf(over)
   const captured = []
   const transport = {
     workspace: 'feishu',
@@ -110,7 +112,7 @@ function makeHarness(tpl, backendType, dir, layout) {
     store,
     config: cfg,
     transport,
-    capabilities: { type: backendType, label: backendType },
+    capabilities: { type: 'acp', label: '本地智能体' },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   })
   const msgs = []
@@ -121,7 +123,7 @@ function makeHarness(tpl, backendType, dir, layout) {
     },
     onCardAction: async () => ({ toast: {} }),
     nameOf: (id) => cfg.feishu.names[id] || '',
-    backendType,
+    backendType: 'acp',
     logger: { info: () => {}, warn: () => {}, error: () => {} },
   })
   ft.self = { open_id: 'ou_self', name: 'Lil_P' }
@@ -135,8 +137,7 @@ function makeHarness(tpl, backendType, dir, layout) {
   }
   // 注意：不要把 bridge.t 换成 ft。runPrompt 发卡片走 bridge.t，换成真实
   // transport 会触发飞书 SDK 取 tenant_access_token（假凭证 → 10003）。
-  // FeishuTransport 只负责「事件 → msg」，通过 onMessage 回调接进 Bridge。
-  return { ft, bridge, captured, msgs }
+  return { ft, bridge, cfg, captured, msgs, store }
 }
 
 /** 构造一条飞书 im.message.receive_v1 事件（字段按真实事件形状） */
@@ -158,27 +159,41 @@ function ev({ id, text, sender = HUMAN, senderType = 'user', root = 'om_root', t
   }
 }
 
-/** 喂一串没 @ 的讨论攒近况，再喂一条 @ 我的唤醒，返回捕获到的 body 与 msg */
+/**
+ * 喂一串没 @ 的讨论攒近况，再喂一条唤醒消息。
+ * 返回 body、这一回合的块决策（发送 + 原因），以及参与渲染的输入。
+ */
 async function run(h, events, wake) {
   for (const e of events) await h.ft.handleImMessage(e)
   const before = h.captured.length
+  // 唤醒之前先取一次这个会话的块哈希：它决定这一回合哪些块算「变了」
+  const sid = 'ses_probe'
+  const marks = h.store.promptMarks(sid)
   await h.ft.handleImMessage(wake)
   // 静默返回上一次 body 会造出「看起来对、其实张冠李戴」的样本，直接报错
   if (h.captured.length === before) {
     throw new Error(`场景构造错误：唤醒消息 ${wake.message.message_id} 没产生 prompt（可能被排队或闸门挡住）`)
   }
   const msg = h.msgs.find((m) => m.messageId === wake.message.message_id) || h.msgs.at(-1)
-  return { body: h.captured.at(-1).body, msg }
+  const doc = h.cfg.getPrompts()
+  const rendered = renderBlocks({
+    doc,
+    facts: { ...(msg.facts || {}), text: msg.text },
+    persona: h.cfg.getPersona(),
+    groupRules: msg.isGroup ? h.cfg.getGroupRules(msg.chatId) : '',
+    marks,
+  })
+  return { body: h.captured.at(-1).body, msg, rendered, doc }
 }
 
-/** 五个场景，覆盖模板的所有分支 */
-async function scenarios(tpl, dir, layout) {
+/** 四个场景，覆盖块的每一种发送时机 */
+async function scenarios() {
   const out = []
 
-  // A · 群聊话题内，新会话，opencode（最完整形态）
+  // A · 群聊话题内，新会话：所有块都发
   {
-    const h = makeHarness(tpl, 'opencode', dir, layout)
-    const { body, msg } = await run(
+    const h = makeHarness({ persona: PERSONA, groupRules: GROUP_RULES })
+    const { body, msg, rendered, doc } = await run(
       h,
       [
         ev({ id: 'om_1', text: '我倾向方案 A，部署顺序要先改配置', ms: TS_MS - 300_000 }),
@@ -188,89 +203,112 @@ async function scenarios(tpl, dir, layout) {
       ],
       ev({ id: 'om_5', text: '@_user_1 按刚才那个方案继续改', atMe: true }),
     )
-    out.push({ name: 'A · 群聊 / 话题内 / 新会话 / opencode', body, msg, note: '最完整形态：身份 + 协作规则 + 话题近况 + 正文。xml 下分落 <profile>/<context>/<task> 三段，plain 下是线性前缀。近况里含没 @ 的讨论、其他 agent 发言、图片占位（已 @ 过的指针行见场景 B）。' })
+    out.push({
+      name: 'A · 群聊 / 话题内 / 首条',
+      note: '新会话，哈希表是空的：所有 `change` 块各发一次，`every` 块照常。' +
+        '这一条同时带了智体的分工（`persona.role`、`persona.instructions`）与这个群的规则（`chat.rules`）。',
+      body, msg, rendered, doc,
+    })
   }
 
-  // B · 同一话题续聊（不再带 once 规则，近况继续演进）
+  // B · 同一话题续聊：只发变了的块
   {
-    const h = makeHarness(tpl, 'opencode', dir, layout)
+    const h = makeHarness({ persona: PERSONA, groupRules: GROUP_RULES })
     await run(h, [ev({ id: 'om_1', text: '先把配置改了', ms: TS_MS - 200_000 })], ev({ id: 'om_2', text: '@_user_1 开个头', atMe: true, ms: TS_MS - 150_000 }))
-    h.bridge.runs.get('ses_probe').state.status = 'done'
-    await h.bridge.flushRun('ses_probe')
-    const { body, msg } = await run(h, [ev({ id: 'om_3', text: '改完了，下一步看测试', ms: TS_MS - 60_000 })], ev({ id: 'om_4', text: '@_user_1 继续', atMe: true }))
-    out.push({ name: 'B · 群聊 / 话题内 / 续聊 / opencode', body, msg, note: '同会话第二条：长期规则不再重复（xml 下整个 <profile> 都不发，plain 下省掉 once 规则），近况仍带。' })
+    // 上一回合收尾，这条才能接着发
+    const run0 = h.bridge.runs.get('ses_probe')
+    if (run0) {
+      run0.state.status = 'done'
+      await h.bridge.flushRun('ses_probe')
+    }
+    // 中途改一句分工：下一回合只补发这一块，段首一行约定
+    h.cfg.getPersona = () => ({ role: '前端审查员', instructions: PERSONA.instructions })
+    const { body, msg, rendered, doc } = await run(h, [ev({ id: 'om_3', text: '改完了，下一步看测试', ms: TS_MS - 60_000 })], ev({ id: 'om_4', text: '@_user_1 继续', atMe: true }))
+    out.push({
+      name: 'B · 群聊 / 话题内 / 续聊（改了一句分工）',
+      note: '同一个会话的第二条：没变的块不再发，`<profile>` 里只剩改过的 `persona.role`，' +
+        '段首一行「约定」说明其余部分与上一条消息相同。`<context>` 与 `<task>` 每条都带。',
+      body, msg, rendered, doc,
+    })
   }
 
-  // C · 主聊天流（scope/ids 走 main 分支，近况按 chat 聚）
+  // C · 私聊
   {
-    const h = makeHarness(tpl, 'opencode', dir, layout)
-    const { body, msg } = await run(
+    const h = makeHarness({ persona: { role: '', instructions: '' }, groupRules: GROUP_RULES })
+    const { body, msg, rendered, doc } = await run(h, [], ev({ id: 'om_p1', text: '看下昨天的改动', group: false }))
+    out.push({
+      name: 'C · 私聊',
+      note: '私聊：没有群名、没有话题近况、没有同伴与群规则（`scope: group` 的块整块不出现），' +
+        '来源只剩「飞书·私聊」，协作 id 只有 msg 与 self。',
+      body, msg, rendered, doc,
+    })
+  }
+
+  // D · 同伴发来的消息
+  {
+    const h = makeHarness({ persona: { role: '', instructions: '' }, groupRules: '' })
+    const { body, msg, rendered, doc } = await run(
       h,
-      [ev({ id: 'om_1', text: '群里随口聊的一句', root: null, thread: null, ms: TS_MS - 120_000 })],
-      ev({ id: 'om_2', text: '@_user_1 帮我跑个测试', root: null, thread: null, atMe: true }),
+      [ev({ id: 'om_1', text: '先看下接口定义', ms: TS_MS - 120_000 })],
+      ev({ id: 'om_2', text: '@_user_1 我改完了，你评审一下', sender: OTHER_BOT, senderType: 'app', atMe: true }),
     )
-    out.push({ name: 'C · 群聊 / 主聊天流 / opencode', body, msg, note: '主聊天流每次 @ 都是新会话；scope=主聊天流、ids 无 thread/root，近况按 chat 聚。' })
-  }
-
-  // D · 私聊（无 @ 闸门、无 scope、无 peers、无近况、无 once 规则）
-  {
-    const h = makeHarness(tpl, 'opencode', dir, layout)
-    const { body, msg } = await run(h, [], ev({ id: 'om_p1', text: '看下昨天的改动', group: false }))
-    out.push({ name: 'D · 私聊 / opencode', body, msg, note: '私聊：每条都进会话，没有 @ 闸门，因此不带话题近况；协作规则只在群里拼。' })
-  }
-
-  // E · pi 后端（只差身份行，其余与 A 相同）
-  {
-    const h = makeHarness(tpl, 'pi', dir, layout)
-    const { body, msg } = await run(
-      h,
-      [ev({ id: 'om_1', text: '方案 A 先上', ms: TS_MS - 180_000 })],
-      ev({ id: 'om_2', text: '@_user_1 继续', atMe: true }),
-    )
-    out.push({ name: 'E · 群聊 / 话题内 / pi 后端', body, msg, note: '与 A 唯一差别是 identityLine 走 pi 分支（注入点不同）。' })
+    out.push({
+      name: 'D · 同伴发来的消息',
+      note: '发送者是同伴：`<task>` 末尾多一行「答复去向」，告诉它最终答复会由桥接发回这个话题。' +
+        '人类发来的消息没有这一行。',
+      body, msg, rendered, doc,
+    })
   }
 
   return out
 }
 
-/** 段落来源：让人知道每一行是哪段模板拼出来的，改文案时找得到地方 */
+/** 段落来源：让人知道每一行是哪一块拼出来的 */
 function provenance(s) {
-  const b = s.body
-  if (s.msg.layout?.mode === 'xml') {
-    // 按整行找标签：契约说明里也有 `<context>` 这种字面串，用 indexOf 会
-    // 切错起点。真正的开闭标签都独占一行。
-    const lines = b.split('\n')
-    const grab = (open, close) => {
-      const i = lines.indexOf(open)
-      if (i < 0) return ''
-      const j = lines.indexOf(close, i)
-      return lines.slice(i, (j < 0 ? lines.length - 1 : j) + 1).join('\n')
+  const byId = new Map([...(s.rendered.profile || []), ...(s.rendered.context || []), ...(s.rendered.task || [])].map((b) => [b.id, b.text]))
+  const out = []
+  for (const name of ['profile', 'context', 'task']) {
+    const blocks = s.rendered[name] || []
+    if (!blocks.length) {
+      out.push([`<${name}>`, '（这一回合没有要发的块，整段不出现）'])
+      continue
     }
-    const prof = grab('<profile>', '</profile>')
-    const ctx = grab('<context>', '</context>')
-    const task = grab('<task>', '</task>')
-    return [
-      ['<profile> · 身份 / 同伴 / 行为准则', prof],
-      ['<context> · 最近消息（键 + 原文行 / 指针行）', ctx],
-      ['<task> · 消息来源 / 发送者 / 时间 / 协作 id / 消息内容', task],
-    ]
+    out.push([`<${name}>`, blocks.map((b) => byId.get(b.id)).join('\n')])
   }
-  const l = (s.msg.origin || '').split('\n')
-  return [
-    ['always.origin（where + scope + sender + senderType + when）', l[0] || ''],
-    ['always.ids（thread / main / private）', l[1] || ''],
-    ['always.identityLine（pi / opencode）', l[2] || ''],
-    ['always.peers.list', l[3] || ''],
-    ['once.rules（协作规则 + 上下文策略）', s.msg.oncePrefix || ''],
-    ['always.topicContext（头 + 近况行）', s.msg.topicContext || ''],
-    ['用户正文', s.msg.text || ''],
-  ]
+  return out
 }
 
-function renderOne(label, tplPath, list) {
+/**
+ * 每块的发送决策：发没发、为什么。
+ * 「发了」以正文里真的出现为准——`every` 块渲染为空时同样不进 body。
+ */
+function decisions(s) {
+  const why = new Map(s.rendered.sent.map((x) => [x.id, x.reason]))
+  const inBody = new Set([...(s.rendered.profile || []), ...(s.rendered.context || []), ...(s.rendered.task || [])].map((b) => b.id))
+  const isGroup = Boolean(s.msg.facts?.isGroup)
+  const inScope = (scope) => scope === 'always' || (isGroup ? scope === 'group' : scope === 'private')
+  const rows = []
+  for (const b of s.doc.blocks || []) {
+    if (inBody.has(b.id)) {
+      rows.push([b.id, b.section, '是', why.get(b.id) || 'every'])
+      continue
+    }
+    const reason = b.enabled === false
+      ? '已关闭'
+      : !inScope(b.scope)
+        ? `不在这一回合的范围（${b.scope}）`
+        : why.has(b.id)
+          ? '渲染为空，不发'
+          : '没有变化'
+    rows.push([b.id, b.section, '否', reason])
+  }
+  return rows
+}
+
+function renderOne(label, list) {
   const chunks = []
   chunks.push(`## ${label}\n`)
-  chunks.push(`文案文件：\`./${relative(REPO, tplPath)}\`\n`)
+  chunks.push(`文案文件：\`./${relative(REPO, BUILTIN_PROMPTS_PATH)}\`\n`)
   for (const s of list) {
     chunks.push(`### ${s.name}\n`)
     chunks.push(`${s.note}\n`)
@@ -278,6 +316,12 @@ function renderOne(label, tplPath, list) {
     chunks.push('```text')
     chunks.push(s.body)
     chunks.push('```\n')
+    chunks.push('| 块 | 段 | 这一回合发了 | 原因 |')
+    chunks.push('|---|---|---|---|')
+    for (const [id, section, did, reason] of s.decisions) {
+      chunks.push(`| \`${id}\` | ${section} | ${did} | ${reason} |`)
+    }
+    chunks.push('')
     chunks.push('| 段 | 内容 | 字数 |')
     chunks.push('|---|---|---|')
     for (const [k, v] of provenance(s)) {
@@ -288,66 +332,69 @@ function renderOne(label, tplPath, list) {
         .replace(/`/g, "'")
       chunks.push(`| \`${k}\` | ${sample ? `\`${sample}\`` : '—'} | ${v.length} |`)
     }
-    // 合计按真正捕获到的 body 计，不是展示样串
     chunks.push(`| **合计** | body 总字数 | **${s.body.length}** |`)
     chunks.push('')
   }
   return chunks.join('\n')
 }
 
-function renderDiff(cur, prop) {
-  const lines = ['## xml 与 plain 逐行差异\n', '只列出不同的行（按场景与行号对齐）。\n']
-  for (let i = 0; i < cur.length; i++) {
-    const a = cur[i].body.split('\n')
-    const b = prop[i].body.split('\n')
-    lines.push(`### ${cur[i].name}\n`)
+/** 群聊首条 与 续聊 的逐行差异：改一句规则之后模型多收到什么、少收到什么 */
+function renderDiff(list) {
+  const a = list.find((x) => x.name.startsWith('A'))
+  const b = list.find((x) => x.name.startsWith('B'))
+  const lines = ['## 首条 与 续聊 的逐行差异\n', '左边（-）是首条 body 里的行，右边（+）是续聊那条。\n']
+  for (const s of [a, b]) {
+    lines.push(`### ${s.name}\n`)
     lines.push('```diff')
-    for (let j = 0; j < Math.max(a.length, b.length); j++) {
-      if (a[j] === b[j]) continue
-      if (a[j] !== undefined) lines.push(`- ${a[j]}`)
-      if (b[j] !== undefined) lines.push(`+ ${b[j]}`)
-    }
+    for (const line of s.body.split('\n')) lines.push(`- ${line}`)
     lines.push('```\n')
   }
+  const la = a.body.split('\n')
+  const lb = b.body.split('\n')
+  lines.push('### 直接对比\n')
+  lines.push('```diff')
+  for (let i = 0; i < Math.max(la.length, lb.length); i++) {
+    if (la[i] === lb[i]) continue
+    if (la[i] !== undefined) lines.push(`- ${la[i]}`)
+    if (lb[i] !== undefined) lines.push(`+ ${lb[i]}`)
+  }
+  lines.push('```\n')
   return lines.join('\n')
 }
 
+let harnessDir = ''
 const dir = mkdtempSync(join(tmpdir(), 'ocb-probe-prompt-'))
+harnessDir = dir
 try {
-  const curTpl = JSON.parse(readFileSync(CURRENT, 'utf8'))
-  const xml = await scenarios(curTpl, dir, 'xml')
-  const plain = await scenarios(curTpl, dir, 'plain')
+  const list = await scenarios()
+  const doc = loadPrompts(BUILTIN_PROMPTS_PATH, null).doc
+  for (const s of list) s.decisions = decisions(s)
 
-  const mode = argv.includes('--diff') ? 'diff' : argv.includes('--all') ? 'all' : argv.includes('--plain') ? 'plain' : 'xml'
+  const mode = argv.includes('--diff') ? 'diff' : argv.includes('--all') ? 'all' : 'list'
   let out = ''
-  if (mode === 'xml' || mode === 'plain') {
-    out = renderOne(
-      mode === 'plain' ? 'plain 回退版 · 实测样本' : 'xml 版 · 实测样本（现行默认）',
-      CURRENT,
-      mode === 'plain' ? plain : xml,
-    )
-  } else if (mode === 'diff') {
-    out = renderDiff(xml, plain)
+  if (mode === 'diff') {
+    out = renderDiff(list)
+  } else if (mode === 'list') {
+    out = renderOne('块拼装 · 实测样本', list)
   } else {
     out = [
-      '# 发给桥接 Agent 的上下文实测样本',
+      '# 发给桥接 Agent 的提示词实测样本',
       '',
       '> 由 `node scripts/probe-prompt.mjs --all --out docs/prompt-samples.md` 生成。',
-      '> 走生产拼装链路（真实 `handleImMessage` / `runPrompt` / 模板渲染），只 stub 飞书 HTTP 与后端；不连飞书、不发消息。',
+      '> 走生产拼装链路（真实 `handleImMessage` / `runPrompt` / 块渲染），只 stub 飞书 HTTP 与后端；不连飞书、不发消息。',
       '> 样本里的 id、群名、人名、凭证都是夹具数据；`when` 固定为 2026/11/11 17:30:00 便于对照。',
-      '> 两种形态来自同一份 `prompts.json`：`behavior.promptLayout=xml`（默认，三段 XML 键值）与 `=plain`（旧的方括号线性拼装）。',
-      '> xml 版的完整提示词逐行写在 `prompts.json` 的 `layout.xml.profile` / `context` / `task` 里，打开即可审阅；本文件是它填好实例数据后的样子。',
+      `> 默认块文本逐字写在 \`./${relative(REPO, BUILTIN_PROMPTS_PATH)}\` 里，打开即可审阅；本文件是它填好实例数据后的样子。`,
+      '> 每块发不发由它自己的 `send` 决定：`every` 每条都发，`change` 只有渲染结果变了才发（按会话记哈希）。',
       '',
-      renderOne('一、xml 版（现行默认）', CURRENT, xml),
-      renderOne('二、plain 回退版（behavior.promptLayout=plain）', CURRENT, plain),
-      renderDiff(xml, plain),
+      renderOne('一、四个场景的完整 body', list),
+      renderDiff(list),
     ].join('\n')
   }
 
   const outPath = argOf('--out')
   if (outPath) {
     writeFileSync(outPath, out, 'utf8')
-    console.log(`已写入 ${outPath}（${out.length} 字）`)
+    console.log(`已写入 ${outPath}（${out.length} 字，${doc.blocks.length} 块）`)
   } else {
     console.log(out)
   }

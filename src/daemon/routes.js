@@ -42,6 +42,8 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/members/:id/restart', 'T0'],
     ['GET', '/api/members/:id/status', 'T0'],
     ['GET', '/api/members/:id/logs', 'T0'],
+    ['GET', '/api/members/:id/group-rules', 'T0'],
+    ['PUT', '/api/members/:id/group-rules/:chatId', 'T0'],
     // —— 本地智能体与会话历史 ——
     ['GET', '/api/agents', 'T1'],
     ['POST', '/api/agents/scan', 'T1'],

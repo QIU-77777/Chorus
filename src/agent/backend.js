@@ -20,9 +20,9 @@ export class AcpBackend {
   /**
    * @param {{driver:import('./driver.js').AgentDriver & {status():any}, sessions:import('./sessions.js').SessionIndex,
    *   defaultDirectory:string, registryId:string, label:string, getModel?:()=>string|null,
-   *   getPermissions?:()=>({askKinds:string[]}|null), logger?:any}} o
+   *   getPermissions?:()=>({askKinds:string[]}|null), onSessionReset?:(sessionId:string)=>void, logger?:any}} o
    */
-  constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, logger = console }) {
+  constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, onSessionReset = null, logger = console }) {
     this.driver = driver
     this.sessions = sessions
     this.defaultDirectory = defaultDirectory
@@ -30,6 +30,8 @@ export class AcpBackend {
     this.label = label
     this.getModel = getModel
     this.getPermissions = getPermissions
+    /** 会话没能续上、开了新上下文时通知上层（Bridge 用它清掉本会话的提示词块哈希） */
+    this.onSessionReset = onSessionReset
     this.log = logger
     this.eventSink = null
     this.statusSink = null
@@ -175,6 +177,8 @@ export class AcpBackend {
         const prior = this.priorAcp.get(sid)
         this.sessions.update(sid, { acpId: d.acpSessionId })
         if (prior && !d.resumed && prior !== d.acpSessionId) {
+          // 新上下文里没有任何历史，包括上一次发过的提示词块：记录作废，下个回合全部重发
+          this.onSessionReset?.(sid)
           this.#emit('session.text.delta', { sessionID: sid, delta: '_（原会话无法恢复，这条消息在新的上下文里处理）_\n\n' })
         }
         return

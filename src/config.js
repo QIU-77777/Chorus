@@ -28,9 +28,6 @@ export const CONFIG_PATH = join(CONFIG_DIR, 'config.json')
 export const STATE_PATH = join(CONFIG_DIR, 'state.json')
 /** 入库的模板，只有占位符；首次运行照它生成 config.json */
 export const TEMPLATE_PATH = join(REPO, 'config.example.json')
-/** 发给模型的全部文案。代码里不保存提示词，实例可用 prompt.templates 深合并覆盖 */
-export const PROMPTS_PATH = join(REPO, 'prompts.json')
-export const PROMPT_TEMPLATES = JSON.parse(readFileSync(PROMPTS_PATH, 'utf8'))
 
 export const DEFAULTS = {
   backend: {
@@ -149,20 +146,6 @@ export const DEFAULTS = {
     topicContextMessages: 20,
     // 近况总字数上限（超了保尾：最近的优先，被裁的条数注明）
     topicContextChars: 2500,
-    // 发给模型的 body 结构：xml = <profile>/<context>/<task> 三段键值；
-    // plain = 旧的方括号线性拼装。改回 plain 可一字不差恢复旧行为。
-    promptLayout: 'xml',
-  },
-  prompt: {
-    // 提示词模板。默认全部来自仓库根的 prompts.json，按 always / once 分组，
-    // 组内的字典是互斥选项。实例可深合并覆盖任意一层。
-    templates: {},
-    // 前缀条目。always 每条消息都拼；once 每个会话第一条拼一次。
-    //   id: 'rules'  text 留空 = 用 templates.once.rules；填写 = 用你的版本
-    //   其他 id      自定义前缀，纯静态文本
-    //   mode 缺失    按 always 处理
-    //   删掉条目     关闭该前缀
-    prefixes: [{ id: 'rules', mode: 'once', text: '' }],
   },
 }
 
@@ -194,10 +177,6 @@ export function loadConfig() {
   }
 
   const cfg = deepMerge(DEFAULTS, fileCfg)
-
-  // 提示词模板放在合并之后：默认文件打底，实例 prompt.templates 深合并覆盖。
-  // 嵌套结构下只写一个键也能保留同组其余选项，config.json 写 {} 则全用默认。
-  cfg.prompt.templates = deepMerge(PROMPT_TEMPLATES, cfg.prompt.templates || {})
 
   // 环境变量优先于文件
   if (process.env.OCB_BACKEND) cfg.backend.type = process.env.OCB_BACKEND

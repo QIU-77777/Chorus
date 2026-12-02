@@ -238,13 +238,12 @@ test('同伴通讯录：从 @ 的名字认出其他智体，写进提示词的�
     const { readFileSync } = await import('node:fs')
     const file = JSON.parse(readFileSync(e.ctx.layout.memberDir('alice') + '/peers.json', 'utf8'))
     assert.equal(file.peers.ou_bob_in_a.memberId, 'bob')
-    assert.match(e.got.messages[0].origin + JSON.stringify(e.got.messages[0].layout), /Bob Bot=ou_bob_in_a|Bob Bot/)
+    assert.equal(e.got.messages[0].facts.peers, 'Bob Bot=ou_bob_in_a', '可 @ 名单给的是本应用视角的 open_id')
     // 关掉自己的互通开关后，名单为空：提示词不再教它去 @ 一个闸门会拦掉的同伴
     e.ctx.members.update('alice', { feishu: { bots: { enabled: false, blockedAppIds: [] } } })
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
-    assert.ok(!/ou_bob_in_a/.test(e.got.messages[1].origin))
-    assert.ok(!/与同伴说话的规矩/.test(e.got.messages[1].origin))
+    assert.equal(e.got.messages[1].facts.peers, '', '闸门关掉后不再教它去 @ 一个会被拦掉的同伴')
   } finally { await e.close() }
 })
 
@@ -325,7 +324,7 @@ test('话题近况：重启后首次被 @ 从接口补一次，自己发的消�
     await e.ws.emitMessage(groupMsg({ id: 'om_cur', from: 'ou_u1', text: '看下', root: 'om_r', thread: 'omt_1', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
     assert.equal(e.got.messages.length, 1)
-    const ctxText = e.got.messages[0].topicContext
+    const ctxText = e.got.messages[0].facts.topicLines
     assert.match(ctxText, /更早一条 @王五/)
     assert.match(ctxText, /最新一条/)
     assert.ok(!/我自己说的/.test(ctxText))

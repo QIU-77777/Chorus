@@ -216,37 +216,40 @@ test('端到端：创建与恢复 ACP 会话使用空 mcpServers，普通文字�
   }
 })
 
-test('端到端：CLI 协作指令在 plain/XML 中保留应用身份、话题 ID 与 mention 标签', async () => {
-  for (const promptLayout of ['plain', 'xml']) {
-    const s = await setup()
-    try {
-      const received = []
-      const backend = s.d.service().liveOf('fakebot').backend
-      const prompt = backend.prompt.bind(backend)
-      backend.prompt = (id, body, options) => { received.push(body); return prompt(id, body, options) }
-      const quiet = { info() {}, warn() {}, error() {} }
-      const transport = new FeishuTransport({
-        feishu: { appId: 'cli_x', appSecret: 'sec-xyz', requireMention: true, names: { ou_peer: 'Peer' } },
-        behavior: { promptLayout, topicContext: false },
-        prompt: { prefixes: [{ id: 'rules', mode: 'once', text: '' }] },
-      }, { onMessage: s.h.onMessage, backendType: 'pi', logger: quiet })
-      transport.self = { open_id: 'ou_me', name: 'Fake Bot' }
-      transport.client.request = async () => ({ code: 0, data: { items: [] } })
-      const command = `feishu-cli msg reply om_root --text '<at user_id="ou_peer"></at> 请协作'`
-      await transport.handleImMessage({
-        sender: { sender_id: { open_id: 'ou_1' }, sender_type: 'user' },
-        message: { chat_id: 'oc_group', chat_type: 'group', message_id: 'om_cli', root_id: 'om_root', thread_id: 'omt_thread', create_time: '1700000000000', message_type: 'text', content: JSON.stringify({ text: `@_user_1 ${command}` }), mentions: [{ key: '@_user_1', id: { open_id: 'ou_me' }, name: 'Fake Bot' }] },
-      })
-      const reply = await s.nextReply()
-      assert.equal(reply.replyTo, 'om_root')
-      assert.equal(received.length, 1)
-      const body = received[0]
-      for (const token of ['cli_x', 'oc_group', 'omt_thread', 'om_root', 'om_cli', 'ou_me', 'Peer=ou_peer', command, '<at user_id="对方的 open_id"></at>']) assert.ok(body.includes(token), `${promptLayout}: ${token}`)
-      assert.doesNotMatch(body, /\{\{/)
-      if (promptLayout === 'xml') assert.match(body, /<profile>[\s\S]*<task>/)
-      else assert.doesNotMatch(body, /<profile>|<task>/)
-    } finally { await s.d.close() }
-  }
+test('端到端：提示词块保留应用身份、话题 ID、mention 写法与 CLI 用法', async () => {
+  const s = await setup()
+  try {
+    const received = []
+    const backend = s.d.service().liveOf('fakebot').backend
+    const prompt = backend.prompt.bind(backend)
+    backend.prompt = (id, body, options) => { received.push(body); return prompt(id, body, options) }
+    const quiet = { info() {}, warn() {}, error() {} }
+    const transport = new FeishuTransport({
+      feishu: { appId: 'cli_x', appSecret: 'sec-xyz', requireMention: true, names: { ou_peer: 'Peer' } },
+      behavior: { topicContext: false },
+    }, { onMessage: s.h.onMessage, backendType: 'acp', logger: quiet })
+    transport.self = { open_id: 'ou_me', name: 'Fake Bot' }
+    transport.client.request = async () => ({ code: 0, data: { items: [] } })
+    const command = `feishu-cli msg reply om_root --text '<at user_id="ou_peer"></at> 请协作'`
+    await transport.handleImMessage({
+      sender: { sender_id: { open_id: 'ou_1' }, sender_type: 'user' },
+      message: { chat_id: 'oc_group', chat_type: 'group', message_id: 'om_cli', root_id: 'om_root', thread_id: 'omt_thread', create_time: '1700000000000', message_type: 'text', content: JSON.stringify({ text: `@_user_1 ${command}` }), mentions: [{ key: '@_user_1', id: { open_id: 'ou_me' }, name: 'Fake Bot' }] },
+    })
+    const reply = await s.nextReply()
+    assert.equal(reply.replyTo, 'om_root')
+    assert.equal(received.length, 1)
+    const body = received[0]
+    for (const token of [
+      // 身份、协作 id、同伴名单、正文
+      'cli_x', 'oc_group', 'omt_thread', 'om_root', 'om_cli', 'ou_me', 'Peer=ou_peer', command,
+      // 硬约束：@ 的写法、派活的命令、最终答复的去向、230027、指向 skill 名
+      '<at user_id="对方的 open_id"></at>', 'feishu-cli msg send', '最终答复由桥接自动发回这个话题', '230027', 'bridge-collaboration',
+    ]) assert.ok(body.includes(token), token)
+    assert.doesNotMatch(body, /\{\{/)
+    // 三段拼装：profile 有内容时三段都在，顺序固定
+    assert.match(body, /^<profile>\n[\s\S]*\n<\/profile>\n<context>\n[\s\S]*\n<\/context>\n<task>\n[\s\S]*\n<\/task>$/)
+    assert.ok(body.indexOf('<profile>') < body.indexOf('<context>') && body.indexOf('<context>') < body.indexOf('<task>'))
+  } finally { await s.d.close() }
 })
 
 test('停止与删除成员回收智能体进程及会话数据', async () => {

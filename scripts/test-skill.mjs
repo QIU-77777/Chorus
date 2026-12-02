@@ -6,8 +6,8 @@
  * 三层：
  *   1. skill 文件本身：frontmatter 有 name 与 description、名字与目录一致、
  *      正文覆盖六件必做的事
- *   2. 提示词与 skill 的分工：提示词里必须留住的硬约束还在；提示词里的长度
- *      降下来了；提示词指向 skill 名
+ *   2. 提示词与 skill 的分工：prompts.json 的块里必须留住的硬约束还在；
+ *      细则留在 skill 里；提示词指向 skill 名
  */
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -44,13 +44,18 @@ const skill = readFileSync(skillPath, 'utf8')
   // 六件必做的事，少一件这份手册就不完整
   const musts = [
     ['身份：怎么确认自己是哪个应用', /FEISHU_APP_ID/],
-    ['发言：reply 到话题 vs send 到主聊天流', /msg reply[\s\S]*msg send/],
+    ['发言：答复由桥接发送', /最终答复[\s\S]*桥接/],
+    ['派活：msg send 与真实 at', /msg send[\s\S]*<at user_id=/],
     ['@：at 标签与 open_id', /<at user_id=/],
     ['忙时：引导与排队的语义', /排队/],
-    ['轮询：thread-messages 与四个坑', /thread-messages[\s\S]*230001/],
     ['更早历史：230027 如实说明', /230027/],
   ]
   for (const [label, re] of musts) ok(re.test(skill), `手册覆盖：${label}`)
+  ok(!/轮询|poll/i.test(skill), 'skill 里没有轮询要求')
+  // 命令名只允许留在 230027 那一条权限说明里，不能当成查询教法
+  const tmLines = skill.split('\n').filter((l) => l.includes('thread-messages'))
+  ok(tmLines.every((l) => /230027/.test(l)), 'thread-messages 只出现在 230027 的权限说明里')
+  ok(!/--sort|ByCreateTimeDesc|--start-time/.test(skill), 'skill 里没有 thread-messages 的查询用法')
 }
 
 // ---------- 2. 提示词与 skill 的分工 ----------
@@ -64,35 +69,31 @@ const skill = readFileSync(skillPath, 'utf8')
     console.log(`❌ prompts.json 解析失败：${err.message}`)
     process.exit(1)
   }
-  const rules = prompts.once.rules || ''
+  // 发给模型的团队规则 = 所有 team 块拼起来（分层之后没有 once.rules 了）
+  const blocks = (prompts.blocks || []).filter((b) => b.owner === 'team' && b.enabled !== false)
+  const rules = blocks.map((b) => (b.lines || []).join('\n')).join('\n')
+  ok(blocks.length > 0, 'prompts.json 里有团队规则块', String(blocks.length))
 
   // 硬约束：不知道就会发错消息，必须无条件送达，不能只放在 skill 里
   const hard = [
-    ['回复用 msg reply', /msg reply/],
-    ['另起话题用 msg send', /msg send/],
+    ['派活用 msg send', /feishu-cli msg send/],
     ['@ 用 at 标签加 open_id', /<at user_id="[^"]*"/],
     ['230027 时请人贴原文或开权限', /230027[\s\S]*贴原文/],
     ['指向 skill 名', /bridge-collaboration/],
-    ['CLI 执行前确认可执行路径', /command -v feishu-cli|检查 feishu-cli 或 lark-cli 的可执行路径/],
-    ['发出消息后不退出，轮询前先读 skill 第四节', /发出消息后不要退出[\s\S]*bridge-collaboration 第四节[\s\S]*轮询/],
-    ['重放去重：回复前先查已有回复', /重放[\s\S]*已有你的回复[\s\S]*跳过/],
-    ['只用注入的应用身份，不换别的凭证', /不要换用别的应用凭证/],
   ]
   for (const [label, re] of hard) ok(re.test(rules), `提示词留住硬约束：${label}`)
 
-  // 长度：细则搬走之后应该明显变短。1200 字是给将来加内容留的余量
-  ok(rules.length < 1200, '提示词已收窄（细则搬进 skill）', `${rules.length} 字`)
-  // 反过来：不该再出现只有 skill 才需要的东西
-  ok(!/--start-time/.test(rules), '轮询的坑搬进 skill，不占提示词', '提示词里仍有 --start-time')
-  ok(!/--page-size|ByCreateTimeDesc/.test(rules), '轮询命令细节搬进 skill', '提示词里仍有轮询命令')
+  // 反过来：一条消息只发一次，答复由桥接送，都不该让模型自己轮询
+  ok(!/轮询|poll|thread-messages|ByCreateTimeDesc|sleep 60/i.test(rules), '提示词里没有轮询要求')
+  ok(rules.length < 1600, '提示词保持精简（细则在 skill 里）', `${rules.length} 字`)
 
   // 提示词里出现的每个 feishu-cli 子命令，skill 里都要有完整用法可查
   const cmds = new Set([...rules.matchAll(/feishu-cli (msg \w+)/g)].map((m) => m[1]))
   for (const c of cmds) ok(skill.includes(`feishu-cli ${c}`), `提示词用到的 feishu-cli ${c} 在 skill 里有用法`)
 
-  // 提示词指向的 skill 章节必须真实存在
-  ok(/^## 四、发出消息后：轮询新消息$/m.test(skill), 'skill 第四节标题与提示词的指向一致')
-  ok(/对方正忙时消息会引导还是排队[\s\S]*需要等待回复时怎么轮询/.test(skill.split('---')[1] || ''), 'description 含「等待回复」与「正忙」触发词')
+  // 提示词的 description 要能被「正忙」「派活」两个场景命中
+  const fmDesc = (skill.match(/^---\n([\s\S]*?)\n---\n/) || [, ''])[1]
+  ok(/正忙/.test(fmDesc) && /派活/.test(fmDesc), 'description 含「正忙」与「派活」触发词')
 }
 
 console.log()

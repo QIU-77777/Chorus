@@ -29,11 +29,9 @@
  * @property {string} messageId
  * @property {string} text            给模型看的正文（@ 已还原成名字）
  * @property {string} cmdText         剥掉开头 @ 的正文，命令分流用
- * @property {string} origin          来源标注前缀
- * @property {string} oncePrefix      每个会话只拼一次的协作规则
- * @property {string} topicContext    话题近况
- * @property {object|null} layout     xml 布局的模板与字段
- * 兼容字段（沿用旧版 Bridge.onMessage 入参，T1 迁移期间保留）：userId、isBot、chatType。
+ * @property {object} facts           这一条消息的事实（谁、在哪、谁说的、协作 id、话题近况），
+ *   由协作空间算好交给桥接；发给模型的句子与排版全在 prompts.json 的块里（docs/product/prompts.md）
+ * 兼容字段（沿用旧版 Bridge.onMessage 入参）：userId、isBot、chatType。
  *
  * @typedef {object} CardAction  卡片按钮被点击
  * @property {string} memberId

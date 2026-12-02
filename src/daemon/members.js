@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:f
 import { ApiError } from './api-error.js'
 import { atomicWriteJson } from '../platform/common.js'
 import { MEMBER_ID_RE } from '../layout.js'
-import { normalizeMember, makeMemberId, mergePatch, collectSecretRefs, isPlainObject } from './member-schema.js'
+import { normalizeMember, makeMemberId, mergePatch, collectSecretRefs } from './member-schema.js'
 
 export class MemberRegistry {
   /**
@@ -89,8 +89,7 @@ export class MemberRegistry {
     const { id: _i, createdAt: _c, schemaVersion: _s, ...rest } = patch || {}
     const merged = mergePatch(cur, rest)
     // 按请求体判，不按合并结果判：合并结果里总有归一化过的 enabled，会把旧档位标记误清
-    const patchHasBots = isPlainObject(rest?.feishu) && Object.hasOwn(rest.feishu, 'bots')
-    const m = normalizeMember({ ...merged, id, createdAt: cur.createdAt }, { id, checkCwd: this.checkCwd, patchHasBots })
+    const m = normalizeMember({ ...merged, id, createdAt: cur.createdAt }, { id, checkCwd: this.checkCwd })
     this.#persist(m)
     this.members.set(id, m)
     this.events?.emit('member.updated', { id })

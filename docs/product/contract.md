@@ -33,6 +33,7 @@
 <OCB_HOME>/
 ├── daemon.json                 { pid, port, version, startedAt }；守护进程启动时写入，正常退出时删除
 ├── settings.json               §4 设置
+├── prompts.json                用户覆盖的提示词块（内置默认在仓库根的 prompts.json，见 docs/product/prompts.md）
 ├── logs/daemon.log             守护进程日志；超过 5MB 轮转为 daemon.log.1
 ├── auth/
 │   ├── pending/<sha256(token)>.json   { expiresAt }  待换取的一次性令牌（CLI 与守护进程都会写）
@@ -46,6 +47,7 @@
 └── members/<id>/
     ├── member.json             §3 Member
     ├── state.json              智体运行态与会话索引（T1 拥有格式，见 §6.1）
+    ├── group-rules.json        这个智体在各群里的规则 {version:1, rules:{<chat_id>:{text, updatedAt}}}（T0 拥有格式，见 §5.3）
     ├── peers.json              同伴通讯录 { version:1, peers:{ <open_id>:{memberId,name} } }（T3 拥有，见 §6.3）
     ├── home/                   智体沙盒 HOME（§6.2）；子进程的 HOME/USERPROFILE/XDG_CONFIG_HOME/GH_CONFIG_DIR/lark-cli 配置目录全部指向这里
     │   ├── .config/lark-cli/   LARKSUITE_CLI_CONFIG_DIR
@@ -84,7 +86,9 @@
     "registryId": "claude-acp",        // ACP 注册表条目 id
     "model": null,                     // null = 用智能体自己的默认模型
     "cwd": "/abs/path",                // 绝对路径，创建时必须存在
-    "extraArgs": []                    // 追加到智能体启动命令的参数
+    "extraArgs": [],                   // 追加到智能体启动命令的参数
+    "role": "前端审查员",               // 角色标签，最长 12 字；空串 = 不额外说明
+    "instructions": ""                 // 分工与要求，最长 4000 字；与 role 一起每回合拼进提示词
   },
   "feishu": {
     "appId": "cli_xxx",
@@ -126,7 +130,8 @@
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **权限请求**（`permissions`）：本地 agent 经 ACP `session/request_permission` 申请操作时，默认全部放行——桥接直接选「允许一次」，不发卡片。`askKinds` 里勾中的类别发卡片等人点。`askKinds` 的取值就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文，不另起中文名。`kind` 缺失或认不出来时按 `other` 处理。自动放行只选「允许一次」，不会替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。读盘升级：旧字段 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other`，旧 `mode:'ask'` 换算成全部勾选；两者都只在读盘时生效，`PATCH` 里不再认。违规取值 400 `invalid_member`，`field` 为 `permissions.askKinds`。
 - 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
-- 热生效字段：`feishu.access`、`feishu.bots`、`permissions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
+- `agent.role` / `agent.instructions` 是「分工」：不参与启动参数，Bridge 每回合现读并拼进 `<profile>`。`role` 超过 12 字返 400 `invalid_member`（`field` 为 `agent.role`），`instructions` 超过 4000 字同理。
+- 热生效字段：`feishu.access`、`feishu.bots`、`permissions`、`agent.role`、`agent.instructions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
 
 ## 4. 设置（`settings.json`）
 
@@ -201,6 +206,8 @@
 | POST | `/api/members/:id/restart` | T0 | session | 重启智体 |
 | GET | `/api/members/:id/status` | T0 | session | 智体运行状态 |
 | GET | `/api/members/:id/logs` | T0 | session | 智体日志尾部 |
+| GET | `/api/members/:id/group-rules` | T0 | session | 这个智体在各群里的规则 |
+| PUT | `/api/members/:id/group-rules/:chatId` | T0 | session | 写某个群的规则；空串删除 |
 | GET | `/api/agents` | T1 | session | 本地 agent目录 |
 | POST | `/api/agents/scan` | T1 | session | 重新扫描 |
 | GET | `/api/agents/:registryId` | T1 | session | 单个智能体详情与探测结果 |
@@ -258,6 +265,14 @@
 **`GET/PATCH /api/settings`**：见 §4。PATCH 只接受已知键，任何值不合法整体拒绝（400 `invalid_settings`，带 `field`）；返回完整设置。
 
 **`GET /api/logs?lines=200`** → `{lines:string[]}`（`lines` 1-2000）。**`GET /api/members/:id/logs`** 同。
+
+**群规则**（`members/<id>/group-rules.json`，`{version:1, rules:{<chat_id>:{text, updatedAt}}}`，原子写入；文件损坏当作空表）：
+
+- `GET /api/members/:id/group-rules` → `{rules:{<chatId>: text}}`。成员不存在 404 `member_not_found`。
+- `PUT /api/members/:id/group-rules/:chatId`，请求 `{text}`，`text` 为空串表示删除该群规则 → `{rules}`（写完之后的全表）。
+  - `text` 不是字符串 400 `invalid_request`；超过 4000 字 400 `invalid_request`（`field` 为 `text`）。
+  - `chatId` 只校验格式（`^oc_[A-Za-z0-9]+$`），**不校验群是否存在**：群清单只有成员在运行时才能从飞书取，而群规则应当能在被拉进群之前先写好。格式不对 400 `invalid_request`（`field` 为 `chatId`）。
+  - 规则在每个群只由本智体收到，Bridge 每回合现读，保存即生效，不要求重启。
 
 **`GET /api/fs/dirs?path=<绝对路径>&hidden=0|1`** → `{path, parent:string|null, home, entries:[{name, path}]}`。只列目录，默认不含以点开头的目录。路径缺省为用户主目录。
 
@@ -519,7 +534,7 @@
 | `cancel(sessionKey)` | 取消当前回合 |
 | `answerPermission(permissionRequestId, optionId\|null)` | 回答 `session/request_permission`；`null` 表示取消 |
 
-`HubHandlers`（T3 的 hub 回调，由 `createBridge` 返回）：`onMessage(msg)`、`onCardAction(ctx)`。`msg` 的字段沿用现有 `src/feishu.js` 传给 `Bridge.onMessage` 的对象（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`），并增加 `memberId`。
+`HubHandlers`（T3 的 hub 回调，由 `createBridge` 返回）：`onMessage(msg)`、`onCardAction(ctx)`。`msg` 的字段沿用现有 `src/feishu.js` 传给 `Bridge.onMessage` 的对象（`chatId key rootId threadId isGroup userId isBot sender mentionedMe chatName facts text cmdText messageId chatType`），并增加 `memberId`。`facts` 是协作空间算好的事实（`who app appKind where scope sender senderType when chat thread root msg self peers isGroup inThread topicLines topicCount peerOnly`），Bridge 只把它交给提示词块渲染，不再拼任何前缀。
 
 智体会话索引与运行态放 `members/<id>/state.json`，格式见下文 §6.1.1。`src/handler.js` 的依赖由 T1 改造；新旧代码不得互相引用对方的启动路径（旧 `admin/server.js` 不被 `src/daemon/` 引用）。
 

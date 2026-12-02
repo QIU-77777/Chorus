@@ -11,6 +11,7 @@ import { AcpBackend } from './backend.js'
 import { acpCapabilities, buildBridgeConfig } from './bridge-config.js'
 import { AgentCatalog } from './catalog.js'
 import { createAcpDriver } from './driver.js'
+import { readGroupRule } from '../group-rules.js'
 import { RegistryStore } from './registry.js'
 import { routes } from './routes.js'
 import { SessionIndex } from './sessions.js'
@@ -78,6 +79,7 @@ export function createAgentModule(ctx, inject = {}) {
       const sessions = new SessionIndex(ctx.layout.memberSessionsDir(id))
       const entry = registry.get(member.agent.registryId)
       const label = entry?.name || member.agent.registryId
+      const log = memberLogger(ctx, id)
       const backend = new AcpBackend({
         driver,
         sessions,
@@ -86,15 +88,21 @@ export function createAgentModule(ctx, inject = {}) {
         label,
         getModel: () => getMember()?.agent?.model || null,
         getPermissions: () => getMember()?.permissions || null,
-        logger: memberLogger(ctx, id),
+        // 会话续接失败、开了新上下文：这个会话的块哈希作废，下个回合全部重发
+        onSessionReset: (sessionId) => store.clearPromptMarks(sessionId),
+        logger: log,
       })
       const bridge = new Bridge({
         oc: backend,
         store,
-        config: buildBridgeConfig(getMember),
+        config: buildBridgeConfig(getMember, {
+          promptsPath: ctx.layout.promptsJson,
+          groupRule: (chatId) => readGroupRule(ctx.layout, id, chatId),
+          warn: (m) => log.warn(m),
+        }),
         transport,
         capabilities: acpCapabilities(label),
-        logger: memberLogger(ctx, id),
+        logger: log,
       })
       await bridge.start()
       const live = {

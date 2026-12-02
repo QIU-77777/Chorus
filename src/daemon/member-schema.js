@@ -97,11 +97,10 @@ export function normalizeAccess(f, ownerOpenId) {
  * 负责按 app_id 挡住具体几个。智体按 app_id 识别——同一台机器上的智体在成员表里
  * 能直接对出来，其他机器上的只能从群消息里认出来，白名单无法事先登记。
  *
- * @param {object} f                 member.feishu
- * @param {{patchHasBots?:boolean}} [o] 本次提交是否真的带了 bots，决定 legacyScope 去留
- * @returns {{enabled:boolean, blockedAppIds:string[], legacyScope?:string}}
+ * @param {object} f  member.feishu
+ * @returns {{enabled:boolean, blockedAppIds:string[]}}
  */
-export function normalizeBots(f, { patchHasBots = false } = {}) {
+export function normalizeBots(f) {
   const raw = f?.bots ?? null
   if (raw !== null && !isPlainObject(raw)) throw bad('feishu.bots', 'feishu.bots 必须是对象')
   const blocked = raw?.blockedAppIds ?? []
@@ -112,9 +111,6 @@ export function normalizeBots(f, { patchHasBots = false } = {}) {
     enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : legacyEnabled(raw),
     blockedAppIds: [...new Set(blocked)],
   }
-  // 旧值换算成新值后，行为可能变了，要在页面说一次。用户真正动过 bots 就丢掉这个标记
-  const legacy = legacyScopeOf(raw) || raw?.legacyScope || null
-  if (legacy && !patchHasBots) out.legacyScope = legacy
   return out
 }
 
@@ -127,18 +123,7 @@ function legacyEnabled(raw) {
   return raw.external === 'allow' || raw.members === 'allow'
 }
 
-/** 行为与默认值不同的旧档位，需要在页面说明一次 */
-function legacyScopeOf(raw) {
-  const scope = raw?.scope
-  if (scope === 'same-machine' || scope === 'listed') return scope
-  if (scope === undefined && raw?.external !== undefined) {
-    if (raw.external === 'listed') return 'listed'
-    if (raw.external !== 'allow' && raw.members === 'allow') return 'same-machine'
-  }
-  return null
-}
-
-export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString(), patchHasBots = false } = {}) {
+export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString() } = {}) {
   if (!isPlainObject(input)) throw bad('', '成员必须是 JSON 对象')
   const mid = id || input.id
   if (!MEMBER_ID_RE.test(mid || '')) throw bad('id', 'id 只能包含小写字母、数字和连字符，最长 32 位')
@@ -161,7 +146,12 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
   }
   const extraArgs = a.extraArgs ?? []
   if (!Array.isArray(extraArgs) || extraArgs.some((x) => typeof x !== 'string')) throw bad('agent.extraArgs', 'extraArgs 必须是字符串数组')
-  const agent = { registryId, model: str(a.model) || null, cwd, extraArgs }
+  // 分工：写给模型看的两段个性化文本，每回合拼进 <profile>，不进启动参数
+  const role = str(a.role)
+  if (role.length > 12) throw bad('agent.role', '角色最长 12 个字')
+  const instructions = str(a.instructions)
+  if (instructions.length > 4000) throw bad('agent.instructions', '分工与要求最长 4000 个字')
+  const agent = { registryId, model: str(a.model) || null, cwd, extraArgs, role, instructions }
 
   const f = input.feishu
   if (!isPlainObject(f)) throw bad('feishu', '缺少飞书身份')
@@ -291,10 +281,10 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {string} createdAt
  * @property {string} updatedAt
  * @property {boolean} enabled
- * @property {{registryId:string, model:string|null, cwd:string, extraArgs:string[]}} agent
+ * @property {{registryId:string, model:string|null, cwd:string, extraArgs:string[], role:string, instructions:string}} agent
  * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null,
  *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
- *   bots:{scope:'same-chat'|'same-machine'|'listed'|'block', allowAppIds:string[]}}} feishu
+ *   bots:{enabled:boolean, blockedAppIds:string[]}}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{key:string, valueRef:string}[]} env
  * @property {{askKinds:string[]}} permissions

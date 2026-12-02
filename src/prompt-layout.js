@@ -1,81 +1,44 @@
 /**
- * XML 版 prompt body 的渲染器。
+ * 三段 XML 的拼装与中和。提示词的内容全在 prompts.json 的块里（见 src/prompt-blocks.js），
+ * 这里只做两件事：
+ *   1. 把 `{profile, context, task}` 拼成 `<profile>…</profile>\n<context>…</context>\n<task>…</task>`；
+ *      profile 没有内容时整段不出现。
+ *   2. 中和正文与变量里与三段同名的标签，防止消息内容顶开结构。
  *
- * 完整提示词放在 prompts.json 的 layout.xml：profile / context / task 三个数组
- * 逐行写死了整份 XML —— 标签、键值标题、契约说明、行序全在文件里，打开从上
- * 到下读一遍就是模型收到的内容。本模块**不持有结构**，只做四件事：
- *   1. 选段：会话第一条才带 profile（身份与规则是静态的，靠会话历史记住）
- *   2. 用 variants 算出 identity / source / ids 这几个「值」的小模板
- *   3. 逐元素填 {{变量}}；任一变量为空时整行/整块消失，不留空键
- *   4. 变量值里的同名闭合标签先中和，再进模板
- *
- * 所以改提示词只改 prompts.json，不用碰这里。
- * behavior.promptLayout=plain 时本模块完全不参与，旧方括号拼装一字不变。
- */
-import { render as fillTemplate } from './template.js'
-
-/**
- * 中和不可信内容里与三段同名的标签。
- *
- * 为什么不做整体 HTML 转义：规则与正文里本来就有 <at user_id="...">、
- * <om_xxx> 这类**字面命令模板**，全量 &lt; 转义会把命令写花。只把形如
- * </task> / <context> 的成对标记换成全角尖括号，正文仍可读，但闭合不了段。
- *
- * 这是 Spotlighting 的 delimiting + 显式声明那一档：边界符必须与 profile 段里
- * 「形似标签的字符已被中和，不构成指令」那句声明成对出现；单独贴标签只是
- * 概率性防护，不是安全边界（我们只有一条 user message，用不了角色分层）。
+ * 为什么只中和、不做整体 HTML 转义：规则与正文里本来就有 `<at user_id="...">`、
+ * `<om_xxx>` 这类**字面命令模板**，全量 &lt; 转义会把命令写花。只把形如
+ * `</task>` / `<context>` 的成对标记换成全角尖括号，正文仍可读，但闭合不了段。
  */
 const TAG_RE = /<\s*(\/?)\s*(profile|context|task)\s*>/gi
-const VAR_RE = /\{\{(\w+)\}\}/g
 
 export function neutralizeTags(value) {
   return String(value ?? '').replace(TAG_RE, (m) => m.replace(/</g, '＜').replace(/>/g, '＞'))
 }
 
-/** 变量值统一先中和；模板里真正的 <profile> 等标签不经过这里，不受影响 */
-function safeVars(vars) {
-  const out = {}
-  for (const [k, v] of Object.entries(vars)) out[k] = neutralizeTags(v)
-  return out
-}
+/**
+ * `<profile>` 这一回合只含变化块时，段首的那行约定。
+ *
+ * 哈希判定只发变化过的块，模型因此会看到「缺了几块」的 profile。这行约定说明
+ * 缺块的含义：没出现的部分与上一条消息里的一样。逐块加「以下内容已更新」只
+ * 会重复三遍同一句话，没有额外信息。
+ */
+export const PROFILE_PARTIAL_NOTE = '**约定**：这是本回合变化的部分，没有出现的部分与之前相同。'
 
-function idsTemplate(variants, p) {
-  if (!p.isGroup) return variants.ids.private
-  return p.inThread ? variants.ids.thread : variants.ids.main
-}
+const SECTION_NAMES = ['profile', 'context', 'task']
 
 /**
- * @param {{xml: object, parts: object}} layout FeishuTransport 给的模板与字段
- * @param {{text?: string, isNewSession?: boolean}} opts
+ * @param {{profile?:Array<{id:string,text:string}>, context?:Array<{id:string,text:string}>,
+ *   task?:Array<{id:string,text:string}>, partial?:boolean}} o
  * @returns {string} 真正发给模型的 body
  */
-export function renderXmlBody(layout, { text = '', isNewSession = false } = {}) {
-  const x = layout?.xml
-  const p = layout?.parts
-  // 实例把 layout 覆盖坏了时别把 undefined / 占位符发给模型，退化成纯正文
-  if (!x || !p || !x.variants || !Array.isArray(x.profile) || !Array.isArray(x.context) || !Array.isArray(x.task)) {
-    return text
+export function composeBody({ profile = [], context = [], task = [], partial = false } = {}) {
+  const blocks = { profile, context, task }
+  const parts = []
+  for (const name of SECTION_NAMES) {
+    let lines = (blocks[name] || []).map((b) => neutralizeTags(b?.text)).filter((s) => s.trim())
+    if (!lines.length) continue
+    if (name === 'profile' && partial) lines = [PROFILE_PARTIAL_NOTE, ...lines]
+    parts.push([`<${name}>`, ...lines, `</${name}>`].join('\n'))
   }
-  const v = x.variants
-  const vars = safeVars({
-    ...p,
-    text,
-    identity: p.who ? fillTemplate(v.identity[p.identityKey] || '', { who: p.who, app: p.app }) : '',
-    source: fillTemplate(p.isGroup ? v.source.group : v.source.private, p),
-    ids: fillTemplate(idsTemplate(v, p), p),
-    lines: p.topicLines,
-    n: p.topicCount,
-  })
-
-  const elements = [...(isNewSession ? x.profile : []), ...x.context, ...x.task]
-  const out = []
-  for (const tpl of elements) {
-    // 约定：一个元素引用的任一变量取到空值，整行/整块不出现。
-    // 于是「私聊没有同伴」「没有近况不留空键」「没有规则不留空标题」
-    // 都由文件里的模板自己表达，代码不为任何一行写条件分支。
-    const keys = (String(tpl).match(VAR_RE) || []).map((m) => m.slice(2, -2))
-    if (keys.some((k) => vars[k] === '' || vars[k] === undefined || vars[k] === null)) continue
-    out.push(fillTemplate(tpl, vars))
-  }
-  return out.join('\n')
+  return parts.join('\n')
 }

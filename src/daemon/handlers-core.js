@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { BRAND } from '../brand.js'
 import { SECRET_KEY_RE } from '../layout.js'
+import { GROUP_RULE_MAX_CHARS, listGroupRules, writeGroupRule } from '../group-rules.js'
 import { ApiError, RawResponse, badRequest, redirect, reply, html } from './api-error.js'
 import { clearCookie, parseCookies, sessionCookie } from './auth.js'
 import { makeMemberId } from './member-schema.js'
@@ -14,6 +15,8 @@ const need = (cond, code, msg, extra) => {
   if (!cond) throw badRequest(code, msg, extra)
 }
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+/** 飞书群 id：oc_ + 字母数字。只校验格式，不校验存在性（群清单只有成员在跑时才能取） */
+const CHAT_ID_RE = /^oc_[A-Za-z0-9]+$/
 
 /** 只允许站内相对路径，防止开放重定向 */
 export function safeNext(next) {
@@ -48,11 +51,17 @@ export function memberView(ctx, m) {
   return { ...m, status: ctx.supervisor.status(m.id) }
 }
 
-/** 哪些字段变化需要重启成员才能生效（feishu.access / feishu.bots 由 hub 每条消息现读、permissions 由后端每次申请時读取，均热生效） */
+/**
+ * 哪些字段变化需要重启成员才能生效（feishu.access / feishu.bots 由 hub 每条消息现读、
+ * permissions 由后端每次申请时读取、agent.role / agent.instructions 由 Bridge 每回合现读，均热生效）
+ */
 function needsRestart(before, after) {
   const j = JSON.stringify
+  // 分工只进提示词，不影响启动参数：拆出去再比，否则改两个字就要重启一个智体
+  const { role: _role0, instructions: _instr0, ...agentBefore } = before.agent || {}
+  const { role: _role1, instructions: _instr1, ...agentAfter } = after.agent || {}
   return (
-    j(before.agent) !== j(after.agent) ||
+    j(agentBefore) !== j(agentAfter) ||
     j(before.github) !== j(after.github) ||
     j(before.env) !== j(after.env) ||
     before.feishu.appId !== after.feishu.appId ||
@@ -232,6 +241,23 @@ export const coreHandlers = {
   'GET /api/members/:id/logs': (req, ctx) => {
     ctx.members.require(req.params.id)
     return { lines: tailFile(ctx.layout.memberLog(req.params.id), linesParam(req.query)) }
+  },
+
+  // 群规则：这个智体在这个群里的共同约束。空字符串 = 删除该群规则。
+  // 每回合由 Bridge 现读（见 src/group-rules.js），保存即生效，不要求重启。
+  'GET /api/members/:id/group-rules': (req, ctx) => {
+    ctx.members.require(req.params.id)
+    return { rules: listGroupRules(ctx.layout, req.params.id) }
+  },
+  'PUT /api/members/:id/group-rules/:chatId': (req, ctx) => {
+    ctx.members.require(req.params.id)
+    const text = isObj(req.body) ? req.body.text : undefined
+    need(typeof text === 'string', 'invalid_request', '需要 text 字段')
+    // 不校验群是否存在：群清单只有成员在跑时才能从飞书取，而群规则应当能在
+    // 被拉进群之前先写。只校验 id 的格式，防止拼错的路由参数被当成一条规则存下
+    need(CHAT_ID_RE.test(req.params.chatId), 'invalid_request', '群 id 格式不对', { field: 'chatId' })
+    need(text.trim().length <= GROUP_RULE_MAX_CHARS, 'invalid_request', `群规则最长 ${GROUP_RULE_MAX_CHARS} 个字`, { field: 'text' })
+    return { rules: writeGroupRule(ctx.layout, req.params.id, req.params.chatId, text) }
   },
 }
 

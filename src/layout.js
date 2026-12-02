@@ -18,6 +18,8 @@ export function createLayout(home) {
   return {
     home,
     daemonJson: join(home, 'daemon.json'),
+    /** 用户覆盖的提示词块（内置默认在仓库根的 prompts.json） */
+    promptsJson: join(home, 'prompts.json'),
     settingsJson: join(home, 'settings.json'),
     logsDir: join(home, 'logs'),
     daemonLog: join(home, 'logs', 'daemon.log'),
@@ -39,6 +41,8 @@ export function createLayout(home) {
     memberHome: (id) => join(memberDir(id), 'home'),
     memberSessionsDir: (id) => join(memberDir(id), 'sessions'),
     memberStateJson: (id) => join(memberDir(id), 'state.json'),
+    /** 这个智体在各个群里的规则（见 src/group-rules.js） */
+    memberGroupRules: (id) => join(memberDir(id), 'group-rules.json'),
     memberSecretsDir: (id) => join(memberDir(id), 'secrets'),
     memberLogsDir: (id) => join(memberDir(id), 'logs'),
     memberLog: (id) => join(memberDir(id), 'logs', 'member.log'),

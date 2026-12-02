@@ -57,6 +57,7 @@ async function assertClean(page) {
   const text = await page.locator('body').innerText()
   assert.doesNotMatch(text, BANNED, `页面出现旧术语：${text.match(BANNED)?.[0]}`)
   assert.ok(!text.includes('⟦'), '页面出现缺失的文案键')
+  assert.doesNotMatch(text, /<ocb-/, '页面出现自定义元素的源码文本')
   assert.deepEqual(page.problems, [])
 }
 
@@ -294,6 +295,26 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.getByTestId('people').getByText('王越').waitFor()
   assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.access.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
 
+  // 仅创建者：显示创建者是谁；为空时给出警告并可以指定
+  await page.getByTestId('access-mode-owner').click()
+  await page.getByTestId('owner-name').waitFor()
+  assert.equal(await page.getByTestId('owner-name').textContent(), '林夕')
+  await page.evaluate(() => { window.__ocbMock.members.get('atlas').feishu.ownerOpenId = null })
+  await page.getByTestId('access-mode-custom').click()
+  await page.getByTestId('access-mode-owner').click()
+  await page.getByTestId('owner-empty').waitFor()
+  await shot(page, '28-member-owner-empty')
+  await page.getByTestId('owner-bind').click()
+  await page.getByTestId('pp-chat').waitFor()
+  await page.getByText('王越').click()
+  await page.getByText('周宁').click()
+  assert.equal(await page.locator('.check-list input:checked').count(), 1, '单选：只保留最后一次勾选')
+  await page.getByTestId('pp-ok').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="owner-name"]')?.textContent === '周宁')
+  assert.equal(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.ownerOpenId), 'ou_zhou')
+  await page.getByTestId('access-mode-custom').click()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'custom')
+
   // 智体之间：默认互通，关掉即全部不响应；不响应的智体从已识别列表里勾
   await page.getByTestId('bots-enabled').uncheck()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === false)
@@ -319,6 +340,9 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('ocb-hint [popover]:popover-open'))
   await shot(page, '23-member-access')
+
+  // 提示不堆叠：连点几次以上最多留 3 条，相同内容只重置计时
+  assert.ok((await page.locator('#toasts .toast').count()) <= 3, '顶部提示超过 3 条')
 
   // 加入群聊
   await page.getByRole('link', { name: '加入群聊' }).click()

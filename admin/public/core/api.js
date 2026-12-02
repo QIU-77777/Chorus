@@ -130,6 +130,8 @@ export const api = {
   chatMembers: (id, chatId) => get(`/api/members/${enc(id)}/chats/${enc(chatId)}/members`),
   botCandidates: (id) => get(`/api/members/${enc(id)}/bot-candidates`),
   memberInvite: (id) => get(`/api/members/${enc(id)}/invite`),
+  memberGroupRules: (id) => get(`/api/members/${enc(id)}/group-rules`),
+  putGroupRule: (id, chatId, text) => put(`/api/members/${enc(id)}/group-rules/${enc(chatId)}`, { text }),
 
   // 迁移
   migrateInstances: () => get('/api/migrate/instances'),

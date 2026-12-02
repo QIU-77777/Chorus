@@ -3,7 +3,8 @@ import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { RunState } from './render.js'
 import { truncate } from './render.js'
-import { renderXmlBody } from './prompt-layout.js'
+import { renderBlocks, builtinDoc } from './prompt-blocks.js'
+import { composeBody } from './prompt-layout.js'
 import { LoginSession } from './agent/login-session.js'
 import { TaskDelivery } from './task-delivery.js'
 
@@ -554,11 +555,8 @@ export class Bridge {
           text: msg.text,
           sender: msg.sender,
           messageId: msg.messageId,
-          origin: msg.origin,
-          oncePrefix: msg.oncePrefix,
-          // 保存入队时的上下文与布局，出队时保留原消息的视角。
-          topicContext: msg.topicContext,
-          layout: msg.layout,
+          // 保存入队时的事实：出队时按原消息的视角渲染，不按那时的群名
+          facts: msg.facts,
           isGroup: msg.isGroup,
           chatId: ctx.chatId,
           replyTo: ctx.replyTo,
@@ -603,9 +601,9 @@ export class Bridge {
     const task = await this.delivery.accept(msg, ctx)
     task.phase = 'running'
     this.store.saveDelivery(task)
-    // 没有绑定或不存在的会话 -> 自动建一个
+    // 没有绑定或不存在的会话 -> 自动建一个。首条消息不需要特殊处理：新会话的
+    // 哈希记录是空的，所有 change 块自然全发一次
     let session
-    let isNewSession = false
     try {
       if (binding?.sessionId) {
         session = await this.oc.getSession(binding.sessionId)
@@ -617,7 +615,6 @@ export class Bridge {
     if (!session) {
       try {
         session = await this.createAndBind(ctx, directory)
-        isNewSession = true
       } catch (err) {
         this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt, steps: null }, { directory })
         await this.delivery.deliver(task)
@@ -628,22 +625,29 @@ export class Bridge {
 
     const raw = msg.text || ''
     const promptText = raw.length > MAX_PROMPT_CHARS ? raw.slice(0, MAX_PROMPT_CHARS) : raw
-    // 前缀只拼给模型，不参与 /命令 解析，也不计入 MAX_PROMPT_CHARS。
-    // 两套布局：
-    //   xml    msg.layout 带三段模板与字段 —— <profile> 身份/长期规则（只在会话
-    //          第一条）、<context> 本次来源/id/近况（每条）、<task> 正文（每条）；
-    //          由 src/prompt-layout.js 拼，文案全在 prompts.json 的 layout.xml。
-    //   plain  老路径：origin + oncePrefix（仅首条）+ topicContext 线性串起来，
-    //          再空一行接正文。手工构造的 msg（既有测试、内部调用）没有
-    //          layout 字段，自动落到这里，旧行为一字不变。
-    let body
-    if (msg.layout?.mode === 'xml') {
-      body = renderXmlBody(msg.layout, { text: promptText, isNewSession })
-    } else {
-      const preamble = [msg.origin, isNewSession ? msg.oncePrefix : '', msg.topicContext]
-        .filter(Boolean)
-        .join('\n')
-      body = preamble ? `${preamble}\n\n${promptText}` : promptText
+    /**
+     * 发给模型的 body 由块拼成（docs/product/prompts.md）：
+     *   <profile>   身份、团队规则、个性规则、群规则、同伴 —— 只在块变了或者没有记录时出现
+     *   <context>   来源、协作 id、话题近况 —— 每条都带
+     *   <task>      发送者、时间、正文 —— 每条都带
+     * 哪一块发不发由块自己的 send 决定，哈希记在会话上（store.promptMarks），
+     * 所以规则改了，已有会话的下一条消息就能收到新版本，不用新建会话。
+     *
+     * 没有 facts 的消息（内部调用、手工构造）没有来源、发送者与近况，拼出来只会是
+     * 一个各字段都空着的空壳，这类调用直接给正文。
+     */
+    let body = promptText
+    let marks = null
+    if (msg.facts) {
+      const rendered = renderBlocks({
+        doc: this.cfg.getPrompts?.() || builtinDoc(),
+        facts: { ...msg.facts, text: promptText },
+        persona: this.cfg.getPersona?.() || { role: '', instructions: '' },
+        groupRules: msg.isGroup ? this.cfg.getGroupRules?.(msg.chatId) || '' : '',
+        marks: this.store.promptMarks(session.id),
+      })
+      body = composeBody(rendered)
+      marks = rendered.marks
     }
 
     const state = new RunState(session.id)
@@ -669,6 +673,8 @@ export class Bridge {
 
     try {
       await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.senderLabel(msg.sender) || null, turnId: task.taskId })
+      // 发出去之后才记哈希：没送到的回合（进程挂了、接口报错）下一轮要重发
+      if (marks) this.store.setPromptMarks(session.id, marks)
     } catch (err) {
       if (this.runs.get(session.id) !== run || state.status !== 'running') return
       state.status = 'failed'

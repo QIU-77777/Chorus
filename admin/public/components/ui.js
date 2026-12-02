@@ -208,6 +208,15 @@ export async function confirmDialog({ title, text, okText, danger = false }) {
 
 // 轻提示 ---------------------------------------------------------------
 
+/**
+ * 顶部提示。
+ *
+ * 同一个提示连点几次不该摞成一列：内容相同的提示直接重置计时器，不新增元素；
+ * 最多同时显示 3 条，超出的从最旧的开始移除。实测连点几次权限模式，提示会一路
+ * 堆到遮住半个页面。
+ */
+const MAX_TOASTS = 3
+
 export function toast(message, kind = 'info') {
   let host = document.getElementById('toasts')
   if (!host) {
@@ -217,11 +226,20 @@ export function toast(message, kind = 'info') {
     host.setAttribute('aria-live', 'polite')
     document.body.append(host)
   }
+  const ttl = kind === 'error' ? 6000 : 3000
+  const same = [...host.children].find((n) => n.textContent === message && n.dataset.kind === kind)
+  if (same) {
+    clearTimeout(Number(same.dataset.timer))
+    same.dataset.timer = String(setTimeout(() => same.remove(), ttl))
+    return
+  }
   const el = document.createElement('div')
   el.className = `toast toast-${kind}`
   el.textContent = message
+  el.dataset.kind = kind
   host.append(el)
-  setTimeout(() => el.remove(), kind === 'error' ? 6000 : 3000)
+  while (host.children.length > MAX_TOASTS) host.firstElementChild.remove()
+  el.dataset.timer = String(setTimeout(() => el.remove(), ttl))
 }
 
 export { esc }

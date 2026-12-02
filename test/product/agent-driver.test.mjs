@@ -84,6 +84,30 @@ test('prompt：新会话、流式文本、用量与终态；协议外的横幅�
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
+test('prompt：会话启动信息不进入答复（pi-acp 的环境清单）', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_STARTUP_INFO: '1' })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await s.driver.prompt({ sessionKey: 'k1', text: '你好', cwd: t.dir })
+    const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, 'echo: 你好', '启动信息被逐块丢弃，只剩模型的话')
+    assert.ok(!text.includes('Extensions'), '扩展清单位于 _meta 的启动信息里，不该出现在答复里')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('prompt：不是启动信息的开场白照常保留', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_STARTUP_INFO: '1' })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await s.driver.prompt({ sessionKey: 'k1', text: '你好', cwd: t.dir })
+    await s.driver.prompt({ sessionKey: 'k1', text: '再说一次', cwd: t.dir })
+    const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, 'echo: 你好echo: 再说一次', '第二回合不受影响')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
 test('prompt：回合身份随所有驱动事件传递', async () => {
   const t = tempHome()
   const s = setup(t)

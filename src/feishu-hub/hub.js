@@ -105,7 +105,7 @@ export function createFeishuHub(ctx, deps = {}) {
         return peerNames(id, peers)
       },
     }
-    const config = { feishu, prompt: DEFAULTS.prompt, behavior: DEFAULTS.behavior }
+    const config = { feishu, behavior: DEFAULTS.behavior }
 
     const gate = async (p) => {
       const m = ctx.members.get(id)

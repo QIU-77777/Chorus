@@ -102,7 +102,15 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     const u = n.update || {}
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
-        if (u.content?.type === 'text' && u.content.text) emit('text', key, { delta: u.content.text, messageId: u.messageId || null })
+        if (u.content?.type === 'text' && u.content.text) {
+          // 智能体启动时可能把「环境/技能/扩展」清单当一条消息推下来（pi-acp 就是）。
+          // 那是 harness 的启动信息，不是模型的话；照抄进最终答复会变成开头一大段噪音。
+          // session/new 的响应里有 _meta.piAcp.startupInfo，文本与它完全相同就丢掉。
+          // 用整段相等而不是「第一块」「前缀」，因为这段推送是 setTimeout 排的，
+          // 可能落在回合第一块之后，按位置判断会漏。
+          if (s.startupText && u.content.text === s.startupText) break
+          emit('text', key, { delta: u.content.text, messageId: u.messageId || null })
+        }
         break
       case 'agent_thought_chunk':
         if (u.content?.type === 'text' && u.content.text) emit('thought', key, { delta: u.content.text })
@@ -258,7 +266,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     }
     if (!s) {
       const res = await p.newSession({ cwd, mcpServers })
-      s = { acpId: res.sessionId, cwd, loading: false, proc: p }
+      const startupInfo = res?._meta?.piAcp?.startupInfo
+      s = { acpId: res.sessionId, cwd, loading: false, proc: p, startupText: typeof startupInfo === 'string' && startupInfo ? startupInfo : null }
       configOptions = res.configOptions || null
       live.set(sessionKey, s)
       byAcp.set(s.acpId, sessionKey)

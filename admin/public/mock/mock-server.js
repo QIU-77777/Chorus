@@ -122,6 +122,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const chatBots = [{ openId: 'ou_bot_nova', name: 'Nova', avatar: null, appId: null }]
   /** 已经从这个群的消息里认出来的外部机器人 */
   const externalBots = [{ appId: 'cli_ext_ops', name: '值班助手', at: iso(-3600e3) }]
+  /** memberId -> { chatId: text }：群规则，与真实接口同形状（见 src/group-rules.js） */
+  const groupRules = new Map()
   const sessions = [
     { key: 'chat:oc_1', kind: 'chat', chatId: 'oc_1', chatName: '前端小组', threadId: null, title: '修复登录页的样式回归', updatedAt: iso(-900e3), messageCount: 14, readonly: false, imported: false },
     { key: 'thread:oc_1:t9', kind: 'thread', chatId: 'oc_1', chatName: '前端小组', threadId: 't9', title: '性能优化讨论', updatedAt: iso(-7200e3), messageCount: 6, readonly: false, imported: false },
@@ -306,7 +308,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         }
         members.set(id, { ...merge(cur, body), id, updatedAt: iso() })
         emit('member.updated', { id })
-        const hot = Object.keys(body).every((k) => k === 'name' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['access', 'bots'].includes(x))) || k === 'permissions')
+        const agentHot = (a) => Object.keys(a || {}).every((x) => x === 'role' || x === 'instructions')
+        const hot = Object.keys(body).every((k) => k === 'name' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['access', 'bots'].includes(x))) || k === 'permissions' || (k === 'agent' && agentHot(body.agent)))
         return ok({ ...view(id), restartRequired: !hot && statuses.get(id).state === 'running' })
       }
       return ok(view(id))
@@ -361,6 +364,22 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       }
     }
 
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/group-rules(?:\/([^/]+))?$/))) {
+      const [, id, chatId] = m
+      if (!members.has(id)) return err(404, 'member_not_found', '成员不存在')
+      const table = groupRules.get(id) || {}
+      if (!chatId) return ok({ rules: clone(table) })
+      if (method !== 'PUT') return err(405, 'method_not_allowed', '方法不允许')
+      if (!/^oc_[A-Za-z0-9]+$/.test(chatId)) return err(400, 'invalid_request', '群 id 格式不对', { field: 'chatId' })
+      const text = typeof body?.text === 'string' ? body.text.trim() : null
+      if (text == null) return err(400, 'invalid_request', '需要 text 字段')
+      if (text.length > 4000) return err(400, 'invalid_request', '群规则最长 4000 个字', { field: 'text' })
+      const next = { ...table }
+      if (text) next[chatId] = text
+      else delete next[chatId]
+      groupRules.set(id, next)
+      return ok({ rules: clone(next) })
+    }
     if ((m = path.match(/^\/api\/members\/([^/]+)\/bot-candidates$/))) {
       const me = members.get(m[1])
       if (!me) return err(404, 'member_not_found', '智体不存在')
@@ -487,6 +506,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     statuses,
     agents,
     flows,
+    groupRules: (id) => clone(groupRules.get(id) || {}),
     setStatus(id, state, error = null) {
       const st = statuses.get(id)
       Object.assign(st, { state, since: iso(), error, feishu: state === 'running' ? { connected: true, state: 'connected', error: null } : null })
