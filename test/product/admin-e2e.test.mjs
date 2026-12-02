@@ -177,7 +177,17 @@ test('模拟层：成员创建向导全流程', skip, async () => {
 
   // 第一步：扫码创建飞书机器人 → 权限补配 → 就绪
   await page.getByTestId('feishu-scan').waitFor()
-  await page.locator('.qr svg').waitFor()
+  // 二维码由本地 qrcode 库生成 SVG 后注入；CI 上曾经只有这一步失败，所以失败时把现场打出来
+  try {
+    await page.locator('.qr svg').waitFor({ timeout: 30_000 })
+  } catch (err) {
+    const dump = await page.evaluate(() => ({
+      qr: document.querySelector('.qr')?.outerHTML || null,
+      fallback: document.querySelector('.qr-fallback')?.textContent || null,
+      pane: document.querySelector('[data-pane="feishu"]')?.innerText?.slice(0, 800) || null,
+    }))
+    throw new Error(`二维码没有出现：${JSON.stringify(dump)}；原始错误 ${err.message}`)
+  }
   await shot(page, '06-wizard-feishu-scan')
   await page.getByTestId('feishu-permissions').waitFor()
   await shot(page, '07-wizard-feishu-permissions')
