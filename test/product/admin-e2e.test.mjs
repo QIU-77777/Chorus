@@ -50,7 +50,9 @@ async function newPage(opts = {}) {
   return page
 }
 const shot = (page, name) => page.screenshot({ path: join(SHOTS, `${name}.png`) })
-const mockUrl = (q = '1', extra = '') => `${h.daemon.origin}/?mock=${q}&delay=60&latency=0${extra}`
+// delay 是 mock 自动推进向导/登录等流程的毫秒数。60ms 在慢运行器上会在断言之前就走完中间态
+// （CI 上先后丢过扫码二维码和「登录成功」弹窗），所以统一放慢到 500ms；等待都是按元素出现，不靠固定睡眠
+const mockUrl = (q = '1', extra = '') => `${h.daemon.origin}/?mock=${q}&delay=500&latency=0${extra}`
 
 /** 页面可见文字里不得出现旧术语，也不得出现缺失文案的占位符 */
 async function assertClean(page) {
@@ -170,9 +172,7 @@ test('模拟层：欢迎页三态分组、登录、未安装的安装指引', sk
 
 test('模拟层：成员创建向导全流程', skip, async () => {
   const page = await newPage()
-  // 向导的扫码→权限→就绪是 mock 按 delay 毫秒自动推进的；60ms 在慢机器上会在断言之前就
-  // 走完扫码这一步（CI 上 pane 已经是「飞书应用已就绪」而 .qr 早已消失），所以这个用例放慢到 500ms
-  await page.goto(mockUrl('empty').replace('delay=60', 'delay=500'))
+  await page.goto(mockUrl('empty'))
   await page.waitForURL(/#\/welcome/)
   await page.locator('.agent-card', { hasText: 'Claude Code' }).getByRole('button', { name: '添加' }).click()
   await page.waitForURL(/#\/new\?agent=claude-acp/)
