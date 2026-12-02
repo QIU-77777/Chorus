@@ -27,5 +27,13 @@ if (!files.length) {
   process.exit(1)
 }
 
-const r = spawnSync(process.execPath, ['--test', ...files], { cwd: REPO, stdio: 'inherit' })
+/**
+ * 串行跑（--test-concurrency=1）。
+ *
+ * 这些用例各自起守护进程、绑端口、开浏览器；默认并发会按 CPU 数并行跑多个文件，
+ * 在 CI 上（比开发机慢、且同时只有两个核）互相抢资源，30 秒的等待会被超时打断，
+ * 而且每次挂的用例都不固定 —— macOS Node 20 上先后挂在二维码与登录成功的弹窗上。
+ * 串行之后顺序与本地一致，失败也就可复现。全量 302 项串行约 2 分钟。
+ */
+const r = spawnSync(process.execPath, ['--test', '--test-concurrency=1', ...files], { cwd: REPO, stdio: 'inherit' })
 process.exit(r.status ?? 1)
