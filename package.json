@@ -39,7 +39,8 @@
     "prompts.json",
     "!**/*.test.*",
     "!src/**/*.md",
-    "!admin/public/icons/**/*.md"
+    "!admin/public/icons/**/*.md",
+    "!admin/public/vendor/*.md"
   ],
   "scripts": {
     "start": "node bin/ocb.js start",
@@ -75,13 +76,16 @@
     "test:install": "node --test test/product/install-scripts.test.mjs test/product/install-cli.test.mjs test/product/autostart-platform.test.mjs test/product/pack-manifest.test.mjs test/product/docs-refs.test.mjs",
     "smoke:install": "node scripts/smoke-install.mjs",
     "test:e2e": "node --test test/product/e2e-integration.test.mjs",
-    "icons:vendor": "node scripts/vendor-icons.mjs"
+    "icons:vendor": "node scripts/vendor-icons.mjs",
+    "ui:vendor": "node scripts/vendor-ui.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",
     "@larksuiteoapi/node-sdk": "^1.76.0"
   },
   "devDependencies": {
-    "playwright-core": "^1.64.0"
+    "htm": "^3.1.1",
+    "playwright-core": "^1.64.0",
+    "preact": "^10.29.8"
   }
 }

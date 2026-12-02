@@ -3,6 +3,8 @@
  * 刷新任意页面都不需要服务端回退规则。
  * 路径：#/  #/welcome  #/new  #/m/:id[/:tab]  #/settings
  */
+import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
+
 export function parseHash(hash = location.hash) {
   const raw = hash.replace(/^#/, '') || '/'
   const [path, qs = ''] = raw.split('?')
@@ -26,10 +28,15 @@ export function navigate(path, { replace = false } = {}) {
   else location.hash = target
 }
 
-export function onRoute(fn) {
-  const h = () => fn(parseHash())
-  window.addEventListener('hashchange', h)
-  return () => window.removeEventListener('hashchange', h)
+/** 当前路由；hash 变化时组件跟着重绘 */
+export function useRoute() {
+  const [route, setRoute] = useState(() => parseHash())
+  useEffect(() => {
+    const onChange = () => setRoute(parseHash())
+    window.addEventListener('hashchange', onChange)
+    return () => window.removeEventListener('hashchange', onChange)
+  }, [])
+  return route
 }
 
 export const href = (path) => `#${path}`

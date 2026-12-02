@@ -1,251 +1,258 @@
 /**
- * 成员创建向导：飞书身份 → 本地智能体 → GitHub 身份 → 环境变量 → 确认并启动。
+ * 智体创建向导：飞书身份 → 本地智能体 → GitHub 身份 → 环境变量 → 确认并启动。
  *
- * 各步骤的面板只创建一次并用 hidden 切换显示：面板里有进行中的扫码、创建 App 等流程，
- * 销毁重建会丢失进度。向导自身因此不走基类的整体重渲染，改为 paint() 局部刷新侧栏与底栏。
+ * 各步骤面板常驻、用 hidden 切换显示：面板里有进行中的扫码、创建 App 等流程，
+ * 销毁重建会丢失进度。向导自身的状态都在这里，面板是受控组件。
  */
-import { OcbElement, define, t } from '../core/base.js'
-import { html, setHtml, pathBase } from '../core/util.js'
+import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
+import { html } from '../ui/html.js'
+import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { navigate } from '../core/router.js'
-import { store, subscribe, loadMembers, loadAgents, getAgent } from '../core/store.js'
-import { stateBlock, confirmDialog, toast, avatar } from './ui.js'
-import { agentCard } from './agents.js'
-import './feishu-setup.js'
-import './github-setup.js'
-import './env-vars.js'
-import './dirs.js'
+import { store, loadMembers, loadAgents, getAgent } from '../core/store.js'
+import { StateBlock, Avatar } from '../ui/blocks.js'
+import { Hint } from '../ui/hint.js'
+import { confirmDialog } from '../ui/dialog.js'
+import { useStore } from '../core/hooks.js'
+import { AgentCard } from './agents.js'
+import { FeishuSetup } from './feishu-setup.js'
+import { GithubSetup } from './github-setup.js'
+import { EnvVars } from './env-vars.js'
+import { DirField } from './dirs.js'
+import { pathBase } from '../core/util.js'
 
 const STEPS = ['feishu', 'agent', 'github', 'env', 'confirm']
+const GITHUB_OFF = { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }
 
 /** 第二步：选择本地智能体、模型、工作目录 */
-class OcbAgentStep extends OcbElement {
-  mount() {
-    this.state = { registryId: this.initialId || null, models: null, model: '', cwd: '' }
-    this.own(subscribe(() => this.update()))
+function AgentStep({ value, onChange }) {
+  const agents = useStore(() => JSON.stringify(store.agents.map((a) => [a.registryId, a.state])))
+  const [models, setModels] = useState(null)
+
+  const ready = store.agents.filter((a) => a.state === 'ready')
+  const registryId = value.registryId
+
+  useEffect(() => {
     if (!store.agentsLoaded) loadAgents()
-    if (this.state.registryId) this.loadModels()
-  }
-  ready() {
-    return store.agents.filter((a) => a.state === 'ready')
-  }
-  async loadModels() {
-    const id = this.state.registryId
-    this.setState({ models: null, model: '' })
-    try {
-      const r = await api.agentModels(id)
-      if (this.state.registryId !== id) return
-      this.setState({ models: r.models || [], model: '' })
-    } catch {
-      if (this.state.registryId === id) this.setState({ models: [] })
+  }, [])
+
+  // 还没选过就默认第一个可用的：进这一步就能直接往下走
+  useEffect(() => {
+    if (registryId || !agents || !ready.length) return
+    onChange({ ...value, registryId: ready[0].registryId })
+  }, [agents, registryId])
+
+  useEffect(() => {
+    if (!registryId) return
+    let alive = true
+    setModels(null)
+    api
+      .agentModels(registryId)
+      .then((r) => alive && setModels(r.models || []))
+      .catch(() => alive && setModels([]))
+    return () => {
+      alive = false
     }
+  }, [registryId])
+
+  if (!store.agentsLoaded) return html`<${StateBlock} kind="loading" />`
+  if (!ready.length) {
+    return html`<${StateBlock}
+      kind="empty"
+      title=${t.agent.none}
+      text=${t.agent.noneText}
+      actions=${html`<a class="btn" href="#/welcome">${t.agent.goWelcome}</a>`}
+    />`
   }
-  emit() {
-    const { registryId, model, cwd } = this.state
-    this.dispatchEvent(new CustomEvent('agent-change', { detail: { registryId, model: model || null, cwd }, bubbles: true }))
-  }
-  render() {
-    if (!store.agentsLoaded) return stateBlock('loading')
-    const list = this.ready()
-    if (!list.length) return stateBlock('empty', { title: t.agent.none, text: t.agent.noneText, actions: html`<a class="btn" href="#/welcome">${t.agent.goWelcome}</a>` })
-    if (!this.state.registryId) {
-      this.state.registryId = list[0].registryId
-      this.loadModels()
-      queueMicrotask(() => this.emit())
-    }
-    const { registryId, models, model } = this.state
-    return html`<div class="stack">
-      <div class="stack-sm"><span class="label">${t.agent.pick}</span>
-        <div class="agents">${list.map((a) => agentCard(a, { act: 'agent', selected: a.registryId === registryId }))}</div></div>
-      <div class="field"><label for="as-model">${t.agent.model}</label>
-        <select id="as-model" class="input" data-bind="model" data-rerender ${models == null ? 'disabled' : ''}>
-          <option value="">${models == null ? t.agent.modelLoading : t.agent.modelDefault}</option>
-          ${(models || []).map((m) => html`<option value="${m.id}" ${m.id === model ? 'selected' : ''}>${m.name || m.id}</option>`)}
-        </select></div>
-      <div class="field"><span class="label">${t.agent.dir}<ocb-hint text="${t.agent.dirHint}"></ocb-hint></span><ocb-dir-field value="${this.state.cwd}"></ocb-dir-field></div>
-    </div>`
-  }
-  onBind() {
-    this.emit()
-  }
-  actions = {
-    agent: (_e, el) => {
-      if (this.state.registryId === el.dataset.id) return
-      this.state.registryId = el.dataset.id
-      this.loadModels()
-      this.emit()
-    },
-  }
-  connectedCallback() {
-    super.connectedCallback()
-    this.addEventListener('dir-change', (e) => {
-      this.state.cwd = e.detail
-      this.emit()
-    })
-  }
+
+  return html`<div class="stack">
+    <div class="stack-sm">
+      <span class="label">${t.agent.pick}</span>
+      <div class="agents">
+        ${ready.map(
+          (a) => html`<${AgentCard}
+            key=${a.registryId}
+            agent=${a}
+            selected=${a.registryId === registryId}
+            onPick=${() => registryId !== a.registryId && onChange({ ...value, registryId: a.registryId, model: null })}
+          />`,
+        )}
+      </div>
+    </div>
+    <div class="field">
+      <label for="as-model">${t.agent.model}</label>
+      <select
+        id="as-model"
+        class="input"
+        value=${models == null ? '' : value.model || ''}
+        onChange=${(e) => onChange({ ...value, model: e.target.value || null })}
+        disabled=${models == null}
+      >
+        <option value="">${models == null ? t.agent.modelLoading : t.agent.modelDefault}</option>
+        ${(models || []).map((m) => html`<option key=${m.id} value=${m.id}>${m.name || m.id}</option>`)}
+      </select>
+    </div>
+    <div class="field">
+      <span class="label">${t.agent.dir}<${Hint} text=${t.agent.dirHint} /></span>
+      <${DirField} value=${value.cwd || ''} onChange=${(cwd) => onChange({ ...value, cwd })} />
+    </div>
+  </div>`
 }
-define('ocb-agent-step', OcbAgentStep)
 
-class OcbWizard extends OcbElement {
-  mount() {
-    const q = this.route?.query || {}
-    this.w = { step: 0, feishu: null, agent: { registryId: q.agent || null, model: null, cwd: '' }, github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, env: [], name: '', nameTouched: false, creating: false, error: null, visited: new Set([0]) }
+export function Wizard({ route }) {
+  // 欢迎页带过来的 ?agent= 只在挂载时读一次，之后换 query 不重建向导
+  const query = useRef(route.query || {}).current
+  const [step, setStep] = useState(0)
+  const [feishu, setFeishu] = useState(null)
+  const [agent, setAgent] = useState({ registryId: query.agent || null, model: null, cwd: '' })
+  const [github, setGithub] = useState(GITHUB_OFF)
+  const [env, setEnv] = useState([])
+  const [name, setName] = useState('')
+  const [nameTouched, setNameTouched] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [error, setError] = useState(null)
+
+  const key = STEPS[step]
+  const optional = key === 'github' || key === 'env'
+  const empty = key === 'github' ? github?.mode === 'off' : key === 'env' ? !env.length : false
+
+  const canNext = key === 'feishu' ? !!feishu : key === 'agent' ? !!(agent.registryId && agent.cwd) : key === 'github' ? github != null : true
+
+  const go = (next) => {
+    setError(null)
+    setStep(Math.max(0, Math.min(STEPS.length - 1, next)))
   }
 
-  render() {
-    return html`<div class="page">
-      <div class="page-head"><h1>${t.wizard.title}</h1><button class="btn btn-ghost" data-act="leave">${t.wizard.leave}</button></div>
-      <div class="wizard">
-        <ol class="stepper" aria-label="${t.wizard.title}"></ol>
-        <div class="wizard-main card">
-          <div class="wizard-body">
-            <h2 id="wz-title"></h2>
-            <div id="wz-panes"></div>
-            <div id="wz-error"></div>
-          </div>
-          <div class="wizard-foot"></div>
-        </div>
-      </div>
-    </div>`
+  const onFeishu = (result) => {
+    setFeishu(result)
+    if (!nameTouched) setName(result?.botName || '')
   }
 
-  update() {
-    this.paint()
-  }
-
-  afterRender() {
-    if (this.panes) return
-    const host = this.querySelector('#wz-panes')
-    const q = this.route?.query || {}
-    this.panes = {}
-    const feishu = document.createElement('ocb-feishu-setup')
-    const agent = document.createElement('ocb-agent-step')
-    agent.initialId = q.agent || null
-    const github = document.createElement('ocb-github-setup')
-    const envVars = document.createElement('ocb-env-vars')
-    envVars.hideTitle = true
-    const confirm = document.createElement('div')
-    confirm.id = 'wz-confirm'
-    this.panes = { feishu, agent, github, env: envVars, confirm }
-    for (const [k, el] of Object.entries(this.panes)) {
-      el.hidden = k !== STEPS[this.w.step]
-      el.dataset.pane = k
-      host.append(el)
+  const create = async () => {
+    setCreating(true)
+    setError(null)
+    const body = {
+      name: name.trim(),
+      agent: { registryId: agent.registryId, model: agent.model, cwd: agent.cwd },
+      feishu: {
+        appId: feishu.appId,
+        domain: feishu.domain || 'feishu',
+        appSecretRef: feishu.appSecretRef,
+        botOpenId: feishu.botOpenId || null,
+        botName: feishu.botName || null,
+        ownerOpenId: feishu.ownerOpenId || null,
+      },
+      github,
+      env,
+      start: true,
     }
-    feishu.addEventListener('feishu-result', (e) => {
-      this.w.feishu = e.detail
-      if (!this.w.nameTouched) this.w.name = e.detail?.botName || ''
-      this.paint()
-    })
-    agent.addEventListener('agent-change', (e) => {
-      this.w.agent = e.detail
-      this.paint()
-    })
-    github.addEventListener('github-change', (e) => {
-      this.w.github = e.detail
-      this.paint()
-    })
-    envVars.addEventListener('env-change', (e) => {
-      this.w.env = e.detail
-      this.paint()
-    })
-    this.paint()
-  }
-
-  canNext() {
-    const w = this.w
-    switch (STEPS[w.step]) {
-      case 'feishu': return !!w.feishu
-      case 'agent': return !!(w.agent.registryId && w.agent.cwd)
-      case 'github': return w.github != null
-      default: return true
-    }
-  }
-
-  paint() {
-    if (!this.panes) return
-    const w = this.w
-    const key = STEPS[w.step]
-    for (const [k, el] of Object.entries(this.panes)) el.hidden = k !== key
-    this.querySelector('#wz-title').textContent = t.wizard.steps[key]
-    setHtml(
-      this.querySelector('.stepper'),
-      STEPS.map((k, i) => html`<li ${i === w.step ? 'aria-current="step"' : ''} class="${i < w.step ? 'done' : ''}" data-step="${k}"><span class="n">${i < w.step ? '✓' : i + 1}</span>${t.wizard.steps[k]}</li>`).map(String).join(''),
-    )
-    if (key === 'confirm') setHtml(this.panes.confirm, this.confirmView())
-    const err = this.querySelector('#wz-error')
-    setHtml(err, w.error ? html`<div class="banner banner-error" role="alert">${w.error}</div>` : '')
-    const optional = key === 'github' || key === 'env'
-    const empty = key === 'github' ? w.github?.mode === 'off' : key === 'env' ? !w.env.length : false
-    const foot = key === 'confirm'
-      ? html`<button class="btn" data-act="prev">${t.common.back}</button><span class="grow"></span><button class="btn btn-primary" data-act="create" data-testid="wizard-create" ${w.creating || !w.name.trim() ? 'disabled' : ''}>${w.creating ? t.wizard.creating : t.wizard.create}</button>`
-      : html`${w.step > 0 ? html`<button class="btn" data-act="prev">${t.common.back}</button>` : ''}<span class="grow"></span>${optional ? html`<span class="muted">${t.wizard.optional}</span>` : ''}<button class="btn btn-primary" data-act="next" data-testid="wizard-next" ${this.canNext() ? '' : 'disabled'}>${optional && empty ? t.common.skip : t.common.next}</button>`
-    setHtml(this.querySelector('.wizard-foot'), foot)
-  }
-
-  confirmView() {
-    const w = this.w
-    const agent = getAgent(w.agent.registryId)
-    const gh = w.github
-    const ghText = gh.mode === 'app' ? `${t.github.modeApp} · ${gh.app?.botLogin || gh.app?.appId}` : gh.mode === 'pat' ? `${t.github.modePat}${gh.pat?.login ? ` · ${gh.pat.login}` : ''}` : t.github.noneChosen
-    const row = (k, v) => html`<div class="summary-row"><span class="k">${k}</span><span class="grow ellipsis">${v}</span></div>`
-    return html`<div class="stack">
-      <div class="field"><label for="wz-name">${t.wizard.name}</label><input id="wz-name" class="input" data-bind="name" value="${w.name}" placeholder="${t.wizard.namePlaceholder}" maxlength="40" autocomplete="off"></div>
-      <div class="summary">
-        ${row(t.wizard.summary.feishu, html`<span class="row">${avatar(w.feishu?.botName || '?', { size: 24 })}${w.feishu?.botName || w.feishu?.appId}</span>`)}
-        ${row(t.wizard.summary.agent, agent?.name || w.agent.registryId)}
-        ${row(t.wizard.summary.model, w.agent.model || t.agent.modelDefault)}
-        ${row(t.wizard.summary.dir, html`<span class="mono" title="${w.agent.cwd}">${pathBase(w.agent.cwd)}</span>`)}
-        ${row(t.wizard.summary.github, ghText)}
-        ${row(t.wizard.summary.env, w.env.length ? w.env.map((x) => x.key).join('、') : t.common.none)}
-      </div>
-    </div>`
-  }
-
-  onBind(path, v) {
-    if (path === 'name') {
-      this.w.name = v
-      this.w.nameTouched = true
-      // 只更新按钮可用状态，不重绘确认页，避免输入框丢失焦点
-      const b = this.querySelector('[data-act="create"]')
-      if (b) b.disabled = this.w.creating || !v.trim()
-    }
-  }
-
-  go(step) {
-    this.w.step = Math.max(0, Math.min(STEPS.length - 1, step))
-    this.w.error = null
-    this.paint()
-  }
-
-  async create() {
-    const w = this.w
-    w.creating = true
-    w.error = null
-    this.paint()
-    const feishu = { appId: w.feishu.appId, domain: w.feishu.domain || 'feishu', appSecretRef: w.feishu.appSecretRef, botOpenId: w.feishu.botOpenId || null, botName: w.feishu.botName || null, ownerOpenId: w.feishu.ownerOpenId || null }
-    const body = { name: w.name.trim(), agent: { registryId: w.agent.registryId, model: w.agent.model, cwd: w.agent.cwd }, feishu, github: w.github, env: w.env, start: true }
     try {
       const m = await api.createMember(body)
       await loadMembers()
       sessionStorage.setItem('ocb.skipWelcome', '1')
       navigate(`/m/${encodeURIComponent(m.id)}/chats`)
     } catch (err) {
-      w.creating = false
-      w.error = err.code === 'secret_ref_expired' ? t.wizard.expired : `${t.wizard.createFailed}：${err.message}`
-      this.paint()
+      setCreating(false)
+      setError(err.code === 'secret_ref_expired' ? t.wizard.expired : `${t.wizard.createFailed}：${err.message}`)
     }
   }
 
-  actions = {
-    prev: () => this.go(this.w.step - 1),
-    next: () => this.canNext() && this.go(this.w.step + 1),
-    create: () => this.create(),
-    leave: async () => {
-      if (this.w.feishu && !(await confirmDialog({ title: t.wizard.leave, text: t.wizard.leaveConfirm, okText: t.wizard.leave, danger: true }))) return
-      navigate(store.members.length ? '/' : '/welcome')
-    },
+  const leave = async () => {
+    if (feishu && !(await confirmDialog({ title: t.wizard.leave, text: t.wizard.leaveConfirm, okText: t.wizard.leave, danger: true }))) return
+    navigate(store.members.length ? '/' : '/welcome')
   }
+
+  return html`<div class="page">
+    <div class="page-head">
+      <h1>${t.wizard.title}</h1>
+      <button class="btn btn-ghost" onClick=${leave}>${t.wizard.leave}</button>
+    </div>
+    <div class="wizard">
+      <ol class="stepper" aria-label=${t.wizard.title}>
+        ${STEPS.map(
+          (k, i) => html`<li key=${k} aria-current=${i === step ? 'step' : undefined} class=${i < step ? 'done' : ''} data-step=${k}>
+            <span class="n">${i < step ? '✓' : i + 1}</span>${t.wizard.steps[k]}
+          </li>`,
+        )}
+      </ol>
+      <div class="wizard-main card">
+        <div class="wizard-body">
+          <h2 id="wz-title">${t.wizard.steps[key]}</h2>
+          <div id="wz-panes">
+            <div data-pane="feishu" hidden=${key !== 'feishu'}><${FeishuSetup} value=${feishu} onResult=${onFeishu} /></div>
+            <div data-pane="agent" hidden=${key !== 'agent'}>
+              <${AgentStep} value=${agent} onChange=${setAgent} />
+            </div>
+            <div data-pane="github" hidden=${key !== 'github'}>
+              <${GithubSetup} defaultName=${name} onChange=${setGithub} />
+            </div>
+            <div data-pane="env" hidden=${key !== 'env'}>
+              <${EnvVars} hideTitle value=${env} onChange=${setEnv} />
+            </div>
+            <div data-pane="confirm" hidden=${key !== 'confirm'}>
+              <${ConfirmView} name=${name} onName=${(v) => { setName(v); setNameTouched(true) }} feishu=${feishu} agent=${agent} github=${github} env=${env} />
+            </div>
+          </div>
+          <div id="wz-error">${error ? html`<div class="banner banner-error" role="alert">${error}</div>` : null}</div>
+        </div>
+        <div class="wizard-foot">
+          ${step > 0 ? html`<button class="btn" onClick=${() => go(step - 1)}>${t.common.back}</button>` : null}
+          <span class="grow"></span>
+          ${key === 'confirm'
+            ? html`<button
+                class="btn btn-primary"
+                onClick=${create}
+                data-testid="wizard-create"
+                disabled=${creating || !name.trim()}
+                >${creating ? t.wizard.creating : t.wizard.create}</button
+              >`
+            : html`${optional ? html`<span class="muted">${t.wizard.optional}</span>` : null}<button
+                class="btn btn-primary"
+                onClick=${() => canNext && go(step + 1)}
+                data-testid="wizard-next"
+                disabled=${!canNext}
+                >${optional && empty ? t.common.skip : t.common.next}</button
+              >`}
+        </div>
+      </div>
+    </div>
+  </div>`
 }
-define('ocb-wizard', OcbWizard)
-export { toast }
+
+/** 第五步：名称与确认摘要 */
+function ConfirmView({ name, onName, feishu, agent, github, env }) {
+  const picked = getAgent(agent.registryId)
+  const gh = github
+  const ghText =
+    gh?.mode === 'app'
+      ? `${t.github.modeApp} · ${gh.app?.botLogin || gh.app?.appId}`
+      : gh?.mode === 'pat'
+        ? `${t.github.modePat}${gh.pat?.login ? ` · ${gh.pat.login}` : ''}`
+        : t.github.noneChosen
+  const row = (k, v) => html`<div class="summary-row"><span class="k">${k}</span><span class="grow ellipsis">${v}</span></div>`
+  return html`<div class="stack">
+    <div class="field">
+      <label for="wz-name">${t.wizard.name}</label>
+      <input
+        id="wz-name"
+        class="input"
+        value=${name}
+        onInput=${(e) => onName(e.target.value)}
+        placeholder=${t.wizard.namePlaceholder}
+        maxlength="40"
+        autocomplete="off"
+      />
+    </div>
+    <div class="summary">
+      ${row(
+        t.wizard.summary.feishu,
+        html`<span class="row"><${Avatar} name=${feishu?.botName || '?'} size=${24} />${feishu?.botName || feishu?.appId}</span>`,
+      )}
+      ${row(t.wizard.summary.agent, picked?.name || agent.registryId)}
+      ${row(t.wizard.summary.model, agent.model || t.agent.modelDefault)}
+      ${row(t.wizard.summary.dir, html`<span class="mono" title=${agent.cwd}>${pathBase(agent.cwd)}</span>`)}
+      ${row(t.wizard.summary.github, ghText)}
+      ${row(t.wizard.summary.env, env.length ? env.map((x) => x.key).join('、') : t.common.none)}
+    </div>
+  </div>`
+}

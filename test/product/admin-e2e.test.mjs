@@ -57,7 +57,8 @@ async function assertClean(page) {
   const text = await page.locator('body').innerText()
   assert.doesNotMatch(text, BANNED, `页面出现旧术语：${text.match(BANNED)?.[0]}`)
   assert.ok(!text.includes('⟦'), '页面出现缺失的文案键')
-  assert.doesNotMatch(text, /<ocb-/, '页面出现自定义元素的源码文本')
+  assert.doesNotMatch(text, /<\/?(div|span|button|textarea|input)\b/, '页面出现标签源码文本')
+  assert.ok(!text.includes('[object Object]'), '页面出现 [object Object]：有地方把对象当文本渲染了')
   assert.deepEqual(page.problems, [])
 }
 
@@ -329,16 +330,16 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.getByTestId('access-mode-custom').click()
   await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'custom')
   // 提示气泡：默认不显示，点击问号后出现说明
-  assert.equal(await page.locator('ocb-hint [popover]:popover-open').count(), 0)
-  await page.locator('ocb-hint button').first().click()
-  await page.locator('ocb-hint [popover]:popover-open').waitFor()
+  assert.equal(await page.locator('[data-hint] [popover]:popover-open').count(), 0)
+  await page.locator('[data-hint] button').first().click()
+  await page.locator('[data-hint] [popover]:popover-open').waitFor()
   // 气泡必须贴着问号出现（曾经因为丢了 .hint-pop 的样式，气泡飘到视口右下角）
   const gap = await measureGap(page)
   assert.ok(gap.dx <= 24, `气泡水平方向与问号相距 ${gap.dx}px，超过 24px：${JSON.stringify(gap.rects)}`)
   assert.ok(gap.dy <= 24, `气泡垂直方向与问号相距 ${gap.dy}px，超过 24px：${JSON.stringify(gap.rects)}`)
   await shot(page, '27-hint-popover')
   await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !document.querySelector('ocb-hint [popover]:popover-open'))
+  await page.waitForFunction(() => !document.querySelector('[data-hint] [popover]:popover-open'))
   await shot(page, '23-member-access')
 
   // 提示不堆叠：连点几次以上最多留 3 条，相同内容只重置计时
@@ -518,7 +519,7 @@ async function measureGap(page) {
   let last = null
   for (let i = 0; i < 40; i++) {
     const now = await page.evaluate(() => {
-      const host = document.querySelector('ocb-hint:has([popover]:popover-open)')
+      const host = document.querySelector('[data-hint]:has([popover]:popover-open)')
       if (!host) return null
       const btn = host.querySelector('button').getBoundingClientRect()
       const pop = host.querySelector('[popover]').getBoundingClientRect()
