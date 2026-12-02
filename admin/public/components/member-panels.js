@@ -11,7 +11,7 @@ import { deriveStatus, isActive } from '../core/status.js'
 import { avatar, hint, qr, spinner, stateBlock, errorBlock, showDialog, closeDialog, toast, confirmDialog } from './ui.js'
 import './feishu-setup.js'
 import './github-setup.js'
-import './tool-accounts.js'
+import './env-vars.js'
 import './dirs.js'
 import { UNMAPPED_AGENT as UNMAPPED } from '../core/status.js'
 
@@ -110,11 +110,11 @@ class OcbIdentity extends Panel {
     this.setState({ gh: g.value || null, inst: i.value?.installations || null })
   }
   afterRender() {
-    const slot = this.querySelector('[data-slot="tools"]')
+    const slot = this.querySelector('[data-slot="env"]')
     if (slot && !slot.firstChild) {
-      const el = document.createElement('ocb-tool-accounts')
+      const el = document.createElement('ocb-env-vars')
       el.memberId = this.memberId
-      el.value = this.m.toolAccounts || []
+      el.value = this.m.env || []
       slot.append(el)
     }
   }
@@ -146,7 +146,7 @@ class OcbIdentity extends Panel {
               ${repos.length ? html`<dt>${t.github.repos}</dt><dd class="chips">${repos.map((r) => html`<span class="chip">${r.fullName}</span>`)}</dd>` : ''}
             </dl>`}
       </section>
-      <section class="section"><div data-slot="tools"></div></section>
+      <section class="section"><div data-slot="env"></div></section>
     </div>`
   }
   actions = {

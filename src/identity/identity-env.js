@@ -39,7 +39,7 @@ const BASE_WIN32 = ['SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT',
   'USERNAME', 'USERDOMAIN', 'COMPUTERNAME', 'ALLUSERSPROFILE', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432',
   'CommonProgramFiles', 'CommonProgramFiles(x86)', 'CommonProgramW6432', 'PUBLIC', 'TEMP', 'TMP']
 
-/** 工具账号值与令牌短于此长度时不进入日志抹除名单：避免把正文里的常见短词误抹 */
+/** 环境变量值与令牌短于此长度时不进入日志抹除名单：避免把正文里的常见短词误抹 */
 const MIN_REDACTION_LENGTH = 4
 
 /**
@@ -181,9 +181,9 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       lit('GIT_CONFIG_VALUE_1', 'github', credentialHelperValue({ platformId, nodePath, ocbHome, memberId: member.id, realHome, apiBase: github.apiBase }))
     }
 
-    // 工具账号：密钥现取现注入
-    for (const t of member.toolAccounts) {
-      add(t.envKey, `tool:${t.name}`, true, async () => {
+    // 智体环境变量：密钥现取现注入
+    for (const t of member.env) {
+      add(t.key, 'env', true, async () => {
         const v = await secrets.get(t.valueRef)
         if (v == null) throw secretMissing(t.valueRef)
         return v
@@ -250,11 +250,11 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       if (v === undefined) continue
       resolved.push({ ...e, value: String(v) })
     }
-    // 优先级：基线 < 智能体登录变量 < 工具账号 < 身份层控制的变量。
-    // 工具账号不能使用保留变量名（schema 已拦截），身份层变量最后写入，进一步保证隔离不被覆盖
-    for (const tier of ['passthrough', 'tool', 'identity']) {
+    // 优先级：基线 < 智能体登录变量 < 智体环境变量 < 身份层控制的变量。
+    // 智体环境变量不能使用保留变量名（schema 已拦截），身份层变量最后写入，进一步保证隔离不被覆盖
+    for (const tier of ['passthrough', 'env', 'identity']) {
       for (const e of resolved) {
-        const t = e.source === 'passthrough' ? 'passthrough' : e.source.startsWith('tool:') ? 'tool' : 'identity'
+        const t = e.source === 'passthrough' ? 'passthrough' : e.source === 'env' ? 'env' : 'identity'
         if (t === tier) env[e.key] = e.value
       }
     }

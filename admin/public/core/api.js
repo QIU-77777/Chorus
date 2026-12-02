@@ -113,9 +113,9 @@ export const api = {
   sessionMessages: (id, key, before) => get(`/api/members/${enc(id)}/sessions/${enc(key)}/messages`, { limit: 100, before }),
 
   // 身份
-  addToolAccount: (id, b) => post(`/api/members/${enc(id)}/tool-accounts`, b),
-  updateToolAccount: (id, name, b) => put(`/api/members/${enc(id)}/tool-accounts/${enc(name)}`, b),
-  deleteToolAccount: (id, name) => del(`/api/members/${enc(id)}/tool-accounts/${enc(name)}`),
+  addEnv: (id, b) => post(`/api/members/${enc(id)}/env`, b),
+  updateEnv: (id, key, b) => put(`/api/members/${enc(id)}/env/${enc(key)}`, b),
+  deleteEnv: (id, key) => del(`/api/members/${enc(id)}/env/${enc(key)}`),
   createGithubAppFlow: (b) => post('/api/github/app-flows', b),
   verifyGithub: (b) => post('/api/github/credentials/verify', b),
   memberGithub: (id) => get(`/api/members/${enc(id)}/github`),

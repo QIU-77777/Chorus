@@ -10,7 +10,7 @@ import { isSecretRef, parseSecretRef, isInternalScope } from '../platform/common
 
 export const MEMBER_SCHEMA_VERSION = 1
 
-/** 由身份层统一控制的环境变量：工具账号不得覆盖，否则可绕过沙盒隔离 */
+/** 由身份层统一控制的环境变量：智体环境变量不得覆盖，否则可绕过沙盒隔离 */
 export const RESERVED_ENV_KEYS = new Set([
   'PATH', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'TMPDIR', 'TEMP', 'TMP',
   'NODE_OPTIONS', 'LD_PRELOAD', 'DYLD_INSERT_LIBRARIES',
@@ -28,8 +28,7 @@ export const TOOL_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute'
 /** 默认不拦任何类别 */
 export const DEFAULT_ASK_KINDS = []
 
-const TOOL_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
-const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
+export const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 const bad = (field, message) => new ApiError(400, 'invalid_member', message, { field })
 
 export const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -211,21 +210,20 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     github.pat = { tokenRef: gp.tokenRef, login: str(gp.login) || null }
   }
 
-  const ta = input.toolAccounts ?? []
-  if (!Array.isArray(ta)) throw bad('toolAccounts', 'toolAccounts 必须是数组')
+  // 旧版的 toolAccounts [{name, envKey, valueRef}] 读入时换成 env [{key, valueRef}]
+  const rawEnv = input.env ?? (Array.isArray(input.toolAccounts) ? input.toolAccounts.map((t) => ({ key: t?.envKey, valueRef: t?.valueRef })) : [])
+  if (!Array.isArray(rawEnv)) throw bad('env', 'env 必须是数组')
   const seen = new Set()
-  const toolAccounts = ta.map((t, i) => {
-    const f2 = `toolAccounts[${i}]`
-    if (!isPlainObject(t)) throw bad(f2, '工具账号必须是对象')
-    const tn = str(t.name)
-    if (!TOOL_NAME_RE.test(tn)) throw bad(`${f2}.name`, '工具账号名只能包含小写字母、数字和连字符')
-    if (seen.has(tn)) throw bad(`${f2}.name`, `工具账号名重复：${tn}`)
-    seen.add(tn)
-    const ek = str(t.envKey)
-    if (!ENV_KEY_RE.test(ek)) throw bad(`${f2}.envKey`, '环境变量名须为大写字母、数字、下划线')
-    if (isReservedEnvKey(ek)) throw bad(`${f2}.envKey`, `${ek} 由身份层保留，不能作为工具账号`)
-    checkRef(`${f2}.valueRef`, t.valueRef, mid)
-    return { name: tn, envKey: ek, valueRef: t.valueRef }
+  const env = rawEnv.map((v, i) => {
+    const f2 = `env[${i}]`
+    if (!isPlainObject(v)) throw bad(f2, '环境变量必须是对象')
+    const key = str(v.key)
+    if (!ENV_KEY_RE.test(key)) throw bad(`${f2}.key`, '变量名须为大写字母、数字、下划线，且不以数字开头')
+    if (isReservedEnvKey(key)) throw bad(`${f2}.key`, `${key} 由身份层保留，不能使用`)
+    if (seen.has(key)) throw bad(`${f2}.key`, `变量名重复：${key}`)
+    seen.add(key)
+    checkRef(`${f2}.valueRef`, v.valueRef, mid)
+    return { key, valueRef: v.valueRef }
   })
 
   const pm = input.permissions ?? {}
@@ -259,7 +257,7 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     agent,
     feishu,
     github,
-    toolAccounts,
+    env,
     permissions,
     importedFrom,
   }
@@ -298,7 +296,7 @@ export function collectSecretRefs(obj, out = new Set()) {
  *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
  *   bots:{scope:'same-chat'|'same-machine'|'listed'|'block', allowAppIds:string[]}}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
- * @property {{name:string, envKey:string, valueRef:string}[]} toolAccounts
+ * @property {{key:string, valueRef:string}[]} env
  * @property {{askKinds:string[]}} permissions
  * @property {null|{name:string, configDir:string, at:string}} importedFrom
  */

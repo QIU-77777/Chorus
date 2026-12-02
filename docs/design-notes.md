@@ -351,7 +351,7 @@ src/cards.js           飞书卡片模板（card 2.0）
 src/handler.js         命令分发、消息处理、卡片回调、看门狗
 src/feishu.js          飞书消息收发、来源标注与协作 id 前缀（buildPrefix）
 src/agent/             ACP 执行层（目录、探测、会话、登录）
-src/identity/          身份层（沙盒、密钥、GitHub 身份、工具账号）
+src/identity/          身份层（沙盒、密钥、GitHub 身份、环境变量）
 src/feishu-hub/        每个智体独立的飞书长连接
 src/daemon/            守护进程（HTTP 接口、认证、智体监管、设置）
 src/platform/          操作系统差异（路径、进程、密钥存储、开机自启、打开浏览器）

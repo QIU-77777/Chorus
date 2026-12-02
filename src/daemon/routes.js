@@ -51,10 +51,10 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/agents/:registryId/login', 'T1'],
     ['GET', '/api/members/:id/sessions', 'T1'],
     ['GET', '/api/members/:id/sessions/:key/messages', 'T1'],
-    // —— GitHub 身份与工具账号 ——
-    ['POST', '/api/members/:id/tool-accounts', 'T2'],
-    ['PUT', '/api/members/:id/tool-accounts/:name', 'T2'],
-    ['DELETE', '/api/members/:id/tool-accounts/:name', 'T2'],
+    // —— GitHub 身份与环境变量 ——
+    ['POST', '/api/members/:id/env', 'T2'],
+    ['PUT', '/api/members/:id/env/:key', 'T2'],
+    ['DELETE', '/api/members/:id/env/:key', 'T2'],
     ['GET', '/api/members/:id/identity', 'T2'],
     ['POST', '/api/github/app-flows', 'T2'],
     ['GET', '/github/manifest/:flowId', 'T2'],

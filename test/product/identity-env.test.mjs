@@ -36,7 +36,7 @@ function member(id, over = {}) {
     agent: { registryId: 'claude-acp', model: null, cwd: '/tmp', extraArgs: [] },
     feishu: { appId: `cli_${id}`, domain: 'feishu', appSecretRef: `secret://${id}/feishu.appSecret`, botOpenId: null, botName: null, ownerOpenId: null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
     github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
-    toolAccounts: [], importedFrom: null,
+    env: [], importedFrom: null,
     ...over,
   }
 }
@@ -134,10 +134,10 @@ test('两个成员并行构造环境：目录、署名、lark-cli 配置、HOME 
   const t = tempHome()
   try {
     const s = setup(t)
-    const alice = member('alice', { toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://alice/tool.npm' }], github: { mode: 'pat', gitName: 'alice-bot', gitEmail: 'a@x.dev', app: null, pat: { tokenRef: 'secret://alice/github.pat', login: 'alice-bot' } } })
-    const bob = member('bob', { agent: { registryId: 'codex-acp', model: null, cwd: '/tmp', extraArgs: [] }, toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://bob/tool.npm' }], github: { mode: 'pat', gitName: 'bob-bot', gitEmail: 'b@x.dev', app: null, pat: { tokenRef: 'secret://bob/github.pat', login: 'bob-bot' } } })
-    await seed(s, alice, { 'secret://alice/tool.npm': 'npm-token-ALICE', 'secret://alice/github.pat': 'ghp_ALICEPAT' })
-    await seed(s, bob, { 'secret://bob/tool.npm': 'npm-token-BOB', 'secret://bob/github.pat': 'ghp_BOBPAT' })
+    const alice = member('alice', { env: [{ key: 'NPM_TOKEN', valueRef: 'secret://alice/env.NPM_TOKEN' }], github: { mode: 'pat', gitName: 'alice-bot', gitEmail: 'a@x.dev', app: null, pat: { tokenRef: 'secret://alice/github.pat', login: 'alice-bot' } } })
+    const bob = member('bob', { agent: { registryId: 'codex-acp', model: null, cwd: '/tmp', extraArgs: [] }, env: [{ key: 'NPM_TOKEN', valueRef: 'secret://bob/env.NPM_TOKEN' }], github: { mode: 'pat', gitName: 'bob-bot', gitEmail: 'b@x.dev', app: null, pat: { tokenRef: 'secret://bob/github.pat', login: 'bob-bot' } } })
+    await seed(s, alice, { 'secret://alice/env.NPM_TOKEN': 'npm-token-ALICE', 'secret://alice/github.pat': 'ghp_ALICEPAT' })
+    await seed(s, bob, { 'secret://bob/env.NPM_TOKEN': 'npm-token-BOB', 'secret://bob/github.pat': 'ghp_BOBPAT' })
     await Promise.all([s.identity.prepareSandbox(alice), s.identity.prepareSandbox(bob)])
     const [a, b] = await Promise.all([s.identity.buildEnv(alice), s.identity.buildEnv(bob)])
     for (const k of ['HOME', 'USERPROFILE', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'GH_CONFIG_DIR', 'LARKSUITE_CLI_CONFIG_DIR', 'GIT_AUTHOR_NAME', 'GIT_COMMITTER_EMAIL', 'FEISHU_APP_ID', 'NPM_TOKEN', 'GH_TOKEN']) {
@@ -251,19 +251,19 @@ test('密钥读取失败时抛出 secret_missing，不降级', async () => {
   const t = tempHome()
   try {
     const s = setup(t)
-    const m = member('alice', { toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://alice/tool.npm' }] })
+    const m = member('alice', { env: [{ key: 'NPM_TOKEN', valueRef: 'secret://alice/env.NPM_TOKEN' }] })
     await assert.rejects(s.identity.buildEnv(m), (e) => e.code === 'secret_missing')
     await s.store.set(m.feishu.appSecretRef, 'ok')
-    await assert.rejects(s.identity.buildEnv(m), (e) => e.code === 'secret_missing' && /tool\.npm/.test(e.message))
+    await assert.rejects(s.identity.buildEnv(m), (e) => e.code === 'secret_missing' && /env\.NPM_TOKEN/.test(e.message))
   } finally { t.cleanup() }
 })
 
-test('工具账号覆盖智能体登录变量，但不能覆盖身份层变量；describe 不含任何值', async () => {
+test('环境变量覆盖智能体登录变量，但不能覆盖身份层变量；describe 不含任何值', async () => {
   const t = tempHome()
   try {
     const s = setup(t)
-    const m = member('alice', { toolAccounts: [{ name: 'anth', envKey: 'ANTHROPIC_API_KEY', valueRef: 'secret://alice/tool.anth' }] })
-    await seed(s, m, { 'secret://alice/tool.anth': 'sk-member-own' })
+    const m = member('alice', { env: [{ key: 'ANTHROPIC_API_KEY', valueRef: 'secret://alice/env.ANTHROPIC_API_KEY' }] })
+    await seed(s, m, { 'secret://alice/env.ANTHROPIC_API_KEY': 'sk-member-own' })
     const { env } = await s.identity.buildEnv(m)
     assert.equal(env.ANTHROPIC_API_KEY, 'sk-member-own')
     const d = await s.identity.describe(m)
@@ -271,7 +271,7 @@ test('工具账号覆盖智能体登录变量，但不能覆盖身份层变量�
     for (const v of ['sk-member-own', 'feishu-secret-of-alice', 'sk-ant-daemon']) assert.ok(!json.includes(v))
     const keys = d.env.map((e) => e.key)
     for (const k of ['HOME', 'GH_CONFIG_DIR', 'LARKSUITE_CLI_CONFIG_DIR', 'FEISHU_APP_SECRET', 'ANTHROPIC_API_KEY', 'PATH']) assert.ok(keys.includes(k), k)
-    assert.equal(d.env.find((e) => e.key === 'ANTHROPIC_API_KEY').source, 'tool:anth')
+    assert.equal(d.env.find((e) => e.key === 'ANTHROPIC_API_KEY').source, 'env')
     assert.equal(d.env.find((e) => e.key === 'FEISHU_APP_SECRET').secret, true)
     assert.equal(d.passthroughKnown, true)
   } finally { t.cleanup() }

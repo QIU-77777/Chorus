@@ -17,12 +17,12 @@
 |---|---|---|---|---|
 | 1 | 单个守护进程 + 浏览器管理页；只监听 127.0.0.1；一次性令牌换 HttpOnly Cookie；无账号；无远程访问 | `auth.test.mjs`（无令牌 401、令牌一次性与 10 分钟过期、Cookie 属性、会话只存哈希、Host 头校验、同源校验）；`cli.test.mjs`（start→status→open→stop）；本机冒烟：令牌换取后 `/api/session` 为已认证，重复使用同一令牌得 403，无 Cookie 访问 `/api/members` 得 401 | 通过 | — |
 | 2 | 一个守护进程承载所有成员；每成员独立长连接、会话索引、身份环境；页面增删立即生效 | `e2e-integration.test.mjs`「隔离」（两成员并行，各自长连接与会话）、「删除成员」；`members.test.mjs`；`feishu-hub.test.mjs`（每成员独立连接与闸门） | 通过 | 多成员长时间同时在线的稳定性 |
-| 3 | 成员 = 本地智能体 + 飞书身份 + GitHub 身份 + 工具账号；页面术语不含旧词 | `members.test.mjs`（模型与校验）；`admin-copy.test.mjs`（页面文案不含「实例/后端/OAR/运行时/backend/runtime」）；`admin-e2e.test.mjs` 的 `assertClean` 逐页检查 | 通过 | — |
+| 3 | 成员 = 本地智能体 + 飞书身份 + GitHub 身份 + 环境变量；页面术语不含旧词 | `members.test.mjs`（模型与校验）；`admin-copy.test.mjs`（页面文案不含「实例/后端/OAR/运行时/backend/runtime」）；`admin-e2e.test.mjs` 的 `assertClean` 逐页检查 | 通过 | — |
 | 4 | 执行层只用 ACP；官方 SDK；注册表；删除 OAR、pi 原生、opencode serve；忙时排队或取消重发；权限卡片走 `session/request_permission`；登录走 `authenticate` | `agent-driver.test.mjs`、`agent-e2e.test.mjs`（流式、忙时排队与 `/stop`、权限卡片、未登录与 `/login`、崩溃重启、会话恢复）；`e2e-integration.test.mjs`「链路」（权限卡片点击放行）；`agent-catalog.test.mjs`（注册表缓存与快照）；旧后端文件已删除（`git ls-files src` 无 `oar*.js`、`pi.js`、`oc.js`） | 通过 | 真实 claude-acp、codex-acp、pi-acp 的完整对话（只在本机确认了识别与可启动判定，未发真实模型请求） |
 | 5 | 自动识别本地智能体；已装已登录可添加、已装未登录去登录、未装折叠在「更多」；不读相邻产品目录 | `agent-catalog.test.mjs`、`agent-routes.test.mjs`；本机冒烟：`POST /api/agents/scan` 后 `GET /api/agents` 识别出 kimi（2.6.3）、kimi-code、pi-acp（0.0.35）、devin 为「可添加」，其余 42 项在「更多」；截图 `screenshots/50-real-empty-welcome.png` | 通过 | 「已装未登录」只在假智能体上验证 |
 | 6 | 飞书身份：扫码创建机器人；权限与事件订阅自动配置，无法自动开启时给清单与直达链接并轮询；手填在「已有应用」 | `feishu-wizard.test.mjs`（扫码 scan→permissions→verify→done、权限缺失清单与直达链接及后台检测、已有应用、国际版、取消与过期）；管理页「成员创建向导全流程」「向导的已有应用入口」（模拟层） | 通过（离线） | **真实扫码创建机器人**、真实租户的权限检测；权限与订阅无法由公开接口自动开启，以「清单 + 检测」为准 |
 | 7 | GitHub 身份三条路径：一键创建 App（Manifest）、已有 App 或 PAT、暂不配置 | `identity-github.test.mjs`（PAT 校验、已有 App 校验、Manifest 全流程含回调与安装检测）；`e2e-integration.test.mjs`（PAT 成员的 `GH_TOKEN` 与署名注入） | 通过（mock） | **真实 GitHub App 创建与安装**、`xxx[bot]` 真实提交 |
-| 8 | 身份隔离：沙盒 HOME、XDG、GH_CONFIG_DIR、lark-cli 目录；登录目录白名单透传；密钥进 Keychain / DPAPI；GitHub 四路注入 | `identity-env.test.mjs`（并行构造环境互不相同、沙盒读不到真实凭证、`teardownSandbox` 只摘链接、密钥缺失不降级、gh 包装与凭证助手端到端、lark-cli 实测）；`platform.test.mjs`（Keychain 真实往返、值不在命令行、DPAPI 命令构造）；`e2e-integration.test.mjs`「隔离」（假智能体回报自己看到的环境：HOME、USERPROFILE、XDG_CONFIG_HOME、GH_CONFIG_DIR、LARKSUITE_CLI_CONFIG_DIR、GIT_AUTHOR_NAME、GH_TOKEN、工具账号令牌，两成员互不出现；守护进程自己的环境不变；日志无明文）、「删除成员」（先 `teardownSandbox` 再删目录与密钥） | 通过 | Windows DPAPI 真实加解密、Windows 目录联接 |
+| 8 | 身份隔离：沙盒 HOME、XDG、GH_CONFIG_DIR、lark-cli 目录；登录目录白名单透传；密钥进 Keychain / DPAPI；GitHub 四路注入 | `identity-env.test.mjs`（并行构造环境互不相同、沙盒读不到真实凭证、`teardownSandbox` 只摘链接、密钥缺失不降级、gh 包装与凭证助手端到端、lark-cli 实测）；`platform.test.mjs`（Keychain 真实往返、值不在命令行、DPAPI 命令构造）；`e2e-integration.test.mjs`「隔离」（假智能体回报自己看到的环境：HOME、USERPROFILE、XDG_CONFIG_HOME、GH_CONFIG_DIR、LARKSUITE_CLI_CONFIG_DIR、GIT_AUTHOR_NAME、GH_TOKEN、环境变量令牌，两成员互不出现；守护进程自己的环境不变；日志无明文）、「删除成员」（先 `teardownSandbox` 再删目录与密钥） | 通过 | Windows DPAPI 真实加解密、Windows 目录联接 |
 | 9 | macOS 与 Windows；平台层隔离；自启：launchd / 任务计划程序 | `platform.test.mjs`、`autostart-platform.test.mjs`（两平台命令与文件的 dry-run 构造）；macOS 上 Keychain 与进程管理真实运行 | macOS 通过；Windows 仅构造层通过 | **真实 Windows**：进程终止、DPAPI、Register-ScheduledTask、目录联接 |
 | 10 | 前端零构建，原生 ES 模块与 Web Components；仅中文且文案集中；信息架构；空、加载、错误态；实时更新 | `admin-e2e.test.mjs`（Playwright：令牌登录、欢迎页、成员墙与实时状态、向导、详情各区块、设置、深色模式）；`admin-copy.test.mjs`（代码引用的文案键都已定义）；`status-map.test.mjs`；截图在 `screenshots/` | 通过 | 仅在 Chromium 系浏览器上跑过；Safari、Firefox 未验证 |
 | 11 | 群与协作：加入群聊、成员间互相可见、白名单人员选择器（默认仅创建者） | `feishu-hub.test.mjs`（群列表、群成员标出机器人、不在群 404、邀请指引、闸门、同伴通讯录、`visibleToMembers`）；`e2e-integration.test.mjs`「链路」（默认仅创建者；非名单的人点按钮被拒）；管理页「成员详情各区块」（人员选择器、互相可见开关） | 通过（离线） | 真实群里多个成员互相 @ 协作 |
@@ -52,7 +52,7 @@
 
 | 能力 | 测试 |
 |---|---|
-| 守护进程启动 → 页面 API 创建成员（含 GitHub PAT、工具账号）→ 自动启动 → 群里 @ 机器人 → 流式卡片更新到「已完成」 | 「链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限卡片放行 → 终态」 |
+| 守护进程启动 → 页面 API 创建成员（含 GitHub PAT、环境变量）→ 自动启动 → 群里 @ 机器人 → 流式卡片更新到「已完成」 | 「链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限卡片放行 → 终态」 |
 | 权限卡片：非名单的人点击被拒，创建者点击放行，回合收尾 | 同上 |
 | 两个成员并行：环境变量、HOME、gh 配置目录、git 署名、lark-cli 配置目录互不串，日志无明文 | 「隔离：两个成员并行运行…」 |
 | 删除成员：先 `teardownSandbox`，再删目录与密钥，长连接关闭 | 「删除成员：先 teardownSandbox 再删除目录与密钥…」 |

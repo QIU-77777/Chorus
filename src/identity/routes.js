@@ -6,11 +6,11 @@ import { ApiError, reply } from '../daemon/api-error.js'
 import { toApiError } from './github/service.js'
 
 /**
- * @param {{identity:import('./identity-env.js').IdentityEnv, toolAccounts:ReturnType<typeof import('./tool-accounts.js').createToolAccounts>,
+ * @param {{identity:import('./identity-env.js').IdentityEnv, envVars:ReturnType<typeof import('./env-vars.js').createEnvVars>,
  *   appFlows:ReturnType<typeof import('./github/app-flow.js').createAppFlows>, githubService:ReturnType<typeof import('./github/service.js').createGithubService>,
  *   tokenCachePath:(memberId:string)=>string}} deps
  */
-export function buildRoutes({ identity, toolAccounts, appFlows, githubService, tokenCachePath }) {
+export function buildRoutes({ identity, envVars, appFlows, githubService, tokenCachePath }) {
   const member = (req, ctx) => ctx.members.require(req.params.id)
   const guard = (fn) => async (req, ctx) => {
     try {
@@ -20,9 +20,9 @@ export function buildRoutes({ identity, toolAccounts, appFlows, githubService, t
     }
   }
   return {
-    'POST /api/members/:id/tool-accounts': async (req) => reply(201, await toolAccounts.add(req.params.id, req.body)),
-    'PUT /api/members/:id/tool-accounts/:name': (req) => toolAccounts.update(req.params.id, req.params.name, req.body),
-    'DELETE /api/members/:id/tool-accounts/:name': (req) => toolAccounts.remove(req.params.id, req.params.name),
+    'POST /api/members/:id/env': async (req) => reply(201, await envVars.add(req.params.id, req.body)),
+    'PUT /api/members/:id/env/:key': (req) => envVars.update(req.params.id, req.params.key, req.body),
+    'DELETE /api/members/:id/env/:key': (req) => envVars.remove(req.params.id, req.params.key),
     'GET /api/members/:id/identity': guard((req, ctx) => identity.describe(member(req, ctx))),
     'POST /api/github/app-flows': (req) => reply(202, appFlows.create(req.body)),
     'GET /github/manifest/:flowId': (req) => appFlows.manifestPage(req.params.flowId),

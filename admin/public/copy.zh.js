@@ -1,6 +1,6 @@
 /**
  * 页面全部文案（仅简体中文）。将来增加英文，只需要新增 copy.en.js 并在此处切换导出。
- * 术语约定：智体（The Entity，代指桥接里的一台 agent）/ 用户（真人）/ 飞书应用（智体在飞书的身份）/ 本地 agent / GitHub 身份 / 工具账号。
+ * 术语约定：智体（The Entity，代指桥接里的一台 agent）/ 用户（真人）/ 飞书应用（智体在飞书的身份）/ 本地 agent / GitHub 身份 / 环境变量。
  * 页面不得出现旧术语（实例、后端、运行时等）；test/product/admin-copy.test.mjs 会检查本文件。
  */
 const zh = {
@@ -93,7 +93,7 @@ const zh = {
     title: '创建智体',
     leave: '退出向导',
     leaveConfirm: '退出后，已填写的内容不会保存。确定退出吗？',
-    steps: { feishu: '飞书身份', agent: '本地 agent', github: 'GitHub 身份', tools: '工具账号', confirm: '确认并启动' },
+    steps: { feishu: '飞书身份', agent: '本地 agent', github: 'GitHub 身份', env: '环境变量', confirm: '确认并启动' },
     optional: '可选',
     create: '创建并启动',
     creating: '正在创建…',
@@ -101,7 +101,7 @@ const zh = {
     expired: '暂存的密钥已过期，请回到对应步骤重新填写',
     name: '智体名称',
     namePlaceholder: '给智体起个名字',
-    summary: { feishu: '飞书应用', agent: '本地 agent', github: 'GitHub', tools: '工具账号', dir: '工作目录', model: '模型' },
+    summary: { feishu: '飞书应用', agent: '本地 agent', github: 'GitHub', env: '环境变量', dir: '工作目录', model: '模型' },
   },
   feishu: {
     title: '飞书身份',
@@ -217,23 +217,20 @@ const zh = {
     replaceDone: 'GitHub 身份已更新',
     failed: '创建没有完成',
   },
-  tools: {
-    title: '工具账号',
-    hint: '为智体提供其他命令行工具的凭证。密钥只会在启动时注入智体自己的环境，不会写入配置文件',
-    add: '添加工具账号',
-    name: '名称',
-    namePlaceholder: '例如 npm',
-    envKey: '环境变量名',
-    envPlaceholder: '例如 NPM_TOKEN',
-    value: '密钥',
-    empty: '没有工具账号',
+  env: {
+    title: '环境变量',
+    hint: '为智体的本地 agent 提供 API 密钥、基础 URL 与其他 CLI 设置。值只在启动时注入智体自己的环境，不会写入配置文件',
+    add: '添加环境变量',
+    key: '变量名',
+    keyPlaceholder: '例如 ANTHROPIC_API_KEY',
+    value: '值',
+    empty: '没有环境变量',
     saved: '已保存',
-    invalidName: '名称只能使用小写字母、数字和连字符',
-    invalidEnv: '变量名只能使用大写字母、数字和下划线',
-    needValue: '请填写密钥',
+    invalidKey: '变量名只能使用大写字母、数字和下划线，且不以数字开头',
+    duplicateKey: '这个变量名已经存在',
+    needValue: '请填写值',
     restartNeeded: '重启智体后生效',
-    removeConfirm: '移除这个工具账号？',
-    keepValue: '留空表示不修改密钥',
+    removeConfirm: '移除这个环境变量？',
   },
   member: {
     back: '智体',
@@ -248,7 +245,7 @@ const zh = {
     saved: '已保存',
     feishu: '飞书',
     github: 'GitHub',
-    tools: '工具账号',
+    env: '环境变量',
     stopped: '智体已停止',
     startToUse: '启动智体后才能使用',
     startNow: '启动智体',

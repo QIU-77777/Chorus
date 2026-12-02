@@ -112,18 +112,18 @@ async function stack({ migrate } = {}) {
   return { t, home, mock, gh, ws, secrets, boot, outbound, wsOf, say, close, agentPids, legacy, legacyExec }
 }
 
-/** 通过页面 API 创建成员：PAT 先校验暂存，工具账号与飞书密钥都走暂存引用 */
+/** 通过页面 API 创建成员：PAT 先校验暂存，环境变量与飞书密钥都走暂存引用 */
 async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, pat = null, gitName }) {
   const stage = async (key, value) => (await api('POST', '/api/secrets/stage', { key, value })).json.ref
   const body = {
     id, name,
     agent: { registryId: 'fake-acp', cwd },
     feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
-    toolAccounts: [],
+    env: [],
     permissions: { askKinds: ['edit'] },
     start: true,
   }
-  for (const [envKey, value] of Object.entries(tools)) body.toolAccounts.push({ name: envKey.toLowerCase().replace(/_/g, '-'), envKey, valueRef: await stage(`tool.${envKey.toLowerCase().replace(/_/g, '-')}`, value) })
+  for (const [key, value] of Object.entries(tools)) body.env.push({ key, valueRef: await stage(`env.${key}`, value) })
   if (pat) {
     const v = await api('POST', '/api/github/credentials/verify', { mode: 'pat', token: pat })
     assert.equal(v.json.ok, true, v.text)

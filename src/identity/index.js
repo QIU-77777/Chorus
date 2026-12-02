@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { buildRoutes } from './routes.js'
 import { createIdentityEnv } from './identity-env.js'
 import { createSecretsApi } from './secrets.js'
-import { createToolAccounts } from './tool-accounts.js'
+import { createEnvVars } from './env-vars.js'
 import { createGithubApi } from './github/api.js'
 import { createGithubService } from './github/service.js'
 import { createAppFlows } from './github/app-flow.js'
@@ -32,7 +32,7 @@ export function createIdentityModule(ctx, opts = {}) {
   })
   const routes = buildRoutes({
     identity,
-    toolAccounts: createToolAccounts(ctx, { secrets }),
+    envVars: createEnvVars(ctx, { secrets }),
     appFlows: createAppFlows(ctx, { api, webBase: opts.githubWebBase, pollMs: opts.githubPollMs }),
     githubService: createGithubService({ api, secrets }),
     tokenCachePath: (id) => join(ctx.layout.memberHome(id), '.config', 'ocb', 'github-token.json'),

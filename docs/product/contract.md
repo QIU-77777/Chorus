@@ -18,7 +18,7 @@
 |---|---|---|
 | T0 | `src/brand.js` `src/layout.js` `src/platform/` `src/daemon/` `bin/` `docs/product/` `test/product/` | 骨架与契约。其他任务不改这些文件；需要改动走 supervisor |
 | T1 | `src/agent/`，旧后端的删除（`src/oar*.js` `src/pi.js` `src/oc.js` `admin/oar-runtimes.js` 等），`src/handler.js` 与 `src/backend.js` 的改造 | ACP 后端 |
-| T2 | `src/identity/` | 身份层、GitHub App 流程、工具账号 |
+| T2 | `src/identity/` | 身份层、GitHub App 流程、环境变量 |
 | T3 | `src/feishu-hub/` | 飞书层 |
 | T4 | `admin/public/` | 前端，零构建 |
 | T5 | `src/migrate/` | 迁移 |
@@ -65,7 +65,7 @@
 密钥只存引用，不落明文。引用格式 `secret://<scope>/<key>`：
 
 - `scope`：智体 id，或内部作用域 `_flow-<flowId>`（向导暂存，见 §5.4）。正则 `^(?:[a-z0-9][a-z0-9-]{0,31}|_[a-z0-9-]{1,48})$`。
-- `key`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。约定的 key：`feishu.appSecret`、`github.privateKey`、`github.clientSecret`、`github.webhookSecret`、`github.pat`、`tool.<name>`。
+- `key`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。约定的 key：`feishu.appSecret`、`github.privateKey`、`github.clientSecret`、`github.webhookSecret`、`github.pat`、`env.<KEY>`。
 - macOS：Keychain，service 名 `ocb`（`BRAND.keychainService`），account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
 - Windows：DPAPI 密文文件，位置见 §2。
 - 智体只能引用自己的作用域或 `_flow-` 暂存作用域。校验在 `normalizeMember`。
@@ -110,8 +110,8 @@
                                        //   privateKeyRef, clientSecretRef|null, webhookSecretRef|null }
     "pat": null                        // mode=pat 时：{ tokenRef, login }
   },
-  "toolAccounts": [                    // 任意 CLI 凭证，以环境变量注入子进程
-    { "name": "npm", "envKey": "NPM_TOKEN", "valueRef": "secret://alice/tool.npm" }
+  "env": [                             // API 密钥、基础 URL 与其他 CLI 设置，以环境变量注入子进程
+    { "key": "NPM_TOKEN", "valueRef": "secret://alice/env.NPM_TOKEN" }
   ],
   "permissions": {                     // 本地 agent 申请操作权限时桥接如何处理（见下文「权限请求」）
     "askKinds": []                     // 默认全部放行；勾中的类别发卡片等人点，取值即 ACP 的 ToolKind
@@ -122,7 +122,7 @@
 
 规则：
 
-- `toolAccounts[].name`：`^[a-z0-9][a-z0-9-]{0,31}$`，智体内唯一。`envKey`：`^[A-Z_][A-Z0-9_]{0,63}$`，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。
+- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **权限请求**（`permissions`）：本地 agent 经 ACP `session/request_permission` 申请操作时，默认全部放行——桥接直接选「允许一次」，不发卡片。`askKinds` 里勾中的类别发卡片等人点。`askKinds` 的取值就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文，不另起中文名。`kind` 缺失或认不出来时按 `other` 处理。自动放行只选「允许一次」，不会替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。读盘升级：旧字段 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other`，旧 `mode:'ask'` 换算成全部勾选；两者都只在读盘时生效，`PATCH` 里不再认。违规取值 400 `invalid_member`，`field` 为 `permissions.askKinds`。
 - 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
@@ -209,9 +209,9 @@
 | POST | `/api/agents/:registryId/login` | T1 | session | 创建登录 flow |
 | GET | `/api/members/:id/sessions` | T1 | session | 会话历史列表（只读） |
 | GET | `/api/members/:id/sessions/:key/messages` | T1 | session | 单个会话的消息（只读） |
-| POST | `/api/members/:id/tool-accounts` | T2 | session | 添加工具账号 |
-| PUT | `/api/members/:id/tool-accounts/:name` | T2 | session | 更新工具账号 |
-| DELETE | `/api/members/:id/tool-accounts/:name` | T2 | session | 删除工具账号 |
+| POST | `/api/members/:id/env` | T2 | session | 添加环境变量 |
+| PUT | `/api/members/:id/env/:key` | T2 | session | 更新环境变量的值 |
+| DELETE | `/api/members/:id/env/:key` | T2 | session | 删除环境变量 |
 | GET | `/api/members/:id/identity` | T2 | session | 身份注入预览（只含变量名与路径） |
 | POST | `/api/github/app-flows` | T2 | session | 创建 GitHub App 的 flow |
 | GET | `/github/manifest/:flowId` | T2 | session | 浏览器页面：自动提交 Manifest 到 GitHub |
@@ -410,7 +410,7 @@
 
 ### 5.7 T2 端点（身份）
 
-- `POST /api/members/:id/tool-accounts` 请求 `{name, envKey, value}` → 201 `{name, envKey, valueRef}`。处理函数把 `value` 写入 `secret://<id>/tool.<name>`，更新 member.json（经 `ctx.members.update`），返回后 `restartRequired` 由前端按智体状态提示。`PUT .../:name` 请求 `{envKey?, value?}`；`DELETE` 同时删除密钥。保留变量名返回 400 `invalid_member`（`field:'toolAccounts[i].envKey'`）。
+- `POST /api/members/:id/env` 请求 `{key, value}` → 201 `{key, valueRef}`。处理函数把 `value` 写入 `secret://<id>/env.<KEY>`，更新 member.json（经 `ctx.members.update`），返回后 `restartRequired` 由前端按智体状态提示。`PUT .../:key` 请求 `{value}`；`DELETE` 同时删除密钥。保留变量名返回 400 `invalid_member`（`field:'env[i].key'`），重复变量名返回 409 `env_key_exists`，不存在返回 404 `env_not_found`。读盘升级：旧字段 `toolAccounts[{name, envKey, valueRef}]` 换算成 `env[{key: envKey, valueRef}]`，`PATCH` 里不再认。
 - `GET /api/members/:id/identity` → IdentityEnv.describe 的结果（§6.2）。
 - `POST /api/github/credentials/verify` 请求 `{mode:'pat', token}` 或 `{mode:'app', appId, privateKey, installationId?}` → `{ok:boolean, login?, botLogin?, installations?:[…], error?:{code,message}, stagedRefs:{token?|privateKey?}}`。明文只进入请求体并立即暂存，响应只回引用。
 - `POST /api/github/app-flows`（App Manifest 流程）请求 `{appName, owner:{type:'user'|'org', login?}, memberId?}` → 202 `Flow`（kind `github.app`）。步骤与 `data`：
@@ -578,7 +578,7 @@
 |---|---|
 | `buildEnv(member)` → `{env, redactions}` | 返回子进程完整环境。基线只包含最小必要变量（`PATH`、`LANG`、`TERM`、`SHELL` 等白名单），不整体复制守护进程环境。注入：`HOME`/`USERPROFILE` → `members/<id>/home`；`XDG_CONFIG_HOME`、`GH_CONFIG_DIR`、`LARKSUITE_CLI_CONFIG_DIR`；飞书 `FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`；GitHub 四路（`GH_TOKEN`、`GIT_AUTHOR_*/GIT_COMMITTER_*`、`GIT_CONFIG_*` 凭证助手、PATH 前置 gh 包装脚本，沿用 `src/github-identity.js`）；工具账号 `envKey=value`；各智能体登录目录白名单透传（数据文件放 `src/identity/`）。`redactions` 是需要从日志里抹掉的明文值。只在启动子进程前解密，不改守护进程自己的环境 |
 | `prepareSandbox(member)` → `{home, created}` | 幂等地建立沙盒目录、lark-cli 配置、白名单符号链接 |
-| `describe(member)` → object | 供 `GET /api/members/:id/identity`：`{home, env:[{key, source:'feishu'|'github'|'tool:<name>'|'sandbox'|'passthrough', secret:boolean}], passthrough:[{path}], github:{mode, botLogin}}`，只含变量名与路径，不含值 |
+| `describe(member)` → object | 供 `GET /api/members/:id/identity`：`{home, env:[{key, source:'feishu'|'github'|'env'|'sandbox'|'passthrough', secret:boolean}], passthrough:[{path}], github:{mode, botLogin}}`，只含变量名与路径，不含值 |
 | `secrets.get/set/delete(ref)` | 薄封装 `platform.secrets` |
 
 CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`。可用的自定义 CLI 所在目录优先于 `<OCB_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。

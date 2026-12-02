@@ -137,7 +137,7 @@ test('预览：返回将创建的成员、警告与需补充项，不写任何�
     assert.deepEqual(x.needsInput.map((n) => n.field).sort(), ['agent.cwd', 'agent.registryId', 'github'])
     assert.equal(x.member.github.mode, 'off')
     assert.equal(x.member.feishu.domain, 'lark')
-    assert.deepEqual(x.member.toolAccounts.map((t) => t.envKey), ['MY_API_KEY'])
+    assert.deepEqual(x.member.env.map((t) => t.key), ['MY_API_KEY'])
     assert.ok(x.warnings.some((w) => w.includes('HOME')))
 
     const text = JSON.stringify(json)
@@ -263,8 +263,8 @@ test('导入：未映射的智能体处于需配置状态；缺少飞书凭证�
     const member = JSON.parse(readFileSync(s.d.daemon.ctx.layout.memberJson('lil-x'), 'utf8'))
     assert.equal(member.agent.registryId, 'unmapped')
     assert.equal(member.enabled, false)
-    assert.equal(member.toolAccounts[0].valueRef, 'secret://lil-x/tool.my-api-key')
-    assert.equal(s.d.secrets.map.get('secret://lil-x/tool.my-api-key'), 'FIXTURE-API-KEY')
+    assert.equal(member.env[0].valueRef, 'secret://lil-x/env.MY_API_KEY')
+    assert.equal(s.d.secrets.map.get('secret://lil-x/env.MY_API_KEY'), 'FIXTURE-API-KEY')
     assert.deepEqual(s.started, [])
 
     // 损坏与缺少凭证

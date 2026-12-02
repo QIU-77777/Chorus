@@ -24,14 +24,6 @@ function loginFromEmail(email) {
   return m ? m[1] : null
 }
 
-function toolAccountName(envKey, taken) {
-  const base = envKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 28) || 'tool'
-  let name = base
-  for (let i = 2; taken.has(name); i++) name = `${base}-${i}`
-  taken.add(name)
-  return name
-}
-
 /**
  * @param {object} o
  * @param {string} o.name 旧实例名
@@ -130,18 +122,16 @@ export function planMember({ name, configDir, config, state, memberId, homeDir =
     warnings.push(`GitHub 模式 ${gmode} 无法识别，GitHub 身份未导入`)
   }
 
-  // 旧智能体运行环境里的自定义变量（常见是 API 密钥）→ 工具账号
-  const toolAccounts = []
-  const taken = new Set()
+  // 旧智能体运行环境里的自定义变量（常见是 API 密钥）→ 智体环境变量
+  const env = []
   const envMap = isObj(config.backend?.oar?.env) ? config.backend.oar.env : {}
   for (const [k, v] of Object.entries(envMap)) {
     const value = typeof v === 'string' ? v : String(v ?? '')
     if (!ENV_KEY_RE.test(k) || isReservedEnvKey(k) || !value) {
-      warnings.push(`旧配置的环境变量 ${k} 无法导入为工具账号，已跳过`)
+      warnings.push(`旧配置的环境变量 ${k} 无法导入为环境变量，已跳过`)
       continue
     }
-    const tn = toolAccountName(k, taken)
-    toolAccounts.push({ name: tn, envKey: k, valueRef: ref(`tool.${tn}`, value) })
+    env.push({ key: k, valueRef: ref(`env.${k}`, value) })
   }
 
   // 新版不再支持的行为参数：只在用户改过默认值时提醒
@@ -161,7 +151,7 @@ export function planMember({ name, configDir, config, state, memberId, homeDir =
       botOpenId, botName, ownerOpenId: null, access, bots,
     },
     github,
-    toolAccounts,
+    env,
   }
   return {
     importable: true,
@@ -181,6 +171,6 @@ export function toPreviewMember(member) {
   out.feishu.appSecretRef = SECRET_MARK
   if (out.github.app) out.github.app.privateKeyRef = SECRET_MARK
   if (out.github.pat) out.github.pat.tokenRef = SECRET_MARK
-  for (const t of out.toolAccounts) t.valueRef = SECRET_MARK
+  for (const t of out.env) t.valueRef = SECRET_MARK
   return out
 }

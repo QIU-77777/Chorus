@@ -17,62 +17,54 @@ async function withMember(fn) {
   } finally { await h.close() }
 }
 
-test('工具账号 CRUD：密钥进入成员作用域，member.json 只存引用，环境变量冲突与保留名被拒绝', async () => {
+test('环境变量 CRUD：值进入智体作用域，member.json 只存引用，重复与保留名被拒绝', async () => {
   await withMember(async (h) => {
-    const add = await h.api('POST', '/api/members/alice/tool-accounts', { name: 'npm', envKey: 'NPM_TOKEN', value: 'npm_secret_1' })
+    const add = await h.api('POST', '/api/members/alice/env', { key: 'NPM_TOKEN', value: 'npm_secret_1' })
     assert.equal(add.status, 201)
-    assert.deepEqual({ name: add.json.name, envKey: add.json.envKey, valueRef: add.json.valueRef }, { name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://alice/tool.npm' })
-    assert.equal(await h.secrets.get('secret://alice/tool.npm'), 'npm_secret_1')
+    assert.deepEqual({ key: add.json.key, valueRef: add.json.valueRef }, { key: 'NPM_TOKEN', valueRef: 'secret://alice/env.NPM_TOKEN' })
+    assert.equal(await h.secrets.get('secret://alice/env.NPM_TOKEN'), 'npm_secret_1')
     const disk = readFileSync(h.daemon.ctx.layout.memberJson('alice'), 'utf8')
     assert.ok(!disk.includes('npm_secret_1'))
-    assert.deepEqual((await h.api('GET', '/api/members/alice')).json.toolAccounts, [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://alice/tool.npm' }])
+    assert.deepEqual((await h.api('GET', '/api/members/alice')).json.env, [{ key: 'NPM_TOKEN', valueRef: 'secret://alice/env.NPM_TOKEN' }])
 
     // 校验
-    const bad = (body, status, code) => h.api('POST', '/api/members/alice/tool-accounts', body).then((r) => { assert.equal(r.status, status, JSON.stringify(body)); if (code) assert.equal(r.json.error, code); return r })
-    const reserved = await bad({ name: 'x', envKey: 'GH_TOKEN', value: 'v' }, 400, 'invalid_member')
-    assert.equal(reserved.json.field, 'toolAccounts[1].envKey')
-    await bad({ name: 'x', envKey: 'HOME', value: 'v' }, 400, 'invalid_member')
-    await bad({ name: 'x', envKey: 'XDG_CONFIG_HOME', value: 'v' }, 400, 'invalid_member')
-    await bad({ name: 'x', envKey: 'OCB_ANYTHING', value: 'v' }, 400, 'invalid_member')
-    await bad({ name: 'x', envKey: 'lower', value: 'v' }, 400, 'invalid_member')
-    await bad({ name: 'Bad Name', envKey: 'FOO', value: 'v' }, 400, 'invalid_member')
-    await bad({ name: 'x', envKey: 'FOO', value: '' }, 400, 'invalid_request')
-    await bad({ name: 'npm', envKey: 'OTHER', value: 'v' }, 409, 'tool_account_exists')
-    const clash = await bad({ name: 'npm2', envKey: 'NPM_TOKEN', value: 'v' }, 409, 'env_key_conflict')
-    assert.equal(clash.json.conflictWith, 'npm')
-    assert.equal(await h.secrets.get('secret://alice/tool.npm2'), null, '校验失败不留下密钥')
+    const bad = (body, status, code) => h.api('POST', '/api/members/alice/env', body).then((r) => { assert.equal(r.status, status, JSON.stringify(body)); if (code) assert.equal(r.json.error, code); return r })
+    const reserved = await bad({ key: 'GH_TOKEN', value: 'v' }, 400, 'invalid_member')
+    assert.equal(reserved.json.field, 'env[1].key')
+    await bad({ key: 'HOME', value: 'v' }, 400, 'invalid_member')
+    await bad({ key: 'XDG_CONFIG_HOME', value: 'v' }, 400, 'invalid_member')
+    await bad({ key: 'OCB_ANYTHING', value: 'v' }, 400, 'invalid_member')
+    await bad({ key: 'lower', value: 'v' }, 400, 'invalid_member')
+    await bad({ key: 'FOO', value: '' }, 400, 'invalid_request')
+    await bad({ key: 'NPM_TOKEN', value: 'v' }, 409, 'env_key_exists')
+    assert.equal(await h.secrets.get('secret://alice/env.FOO'), null, '校验失败不留下密钥')
 
-    // 更新：改值、改变量名
-    const put = await h.api('PUT', '/api/members/alice/tool-accounts/npm', { value: 'npm_secret_2' })
+    // 更新：只改值
+    const put = await h.api('PUT', '/api/members/alice/env/NPM_TOKEN', { value: 'npm_secret_2' })
     assert.equal(put.status, 200)
-    assert.equal(await h.secrets.get('secret://alice/tool.npm'), 'npm_secret_2')
-    const put2 = await h.api('PUT', '/api/members/alice/tool-accounts/npm', { envKey: 'NODE_AUTH_TOKEN' })
-    assert.equal(put2.json.envKey, 'NODE_AUTH_TOKEN')
-    assert.equal((await h.api('GET', '/api/members/alice')).json.toolAccounts[0].envKey, 'NODE_AUTH_TOKEN')
-    assert.equal((await h.api('PUT', '/api/members/alice/tool-accounts/npm', { envKey: 'PATH' })).status, 400)
-    assert.equal((await h.api('PUT', '/api/members/alice/tool-accounts/npm', {})).status, 400)
-    assert.equal((await h.api('PUT', '/api/members/alice/tool-accounts/ghost', { value: 'x' })).json.error, 'tool_account_not_found')
-    await h.api('POST', '/api/members/alice/tool-accounts', { name: 'aws', envKey: 'AWS_ACCESS_KEY_ID', value: 'AKIA' })
-    assert.equal((await h.api('PUT', '/api/members/alice/tool-accounts/aws', { envKey: 'NODE_AUTH_TOKEN' })).json.error, 'env_key_conflict')
+    assert.equal(await h.secrets.get('secret://alice/env.NPM_TOKEN'), 'npm_secret_2')
+    assert.equal((await h.api('PUT', '/api/members/alice/env/NPM_TOKEN', {})).status, 400)
+    assert.equal((await h.api('PUT', '/api/members/alice/env/GHOST', { value: 'x' })).json.error, 'env_not_found')
+    await h.api('POST', '/api/members/alice/env', { key: 'AWS_ACCESS_KEY_ID', value: 'AKIA' })
 
-    // 身份预览含工具账号变量名与来源，不含值
+    // 身份预览含变量名与来源，不含值
     const idv = await h.api('GET', '/api/members/alice/identity')
-    assert.equal(idv.json.env.find((e) => e.key === 'AWS_ACCESS_KEY_ID').source, 'tool:aws')
+    assert.equal(idv.json.env.find((e) => e.key === 'AWS_ACCESS_KEY_ID').source, 'env')
     assert.ok(!idv.text.includes('AKIA') && !idv.text.includes('npm_secret_2'))
 
-    // 删除：同时删除密钥
-    const del = await h.api('DELETE', '/api/members/alice/tool-accounts/npm')
+    // 删除：同时删除值
+    const del = await h.api('DELETE', '/api/members/alice/env/NPM_TOKEN')
     assert.equal(del.json.ok, true)
-    assert.equal(await h.secrets.get('secret://alice/tool.npm'), null)
-    assert.deepEqual((await h.api('GET', '/api/members/alice')).json.toolAccounts.map((t) => t.name), ['aws'])
-    assert.equal((await h.api('DELETE', '/api/members/alice/tool-accounts/npm')).status, 404)
-    assert.equal((await h.api('POST', '/api/members/nobody/tool-accounts', { name: 'x', envKey: 'FOO', value: 'v' })).status, 404)
+    assert.equal(await h.secrets.get('secret://alice/env.NPM_TOKEN'), null)
+    assert.deepEqual((await h.api('GET', '/api/members/alice')).json.env.map((t) => t.key), ['AWS_ACCESS_KEY_ID'])
+    assert.equal((await h.api('DELETE', '/api/members/alice/env/NPM_TOKEN')).status, 404)
+    assert.equal((await h.api('POST', '/api/members/nobody/env', { key: 'FOO', value: 'v' })).status, 404)
   })
 })
 
-test('通过守护进程构造环境：工具账号值现取现注入，删除成员后其密钥一并清除', async () => {
+test('通过守护进程构造环境：环境变量值现取现注入，删除成员后其密钥一并清除', async () => {
   await withMember(async (h) => {
-    await h.api('POST', '/api/members/alice/tool-accounts', { name: 'npm', envKey: 'NPM_TOKEN', value: 'npm_secret_live' })
+    await h.api('POST', '/api/members/alice/env', { key: 'NPM_TOKEN', value: 'npm_secret_live' })
     const m = h.daemon.ctx.members.get('alice')
     const { env, redactions } = await h.daemon.ctx.modules.identity.identity.buildEnv(m)
     assert.equal(env.NPM_TOKEN, 'npm_secret_live')

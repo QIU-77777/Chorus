@@ -12,7 +12,7 @@
 | `core/events.js` `core/flow.js` | SSE 订阅；向导类流程（flow）的 SSE + 1.5 秒轮询跟踪 |
 | `core/store.js` `core/status.js` | 智体与智能体共享数据；运行状态到「运行中 / 需登录 / 需配置 / 已停止 / 出错」的映射 |
 | `core/base.js` | 组件基类：`data-act` 点击动作、`data-bind` 输入绑定、`data-submit` 表单；嵌套组件各自处理自己的事件 |
-| `components/` | `app`（外壳、登录）、`welcome`、`wall`、`wizard`（含 `feishu-setup` `github-setup` `tool-accounts` `dirs` `agents`）、`member` + `member-panels`、`settings` |
+| `components/` | `app`（外壳、登录）、`welcome`、`wall`、`wizard`（含 `feishu-setup` `github-setup` `env-vars` `dirs` `agents`）、`member` + `member-panels`、`settings` |
 | `mock/mock-server.js` | 浏览器内模拟层，按契约形状模拟全部端点 |
 | `vendor/qrcode.mjs` | qrcode-generator 2.0.4（MIT），生成二维码 |
 

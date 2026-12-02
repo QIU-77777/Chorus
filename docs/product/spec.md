@@ -12,8 +12,8 @@
    - 本地智能体（ACP agent + 模型 + 工作目录）
    - 飞书身份（一个飞书应用/机器人）
    - GitHub 身份（GitHub App / PAT / 无）
-   - 工具账号（任意 CLI 凭证，以环境变量注入）
-   页面术语：成员 / 本地智能体 / 飞书身份 / GitHub 身份 / 工具账号。页面不出现“实例 / 后端 / OAR / 运行时 / backend / runtime”等词。
+   - 环境变量（API 密钥、基础 URL 与其他 CLI 设置，注入本地 agent）
+   页面术语：成员 / 本地智能体 / 飞书身份 / GitHub 身份 / 环境变量。页面不出现“实例 / 后端 / OAR / 运行时 / backend / runtime”等词。
 4. 执行层只用 ACP（Agent Client Protocol），依赖官方 `@agentclientprotocol/sdk`（已存在于 node_modules 的 @botiverse/oar 子依赖里，作为本项目直接依赖重新安装）。目录来自官方注册表 https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json （46 个条目，distribution 有 npx / uvx / binary 三种，binary 带 darwin-aarch64/darwin-x86_64/windows-x86_64 等平台下载）。Claude/Codex/pi 通过注册表里的 ACP 适配器（claude-acp、codex-acp、pi-acp）接入。**删除** OAR 后端（src/oar*.js、admin/oar-runtimes.js、@botiverse/oar 依赖）、pi 原生后端（src/pi.js）、opencode serve 后端（src/oc.js）。dsh 暂不支持。
    - 忙时 steer 取消：排队，或取消当前回合后重发。
    - 权限卡片统一走 ACP `session/request_permission`。

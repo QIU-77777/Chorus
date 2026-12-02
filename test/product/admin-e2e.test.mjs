@@ -211,17 +211,16 @@ test('模拟层：成员创建向导全流程', skip, async () => {
   await page.getByTestId('github-ready').waitFor()
   await page.getByTestId('wizard-next').click()
 
-  // 第四步：工具账号
-  await page.getByTestId('tool-add').click()
-  await page.fill('#ta-name', 'npm')
-  await page.fill('#ta-env', 'bad name')
-  await page.fill('#ta-val', 'tok')
+  // 第四步：环境变量
+  await page.getByTestId('env-add').click()
+  await page.fill('#ev-key', 'bad name')
+  await page.fill('#ev-val', 'tok')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByText('变量名只能使用大写字母、数字和下划线').waitFor()
-  await page.fill('#ta-env', 'NPM_TOKEN')
+  await page.fill('#ev-key', 'NPM_TOKEN')
   await page.getByRole('button', { name: '保存', exact: true }).click()
-  await page.getByTestId('tool-row').waitFor()
-  await shot(page, '13-wizard-tools')
+  await page.getByTestId('env-row').waitFor()
+  await shot(page, '13-wizard-env')
   await page.getByTestId('wizard-next').click()
 
   // 第五步：确认并启动
@@ -262,12 +261,11 @@ test('模拟层：成员详情各区块', skip, async () => {
 
   // 身份
   await page.getByText('atlas-bot[bot]').first().waitFor()
-  await page.getByTestId('tool-row').waitFor()
+  await page.getByTestId('env-row').waitFor()
   await shot(page, '20-member-identity')
-  await page.getByTestId('tool-add').click()
-  await page.fill('#ta-name', 'pypi')
-  await page.fill('#ta-env', 'PYPI_TOKEN')
-  await page.fill('#ta-val', 'tok')
+  await page.getByTestId('env-add').click()
+  await page.fill('#ev-key', 'PYPI_TOKEN')
+  await page.fill('#ev-val', 'tok')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByText('重启智体后生效').first().waitFor()
 

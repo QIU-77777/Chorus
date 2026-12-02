@@ -28,7 +28,7 @@
 | `github` mode=app | `github.app`：appId、installationId；私钥文件内容读入 `secret://<id>/github.privateKey`；相对路径按旧配置目录解析；`botLogin` 取自署名邮箱 `…+name[bot]@users.noreply.github.com` |
 | `github` mode=pat | `github.pat`，令牌存入 `secret://<id>/github.pat` |
 | `github.gitName/gitEmail` | 原样保留 |
-| `backend.oar.env` | 每个变量一个工具账号，值存入 `secret://<id>/tool.<名>`；保留变量名被跳过并警告 |
+| `backend.oar.env` | 每个变量一条环境变量，值存入 `secret://<id>/env.<KEY>`；保留变量名被跳过并警告 |
 | `behavior`、`prompt` | 新版没有对应项。与默认值不同的 `behavior` 项在预览里警告，并记入 `imports/<名>.json` |
 
 没有对应的本地 agent或工作目录不存在时，智体以 `agent.registryId = "unmapped"`、`enabled=false` 创建，预览与导入结果的 `needsInput` 列出需要用户补充的字段。

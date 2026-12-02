@@ -1,5 +1,5 @@
 /**
- * 成员创建向导：飞书身份 → 本地智能体 → GitHub 身份 → 工具账号 → 确认并启动。
+ * 成员创建向导：飞书身份 → 本地智能体 → GitHub 身份 → 环境变量 → 确认并启动。
  *
  * 各步骤的面板只创建一次并用 hidden 切换显示：面板里有进行中的扫码、创建 App 等流程，
  * 销毁重建会丢失进度。向导自身因此不走基类的整体重渲染，改为 paint() 局部刷新侧栏与底栏。
@@ -13,10 +13,10 @@ import { stateBlock, confirmDialog, toast, avatar } from './ui.js'
 import { agentCard } from './agents.js'
 import './feishu-setup.js'
 import './github-setup.js'
-import './tool-accounts.js'
+import './env-vars.js'
 import './dirs.js'
 
-const STEPS = ['feishu', 'agent', 'github', 'tools', 'confirm']
+const STEPS = ['feishu', 'agent', 'github', 'env', 'confirm']
 
 /** 第二步：选择本地智能体、模型、工作目录 */
 class OcbAgentStep extends OcbElement {
@@ -89,7 +89,7 @@ define('ocb-agent-step', OcbAgentStep)
 class OcbWizard extends OcbElement {
   mount() {
     const q = this.route?.query || {}
-    this.w = { step: 0, feishu: null, agent: { registryId: q.agent || null, model: null, cwd: '' }, github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, tools: [], name: '', nameTouched: false, creating: false, error: null, visited: new Set([0]) }
+    this.w = { step: 0, feishu: null, agent: { registryId: q.agent || null, model: null, cwd: '' }, github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, env: [], name: '', nameTouched: false, creating: false, error: null, visited: new Set([0]) }
   }
 
   render() {
@@ -122,11 +122,11 @@ class OcbWizard extends OcbElement {
     const agent = document.createElement('ocb-agent-step')
     agent.initialId = q.agent || null
     const github = document.createElement('ocb-github-setup')
-    const tools = document.createElement('ocb-tool-accounts')
-    tools.hideTitle = true
+    const envVars = document.createElement('ocb-env-vars')
+    envVars.hideTitle = true
     const confirm = document.createElement('div')
     confirm.id = 'wz-confirm'
-    this.panes = { feishu, agent, github, tools, confirm }
+    this.panes = { feishu, agent, github, env: envVars, confirm }
     for (const [k, el] of Object.entries(this.panes)) {
       el.hidden = k !== STEPS[this.w.step]
       el.dataset.pane = k
@@ -145,8 +145,8 @@ class OcbWizard extends OcbElement {
       this.w.github = e.detail
       this.paint()
     })
-    tools.addEventListener('tools-change', (e) => {
-      this.w.tools = e.detail
+    envVars.addEventListener('env-change', (e) => {
+      this.w.env = e.detail
       this.paint()
     })
     this.paint()
@@ -175,8 +175,8 @@ class OcbWizard extends OcbElement {
     if (key === 'confirm') setHtml(this.panes.confirm, this.confirmView())
     const err = this.querySelector('#wz-error')
     setHtml(err, w.error ? html`<div class="banner banner-error" role="alert">${w.error}</div>` : '')
-    const optional = key === 'github' || key === 'tools'
-    const empty = key === 'github' ? w.github?.mode === 'off' : key === 'tools' ? !w.tools.length : false
+    const optional = key === 'github' || key === 'env'
+    const empty = key === 'github' ? w.github?.mode === 'off' : key === 'env' ? !w.env.length : false
     const foot = key === 'confirm'
       ? html`<button class="btn" data-act="prev">${t.common.back}</button><span class="grow"></span><button class="btn btn-primary" data-act="create" data-testid="wizard-create" ${w.creating || !w.name.trim() ? 'disabled' : ''}>${w.creating ? t.wizard.creating : t.wizard.create}</button>`
       : html`${w.step > 0 ? html`<button class="btn" data-act="prev">${t.common.back}</button>` : ''}<span class="grow"></span>${optional ? html`<span class="muted">${t.wizard.optional}</span>` : ''}<button class="btn btn-primary" data-act="next" data-testid="wizard-next" ${this.canNext() ? '' : 'disabled'}>${optional && empty ? t.common.skip : t.common.next}</button>`
@@ -197,7 +197,7 @@ class OcbWizard extends OcbElement {
         ${row(t.wizard.summary.model, w.agent.model || t.agent.modelDefault)}
         ${row(t.wizard.summary.dir, html`<span class="mono" title="${w.agent.cwd}">${pathBase(w.agent.cwd)}</span>`)}
         ${row(t.wizard.summary.github, ghText)}
-        ${row(t.wizard.summary.tools, w.tools.length ? w.tools.map((x) => x.name).join('、') : t.common.none)}
+        ${row(t.wizard.summary.env, w.env.length ? w.env.map((x) => x.key).join('、') : t.common.none)}
       </div>
     </div>`
   }
@@ -224,7 +224,7 @@ class OcbWizard extends OcbElement {
     w.error = null
     this.paint()
     const feishu = { appId: w.feishu.appId, domain: w.feishu.domain || 'feishu', appSecretRef: w.feishu.appSecretRef, botOpenId: w.feishu.botOpenId || null, botName: w.feishu.botName || null, ownerOpenId: w.feishu.ownerOpenId || null }
-    const body = { name: w.name.trim(), agent: { registryId: w.agent.registryId, model: w.agent.model, cwd: w.agent.cwd }, feishu, github: w.github, toolAccounts: w.tools, start: true }
+    const body = { name: w.name.trim(), agent: { registryId: w.agent.registryId, model: w.agent.model, cwd: w.agent.cwd }, feishu, github: w.github, env: w.env, start: true }
     try {
       const m = await api.createMember(body)
       await loadMembers()

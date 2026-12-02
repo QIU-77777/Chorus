@@ -52,7 +52,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       createdAt: iso(-86400e3 * 3),
       updatedAt: iso(-3600e3),
       enabled: state === 'running',
-      toolAccounts: [],
+      env: [],
       permissions: { askKinds: [] },
       importedFrom: null,
       ...m,
@@ -71,7 +71,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         agent: { registryId: 'claude-acp', model: 'claude-sonnet-4', cwd: `${HOME}/projects/web-app`, extraArgs: [] },
         feishu: { appId: 'cli_a1b2c3d4', domain: 'feishu', appSecretRef: 'secret://atlas/feishu.appSecret', botOpenId: 'ou_bot_atlas', botName: 'Atlas', ownerOpenId: 'ou_me', access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] }, bots: { enabled: true, blockedAppIds: [] } },
         github: { mode: 'app', gitName: 'atlas', gitEmail: null, app: { appId: '98123', slug: 'atlas-bot', botLogin: 'atlas-bot[bot]', installationId: '5512', privateKeyRef: 'secret://atlas/github.privateKey', clientSecretRef: null, webhookSecretRef: null }, pat: null },
-        toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://atlas/tool.npm' }],
+        env: [{ key: 'NPM_TOKEN', valueRef: 'secret://atlas/env.NPM_TOKEN' }],
       },
       'running',
     )
@@ -279,7 +279,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const id = (body.id || body.name || 'member').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `member-${rid().slice(0, 4)}`
       if (members.has(id)) return err(409, 'member_exists', '成员 id 已存在')
       if (!body.name) return err(400, 'invalid_member', '名称必填', { field: 'name' })
-      addMember({ id, name: body.name, agent: { model: null, extraArgs: [], ...body.agent }, feishu: { ownerOpenId: body.feishu?.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] }, ...body.feishu }, github: body.github || { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, toolAccounts: body.toolAccounts || [] })
+      addMember({ id, name: body.name, agent: { model: null, extraArgs: [], ...body.agent }, feishu: { ownerOpenId: body.feishu?.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] }, ...body.feishu }, github: body.github || { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }, env: body.env || [] })
       emit('member.created', { id })
       if (body.start !== false) memberStart(id)
       return ok(view(id), 201)
@@ -311,7 +311,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       }
       return ok(view(id))
     }
-    if ((m = path.match(/^\/api\/members\/([^/]+)\/(start|stop|restart|status|logs|sessions|identity|github|invite|chats|tool-accounts)(?:\/(.*))?$/))) {
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/(start|stop|restart|status|logs|sessions|identity|github|invite|chats|env)(?:\/(.*))?$/))) {
       const [, id, op, rest] = m
       if (!members.has(id)) return err(404, 'member_not_found', '成员不存在')
       const mem = members.get(id)
@@ -334,21 +334,21 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         if (rest === 'installations') return ok({ installations: mem.github.mode === 'app' ? [{ id: '5512', account: 'demo-org', repositorySelection: 'selected', repositories: [{ fullName: 'demo-org/web-app' }, { fullName: 'demo-org/docs-site' }] }] : [] })
         return ok({ mode: mem.github.mode, botLogin: mem.github.app?.botLogin || mem.github.pat?.login || null, installationId: mem.github.app?.installationId || null, tokenValid: mem.github.mode === 'off' ? null : true, checkedAt: iso(-60e3), error: null })
       }
-      if (op === 'tool-accounts') {
+      if (op === 'env') {
         if (method === 'POST') {
-          if (/^(PATH|HOME)$/.test(body.envKey)) return err(400, 'invalid_member', `${body.envKey} 由系统保留，不能使用`, { field: 'toolAccounts[0].envKey' })
-          const item = { name: body.name, envKey: body.envKey, valueRef: `secret://${id}/tool.${body.name}` }
-          mem.toolAccounts = [...(mem.toolAccounts || []), item]
+          if (/^(PATH|HOME)$/.test(body.key)) return err(400, 'invalid_member', `${body.key} 由系统保留，不能使用`, { field: 'env[0].key' })
+          if ((mem.env || []).some((x) => x.key === body.key)) return err(409, 'env_key_exists', `环境变量已存在：${body.key}`)
+          const item = { key: body.key, valueRef: `secret://${id}/env.${body.key}` }
+          mem.env = [...(mem.env || []), item]
           emit('member.updated', { id })
           return ok(item, 201)
         }
-        const name = decodeURIComponent(rest || '')
+        const key = decodeURIComponent(rest || '')
         if (method === 'PUT') {
-          mem.toolAccounts = mem.toolAccounts.map((x) => (x.name === name ? { ...x, ...(body.envKey ? { envKey: body.envKey } : {}) } : x))
           emit('member.updated', { id })
-          return ok(mem.toolAccounts.find((x) => x.name === name))
+          return ok((mem.env || []).find((x) => x.key === key))
         }
-        mem.toolAccounts = mem.toolAccounts.filter((x) => x.name !== name)
+        mem.env = (mem.env || []).filter((x) => x.key !== key)
         emit('member.updated', { id })
         return ok({ ok: true })
       }

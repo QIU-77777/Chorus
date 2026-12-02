@@ -54,7 +54,7 @@ function needsRestart(before, after) {
   return (
     j(before.agent) !== j(after.agent) ||
     j(before.github) !== j(after.github) ||
-    j(before.toolAccounts) !== j(after.toolAccounts) ||
+    j(before.env) !== j(after.env) ||
     before.feishu.appId !== after.feishu.appId ||
     before.feishu.domain !== after.feishu.domain ||
     before.feishu.appSecretRef !== after.feishu.appSecretRef

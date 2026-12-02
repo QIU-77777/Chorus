@@ -20,6 +20,13 @@ const input = (over = {}) => {
   }
 }
 
+test('读盘升级：旧字段 toolAccounts 换算成 env', () => {
+  const r = new MemberRegistry({ layout: createLayout('/tmp/ocb-legacy-env'), secrets: memorySecrets(), checkCwd: false })
+  const m = r.validate(input({ id: 'x1', toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://x1/tool.npm' }] }))
+  assert.deepEqual(m.env, [{ key: 'NPM_TOKEN', valueRef: 'secret://x1/tool.npm' }])
+  assert.equal('toolAccounts' in m, false)
+})
+
 test('创建成员：落盘 member.json、建沙盒目录与会话目录，默认值正确', () => {
   const t = tempHome()
   try {
@@ -30,7 +37,7 @@ test('创建成员：落盘 member.json、建沙盒目录与会话目录，默�
     assert.deepEqual(m.feishu.access, { mode: 'owner', allowFrom: [] }, '默认仅创建者本人')
     assert.deepEqual(m.feishu.bots, { enabled: true, blockedAppIds: [] }, '智体之间默认同群互通')
     assert.equal(m.github.mode, 'off')
-    assert.deepEqual(m.toolAccounts, [])
+    assert.deepEqual(m.env, [])
     const l = r.layout
     assert.ok(statSync(l.memberHome('alice')).isDirectory())
     assert.ok(statSync(l.memberSessionsDir('alice')).isDirectory())
@@ -78,13 +85,13 @@ test('校验：缺字段、非法 id、相对路径、明文密钥、跨成员�
     bad({ feishu: { appId: 'a', appSecretRef: 'secret://x1/s', domain: 'x' } }, 'feishu.domain')
     bad({ github: { mode: 'pat', pat: { tokenRef: 'ghp_plaintext' } } }, 'github.pat.tokenRef')
     bad({ github: { mode: 'app', app: { appId: '1' } } })
-    bad({ toolAccounts: [{ name: 'npm', envKey: 'PATH', valueRef: 'secret://x1/npm' }] }, 'toolAccounts[0].envKey')
-    bad({ toolAccounts: [{ name: 'npm', envKey: 'HOME', valueRef: 'secret://x1/npm' }] }, 'toolAccounts[0].envKey')
-    bad({ toolAccounts: [{ name: 'npm', envKey: 'GH_TOKEN', valueRef: 'secret://x1/npm' }] })
-    bad({ toolAccounts: [{ name: 'a', envKey: 'FOO', valueRef: 'secret://x1/a' }, { name: 'a', envKey: 'BAR', valueRef: 'secret://x1/b' }] })
+    bad({ env: [{ key: 'PATH', valueRef: 'secret://x1/env.PATH' }] }, 'env[0].key')
+    bad({ env: [{ key: 'HOME', valueRef: 'secret://x1/env.HOME' }] }, 'env[0].key')
+    bad({ env: [{ key: 'GH_TOKEN', valueRef: 'secret://x1/env.GH_TOKEN' }] })
+    bad({ env: [{ key: 'FOO', valueRef: 'secret://x1/env.FOO' }, { key: 'FOO', valueRef: 'secret://x1/env.FOO2' }] })
     assert.throws(() => r.validate({ ...input(), id: 'Bad_ID', feishu: { appId: 'a', appSecretRef: 'secret://alice/s' } }), (e) => e.extra.field === 'id')
-    // 合法的工具账号与 github app
-    assert.doesNotThrow(() => r.validate(input({ id: 'x1', toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://x1/tool.npm' }], github: { mode: 'app', app: { appId: '1', privateKeyRef: 'secret://x1/github.privateKey' } } })))
+    // 合法的环境变量与 github app
+    assert.doesNotThrow(() => r.validate(input({ id: 'x1', env: [{ key: 'NPM_TOKEN', valueRef: 'secret://x1/env.NPM_TOKEN' }], github: { mode: 'app', app: { appId: '1', privateKeyRef: 'secret://x1/github.privateKey' } } })))
   } finally { t.cleanup() }
 })
 

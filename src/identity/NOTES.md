@@ -11,7 +11,7 @@
 | `sandbox.js` | 沙盒目录与白名单链接（目录符号链接，Windows 用目录联接；文件按 符号链接 → 硬链接 → 复制 回退） |
 | `passthrough.json` + `passthrough.js` | 各 ACP 智能体登录数据白名单，键为注册表条目 id，每项写明依据与置信度 |
 | `secrets.js` | `get/set/delete/has/stage/transfer`，落盘由 Platform（Keychain / DPAPI）完成 |
-| `tool-accounts.js` | 工具账号 CRUD |
+| `env-vars.js` | 环境变量 CRUD |
 | `github/api.js` | GitHub REST 客户端（地址与 fetch 可注入） |
 | `github/token.js` | JWT、installation token、磁盘缓存、成员令牌解析 |
 | `github/shims.js` + `github/cli.mjs` | gh 包装脚本（Windows 为 `.cmd`）与 git 凭证助手；独立短命进程，运行时读取成员密钥 |
@@ -36,9 +36,8 @@
 
 | error | HTTP | 含义 |
 |---|---|---|
-| `tool_account_exists` | 409 | 工具账号名重复 |
-| `env_key_conflict` | 409 | 环境变量名已被同一成员的其他工具账号使用（带 `conflictWith`） |
-| `tool_account_not_found` | 404 | 工具账号不存在 |
+| `env_key_exists` | 409 | 变量名已存在于同一智体 |
+| `env_not_found` | 404 | 环境变量不存在 |
 | `github_not_app` | 400 | 该成员的 GitHub 身份不是 App，没有安装信息 |
 | `secret_missing` | 409 | 成员引用的密钥读取不到（`buildEnv` 抛出同名 `code`） |
 | `invalid_private_key` | — | 校验结果 `error.code`：私钥不是有效 PEM |
@@ -53,4 +52,4 @@
 
 - `buildEnv` 返回 `{env, redactions, warnings}`，`warnings` 是契约之外的附加字段：启动时 GitHub 不可达时不阻止成员启动（包装脚本与凭证助手会在使用时重试），原因写进 `warnings`。
 - 成员沙盒透传链接的删除：删除成员目录前调用 `identity.teardownSandbox(member)`，只摘链接本身，避免递归删除在 Windows 目录联接上跟进到真实登录目录。
-- 工具账号可以覆盖智能体登录用的环境变量（例如成员自己的 `ANTHROPIC_API_KEY`），不能覆盖身份层变量。
+- 智体环境变量可以覆盖智能体登录用的环境变量（例如成员自己的 `ANTHROPIC_API_KEY`），不能覆盖身份层变量。

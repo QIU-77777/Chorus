@@ -19,7 +19,7 @@ class OcbMember extends OcbElement {
     this.state = { busy: false, restart: false, missing: false }
     this.own(subscribe(() => this.paintHead()))
     this.addEventListener('member-changed', (e) => {
-      if (e.detail?.restartRequired || e.target.localName === 'ocb-tool-accounts') this.setState({ restart: true })
+      if (e.detail?.restartRequired || e.target.localName === 'ocb-env-vars') this.setState({ restart: true })
     })
     this.init()
   }
