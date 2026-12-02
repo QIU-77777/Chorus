@@ -170,7 +170,9 @@ test('模拟层：欢迎页三态分组、登录、未安装的安装指引', sk
 
 test('模拟层：成员创建向导全流程', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('empty'))
+  // 向导的扫码→权限→就绪是 mock 按 delay 毫秒自动推进的；60ms 在慢机器上会在断言之前就
+  // 走完扫码这一步（CI 上 pane 已经是「飞书应用已就绪」而 .qr 早已消失），所以这个用例放慢到 500ms
+  await page.goto(mockUrl('empty').replace('delay=60', 'delay=500'))
   await page.waitForURL(/#\/welcome/)
   await page.locator('.agent-card', { hasText: 'Claude Code' }).getByRole('button', { name: '添加' }).click()
   await page.waitForURL(/#\/new\?agent=claude-acp/)
