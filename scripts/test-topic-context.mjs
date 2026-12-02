@@ -333,6 +333,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
 
   // 第二条（同会话）：规则不重复，近况仍带
   bridge.runs.get('ses_1').state.status = 'done'
+  await bridge.flushRun('ses_1')
   await bridge.runPrompt(
     { text: '继续改', origin: '', oncePrefix: 'RULES', topicContext: block, isGroup: true, messageId: 'om_10', userId: 'ou_u1' },
     ctx,

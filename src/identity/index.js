@@ -26,6 +26,7 @@ export function createIdentityModule(ctx, opts = {}) {
     secrets,
     logger: ctx.logger,
     github,
+    getLarkCliPath: () => ctx.settings.get().larkCliPath,
     ...(opts.realEnv ? { realEnv: opts.realEnv } : {}),
     ...(opts.nodePath ? { nodePath: opts.nodePath } : {}),
   })

@@ -138,6 +138,7 @@ const threadMsg = {
   ok(!p.includes('chat '), '私聊：没有 chat 段', p)
   ok(p.includes('私聊'), '私聊：位置描述', p)
   ok(!p.includes('可@'), '私聊：没有群可 @，不拼同伴行', p)
+  ok(!p.includes('与同伴说话的规矩'), '私聊：不出现同伴 mention 规则', p)
   ok(!/\{\{/.test(p), '私聊：没有未替换的占位符', p)
 }
 
@@ -166,6 +167,7 @@ const threadMsg = {
   const t = makeTransport({ names: {} })
   const p = t.buildPrefix({ m: threadMsg, self: SELF, userId: 'ou_human' })
   ok(!p.includes('可@'), '没有 names：不输出同伴行', p)
+  ok(!p.includes('与同伴说话的规矩'), '没有 names：不出现同伴 mention 规则', p)
   ok(!/\{\{/.test(p), '没有 names：没有未替换的占位符', p)
 }
 
@@ -199,7 +201,14 @@ const threadMsg = {
   const t = makeTransport()
   const p = t.buildPrefix({ m: threadMsg, self: SELF, userId: 'ou_human', always: '[自定义前缀]' })
   ok(p.endsWith('[自定义前缀]'), '自定义前缀拼在末尾', p)
-  ok(p.split('\n').length === 5, '四行前缀 + 自定义前缀共五行', String(p.split('\n').length))
+  const lines = p.split('\n')
+  const peerList = lines.findIndex((line) => line.startsWith('可@的 id'))
+  const peerRules = lines.filter((line) => line.includes('与同伴说话的规矩'))
+  const peerRule = lines.findIndex((line) => line.includes('与同伴说话的规矩'))
+  ok(peerRules.length === 1, '同伴 mention 规则只出现一次', p)
+  ok(peerList >= 0 && peerRule > peerList && peerRule < lines.length - 1, '同伴规则位于同伴名单之后、自定义前缀之前', p)
+  ok(peerRules[0]?.includes('只有确实需要另一个智体做事时才 @ 它') && peerRules[0]?.includes('回复、同步进度、确认收到都不要 @'), '同伴规则保留任务交接与普通回复的 mention 语义', p)
+  ok(lines.length === 6, '默认前缀、同伴规则与自定义前缀共六行', String(lines.length))
 }
 
 console.log(`\n${pass} 通过, ${fail} 失败`)

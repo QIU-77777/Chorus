@@ -5,6 +5,8 @@
  */
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { Store } from '../src/store.js'
 import * as Lark from '@larksuiteoapi/node-sdk'
 import { loadConfig } from '../src/config.js'
 import { mdToElements, mdToText } from '../src/md.js'
@@ -13,6 +15,14 @@ import { RunState } from '../src/render.js'
 import * as _cards from '../src/cards.js'
 /** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
 const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
+const sourceStores = []
+function sourceStore(bound) {
+  const dir = mkdtempSync(join(tmpdir(), 'ocb-cards-source-'))
+  const store = new Store(join(dir, 'state.json'))
+  if (bound) store.set('oc_g', { sessionId: 'ses_x', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' })
+  sourceStores.push({ store, dir })
+  return store
+}
 
 let pass = 0
 let fail = 0
@@ -705,7 +715,7 @@ if (process.argv.includes('--live')) {
         sentText = text
       },
     },
-    store: { get: () => ({ sessionId: 'ses_x', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' }), set() {} },
+    store: sourceStore(true),
     config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
     transport: { ...T, sendCard: async () => 'card_1', sendText: async () => {} },
     logger: { info() {}, warn() {}, error() {} },
@@ -737,14 +747,7 @@ if (process.argv.includes('--live')) {
         createSession: async () => ({ id: 'ses_new', location: { directory: '/tmp' } }),
         prompt: async (_id, text) => sent.push(text),
       },
-      store: {
-        get: () => (bound ? { sessionId: 'ses_x', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' } : null),
-        set() {},
-        setInflight() {},
-        clearInflight() {},
-        queueLength: () => 0,
-        nextSessionSeq: () => 1,
-      },
+      store: sourceStore(bound),
       config: { behavior: {}, agent: { defaultDirectory: '/tmp' } },
       transport: { ...T, sendCard: async () => 'card_1', sendText: async () => {} },
       logger: { info() {}, warn() {}, error() {} },
@@ -941,16 +944,9 @@ if (process.argv.includes('--live')) {
   ok(st2.inflightList()[0].cardId === 'om_card', '记录里带着卡片 id')
 
   const calls = []
-  const cleared = []
   const b = new Bridge({
     oc: {},
-    store: {
-      ...st2,
-      get: () => null,
-      set() {},
-      inflightList: () => st2.inflightList(),
-      clearInflight: (sid) => cleared.push(sid),
-    },
+    store: st2,
     config: { behavior: {} },
     transport: { ...T, patchCard: async (id, card) => calls.push({ id, card }) },
     logger: { info() {}, warn() {}, error() {} },
@@ -961,11 +957,11 @@ if (process.argv.includes('--live')) {
   const body = JSON.stringify(calls[0]?.card || {})
   ok(/中断/.test(body), '卡片上写清楚是被中断，不是还在跑', '')
   ok(/已中止/.test(body), '状态标签是「已中止」')
-  ok(cleared.includes('ses_z'), '收尾后清掉 inflight 记录，下次不再重复处理')
+  ok(st2.inflightList().length === 0, '收尾后清掉 inflight 记录，下次不再重复处理')
 
   const b2 = new Bridge({
     oc: {},
-    store: { get: () => null, set() {}, inflightList: () => [], clearInflight() {} },
+    store: sourceStore(false),
     config: { behavior: {} },
     transport: { ...T, patchCard: async () => { throw new Error('不该被调用') } },
     logger: { info() {}, warn() {}, error() {} },
@@ -973,6 +969,8 @@ if (process.argv.includes('--live')) {
   await b2.reconcileInflight()
   ok(true, '没有遗留时什么都不做')
 
+  st.close()
+  st2.close()
   unlinkSync(path)
 }
 
@@ -1103,5 +1101,9 @@ if (process.argv.includes('--live')) {
   }
 }
 
+for (const { store, dir } of sourceStores) {
+  store.close()
+  rmSync(dir, { recursive: true, force: true })
+}
 console.log(`\n${fail === 0 ? '✅ 全部通过' : '❌ 有失败'}：${pass} 通过 / ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)

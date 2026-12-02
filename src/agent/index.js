@@ -11,7 +11,6 @@ import { AcpBackend } from './backend.js'
 import { acpCapabilities, buildBridgeConfig } from './bridge-config.js'
 import { AgentCatalog } from './catalog.js'
 import { createAcpDriver } from './driver.js'
-import { createHostToolsServer, hostToolsEnabled } from './host-tools.js'
 import { RegistryStore } from './registry.js'
 import { routes } from './routes.js'
 import { SessionIndex } from './sessions.js'
@@ -27,11 +26,10 @@ export const UNMAPPED_AGENT = 'unmapped'
 export function createAgentModule(ctx, inject = {}) {
   const registry = inject.registry || new RegistryStore({ layout: ctx.layout, settings: ctx.settings, logger: ctx.logger })
   const catalog = inject.catalog || new AgentCatalog({ registry, platform: ctx.platform, layout: ctx.layout, events: ctx.events, logger: ctx.logger })
-  const hostTools = createHostToolsServer({ logger: ctx.logger })
   /** 成员 id → 运行中的桥接 {store, sessions, backend, bridge} */
   const lives = new Map()
 
-  const service = { registry, catalog, hostTools, liveOf: (id) => lives.get(id) || null }
+  const service = { registry, catalog, liveOf: (id) => lives.get(id) || null }
 
   return {
     routes,
@@ -42,7 +40,6 @@ export function createAgentModule(ctx, inject = {}) {
      * 环境变量 OCB_AGENT_AUTOSCAN=0 关闭启动时的自动扫描（离线测试用，避免联网与启动真实智能体）。
      */
     async start() {
-      await hostTools.start().catch((err) => ctx.logger.warn(`宿主工具服务启动失败: ${err.message}`))
       if (process.env.OCB_AGENT_AUTOSCAN === '0') return
       registry
         .refresh()
@@ -54,7 +51,6 @@ export function createAgentModule(ctx, inject = {}) {
     async stop() {
       for (const live of lives.values()) await live.stop?.().catch(() => {})
       lives.clear()
-      await hostTools.stop()
     },
 
     /** @returns {import('./driver.js').AgentDriver} */
@@ -63,7 +59,6 @@ export function createAgentModule(ctx, inject = {}) {
       if (member.agent.registryId === UNMAPPED_AGENT) {
         throw new ApiError(409, 'agent_unmapped', '这个成员还没有选择本地智能体，请在成员详情里选择后再启动', { owner: 'T1' })
       }
-      const hostToken = () => lives.get(member.id)?.hostToken
       return createAcpDriver({
         registryId: member.agent.registryId,
         resolveLaunch: () => catalog.launchOf(member.agent.registryId),
@@ -71,10 +66,6 @@ export function createAgentModule(ctx, inject = {}) {
         platform: ctx.platform,
         logger: ctx.logger,
         clientVersion: ctx.version,
-        mcpServersFor: (caps) => {
-          const token = hostToken()
-          return hostToolsEnabled() && token ? hostTools.mcpServersFor(token, caps) : []
-        },
       })
     },
 
@@ -87,8 +78,6 @@ export function createAgentModule(ctx, inject = {}) {
       const sessions = new SessionIndex(ctx.layout.memberSessionsDir(id))
       const entry = registry.get(member.agent.registryId)
       const label = entry?.name || member.agent.registryId
-      const host = { transport, store, askHuman: null }
-      const registered = hostTools.register(host)
       const backend = new AcpBackend({
         driver,
         sessions,
@@ -97,7 +86,6 @@ export function createAgentModule(ctx, inject = {}) {
         label,
         getModel: () => getMember()?.agent?.model || null,
         getPermissions: () => getMember()?.permissions || null,
-        host,
         logger: memberLogger(ctx, id),
       })
       const bridge = new Bridge({
@@ -108,19 +96,16 @@ export function createAgentModule(ctx, inject = {}) {
         capabilities: acpCapabilities(label),
         logger: memberLogger(ctx, id),
       })
-      bridge.attachHostTools()
       await bridge.start()
       const live = {
         store,
         sessions,
         backend,
         bridge,
-        hostToken: registered.token,
         async stop() {
           bridge.stop()
           store.close()
           await backend.close()
-          registered.release()
           lives.delete(id)
         },
       }

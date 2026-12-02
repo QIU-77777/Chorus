@@ -30,15 +30,19 @@ const sdkTimeoutMs = () => Number(process.env.OCB_SDK_TIMEOUT_MS) || 20_000
 function normSenderType(t) {
   return t === 'bot' || t === 'app' ? 'app' : t || ''
 }
-function withTimeout(promise, label) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      const ms = sdkTimeoutMs()
-      const t = setTimeout(() => reject(new Error(`飞书 ${label} 请求超过 ${ms / 1000} 秒未响应`)), ms)
-      t.unref?.()
-    }),
-  ])
+async function withTimeout(promise, label) {
+  let timer
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        const ms = sdkTimeoutMs()
+        timer = setTimeout(() => reject(new Error(`飞书 ${label} 请求超过 ${ms / 1000} 秒未响应`)), ms)
+      }),
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -713,31 +717,108 @@ export class FeishuTransport {
    * 发送消息。replyTo 有值就进话题（reply_in_thread），否则发到会话主聊天流。
    * 群里的所有输出都应该带 replyTo，否则卡片会散落在主群、和话题对不上。
    */
-  async _send(chatId, msgType, content, replyTo) {
-    if (replyTo) {
-      const res = await withTimeout(
-        this.client.im.v1.message.reply({
-          path: { message_id: replyTo },
-          data: { msg_type: msgType, content, reply_in_thread: true },
-        }),
-        'reply',
-      )
-      if (res?.code !== 0 && res?.code !== undefined) {
-        throw new Error(`发送消息失败 code=${res.code} msg=${res.msg}`)
-      }
-      return res?.data?.message_id
-    }
-    const res = await withTimeout(
-      this.client.im.v1.message.create({
-        params: { receive_id_type: 'chat_id' },
-        data: { receive_id: chatId, msg_type: msgType, content },
-      }),
-      'create',
-    )
-    if (res?.code !== 0 && res?.code !== undefined) {
-      throw new Error(`发送消息失败 code=${res.code} msg=${res.msg}`)
-    }
+  async _send(chatId, msgType, content, replyTo, { uuid, requireMessageId = false, attemptedAt } = {}) {
+    const send = () => replyTo
+      ? this.client.im.v1.message.reply({ path: { message_id: replyTo }, data: { msg_type: msgType, content, reply_in_thread: true, ...(uuid ? { uuid } : {}) } })
+      : this.client.im.v1.message.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: msgType, content, ...(uuid ? { uuid } : {}) } })
+    const res = await this._taskRequest(send, replyTo ? 'reply' : 'create', {
+      retry: Boolean(uuid), attemptedAt,
+      validate: (r) => !requireMessageId || (typeof r?.data?.message_id === 'string' && Boolean(r.data.message_id.trim())),
+    })
     return res?.data?.message_id
+  }
+
+  /** 请求次数有界；明确拒绝和交付结果不明分别传给持久化交付层。 */
+  async _taskRequest(request, label, { retry = true, attemptedAt, validate = () => true } = {}) {
+    let unknown = false
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const res = await withTimeout(request(), label)
+        if (res?.code !== 0 && res?.code !== undefined) {
+          throw Object.assign(new Error(`飞书 ${label} 失败 code=${res.code} msg=${res.msg || ''}`), { apiResponse: res })
+        }
+        if (!validate(res)) throw new Error(`飞书 ${label} 未返回有效消息 ID`)
+        return res
+      } catch (err) {
+        const res = err.apiResponse || err.response?.data
+        const code = res?.code
+        const rateLimited = RATE_LIMIT_CODES.has(Number(code))
+        const explicit = code !== undefined && Number(code) !== 0
+        unknown ||= !explicit
+        err.deliveryUnknown = unknown
+        err.sourceGone = !unknown && [230002, 230011, 230110, 231005].includes(Number(code))
+        err.permanent = explicit && !rateLimited
+        const wait = Number(err.response?.headers?.['retry-after'] ?? res?.retry_after ?? res?.data?.retry_after ?? 0.05 * (attempt + 1)) * 1000
+        if (!retry || attempt >= 2 || (explicit && !rateLimited) || wait > 30_000 ||
+          (unknown && attemptedAt && Date.now() + wait - attemptedAt >= 60 * 60_000)) throw err
+        await new Promise((r) => setTimeout(r, Math.max(0, wait)))
+      }
+    }
+  }
+
+  taskIdentity() {
+    return { ownerId: this.cfg.appId, memberId: this.memberId }
+  }
+
+  async setTaskStatus(messageId, status) {
+    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark' }[status]
+    if (!emoji) return null
+    const res = await this._taskRequest(() => this.client.im.v1.messageReaction.create({
+      path: { message_id: messageId }, data: { reaction_type: { emoji_type: emoji } },
+    }), 'reaction.create', { validate: (r) => typeof r?.data?.reaction_id === 'string' && Boolean(r.data.reaction_id.trim()) })
+    return res.data.reaction_id
+  }
+
+  async clearTaskStatus(messageId, reactionId) {
+    await this._taskRequest(() => this.client.im.v1.messageReaction.delete({ path: { message_id: messageId, reaction_id: reactionId } }), 'reaction.delete')
+  }
+
+  async findTaskStatus(messageId, status) {
+    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark' }[status]
+    let pageToken
+    // 获取本应用的表情，只取有界页数；页数耗尽时保留待清理记录。
+    for (let page = 0; page < 10; page++) {
+      const res = await this._taskRequest(() => this.client.im.v1.messageReaction.list({
+        path: { message_id: messageId }, params: { reaction_type: emoji, page_size: 50, ...(pageToken ? { page_token: pageToken } : {}) },
+      }), 'reaction.list')
+      const own = res?.data?.items?.find((x) => x.operator?.operator_type === 'app' && x.operator.operator_id === this.cfg.appId)
+      if (own?.reaction_id) return own.reaction_id
+      if (!res?.data || !Array.isArray(res.data.items)) throw new Error('飞书表情列表缺少数据')
+      if (!res.data.has_more) return null
+      pageToken = res.data.page_token
+      if (!pageToken) break
+    }
+    throw new Error('飞书表情列表超出读取范围')
+  }
+
+  /** 保守限制双重 JSON 序列化后的消息内容，给寻址与 uuid 留出空间。 */
+  splitText(text) {
+    return FeishuTransport.splitText(text)
+  }
+
+  static splitText(text) {
+    const limit = 140 * 1024
+    const overhead = Buffer.byteLength(JSON.stringify(JSON.stringify({ text: '' })))
+    const units = String(text).match(/<at\b[^>]*>[\s\S]*?<\/at>|[\s\S]/gu) || []
+    const cost = (s) => Buffer.byteLength(JSON.stringify(JSON.stringify({ text: s }))) - overhead
+    const parts = []
+    let pending = [], used = 0, boundary = 0
+    for (const unit of units) {
+      const size = cost(unit)
+      if (size > limit) throw new Error('单个 mention 标签超过消息大小限制')
+    while (used + size > limit) {
+        const cut = boundary || pending.length
+        parts.push(pending.slice(0, cut).join(''))
+        pending = pending.slice(cut)
+        used = pending.reduce((n, s) => n + cost(s), 0)
+        boundary = 0
+      }
+      pending.push(unit)
+      used += size
+      if (unit === '\n') boundary = pending.length
+    }
+    if (pending.length) parts.push(pending.join(''))
+    return parts.length ? parts : ['']
   }
 
   async sendCard(chatId, card, { replyTo = null } = {}) {
@@ -808,8 +889,8 @@ export class FeishuTransport {
     }
   }
 
-  async sendText(chatId, text, { replyTo = null } = {}) {
-    return this._send(chatId, 'text', JSON.stringify({ text }), replyTo)
+  async sendText(chatId, text, { replyTo = null, ...options } = {}) {
+    return this._send(chatId, 'text', JSON.stringify({ text }), replyTo, options)
   }
 
   _setWs(state, error = null) {

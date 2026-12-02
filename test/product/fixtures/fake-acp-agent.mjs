@@ -112,13 +112,13 @@ class FakeAgent {
   }
 
   async loadSession(params) {
-    log({ m: 'loadSession', sessionId: params.sessionId })
+    log({ m: 'loadSession', sessionId: params.sessionId, mcpServers: params.mcpServers })
     const s = await this.#restore(params, true)
     return { configOptions: this.#configOptions(s) }
   }
 
   async resumeSession(params) {
-    log({ m: 'resumeSession', sessionId: params.sessionId })
+    log({ m: 'resumeSession', sessionId: params.sessionId, mcpServers: params.mcpServers })
     const s = await this.#restore(params, false)
     return { configOptions: this.#configOptions(s) }
   }

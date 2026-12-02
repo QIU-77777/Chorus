@@ -7,6 +7,7 @@
  */
 import { createEventTranslator } from './events.js'
 import { modelRefOf } from './sessions.js'
+import { TOOL_KINDS } from '../daemon/member-schema.js'
 
 /** 权限卡片的三个决定 → ACP 选项种类，按优先顺序 */
 const DECISION_KINDS = {
@@ -19,9 +20,9 @@ export class AcpBackend {
   /**
    * @param {{driver:import('./driver.js').AgentDriver & {status():any}, sessions:import('./sessions.js').SessionIndex,
    *   defaultDirectory:string, registryId:string, label:string, getModel?:()=>string|null,
-   *   getPermissions?:()=>({askKinds:string[]}|null), host?:object, logger?:any}} o
+   *   getPermissions?:()=>({askKinds:string[]}|null), logger?:any}} o
    */
-  constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, host = null, logger = console }) {
+  constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, logger = console }) {
     this.driver = driver
     this.sessions = sessions
     this.defaultDirectory = defaultDirectory
@@ -29,7 +30,6 @@ export class AcpBackend {
     this.label = label
     this.getModel = getModel
     this.getPermissions = getPermissions
-    this.hostRef = host
     this.log = logger
     this.eventSink = null
     this.statusSink = null
@@ -68,11 +68,6 @@ export class AcpBackend {
       this.eventSink = null
       this.statusSink = null
     }
-  }
-
-  setHost(host) {
-    if (this.hostRef) Object.assign(this.hostRef, host)
-    else this.hostRef = host
   }
 
   async createSession({ title, directory, model } = {}) {
@@ -136,10 +131,11 @@ export class AcpBackend {
     this.sessions.appendMessage(sessionId, { role: 'user', text: opts.userText ?? body, senderName: opts.senderName || null })
     this.priorAcp.set(sessionId, entry.acpId)
     this.busy.add(sessionId)
-    this.acc.set(sessionId, { text: '', tools: [], lastMessageId: null })
+    this.acc.set(sessionId, { text: '', tools: [], lastMessageId: null, turnId: opts.turnId })
     this.driver
       .prompt({
         sessionKey: sessionId,
+        turnId: opts.turnId,
         text: body,
         cwd: entry.location?.directory || this.defaultDirectory,
         resume: Boolean(entry.acpId),
@@ -173,6 +169,7 @@ export class AcpBackend {
     const sid = ev.sessionId
     const d = ev.data || {}
     const acc = this.acc.get(sid)
+    if (ev.turnId && ev.turnId !== acc?.turnId) return
     switch (ev.type) {
       case 'session': {
         const prior = this.priorAcp.get(sid)
@@ -203,7 +200,7 @@ export class AcpBackend {
         // 没有「允许一次」选项（只给 allow_always）时不替用户做永久授权，仍然发卡片
         const pm = this.getPermissions?.()
         const once = (d.options || []).find((o) => o.kind === 'allow_once')
-        const kind = d.kind || 'other'
+        const kind = TOOL_KINDS.includes(d.kind) ? d.kind : 'other'
         if (!(pm?.askKinds || []).includes(kind) && once) {
           this.log.info?.(`权限请求按成员设置自动放行（${kind}）：${d.title || d.id}`)
           this.driver.answerPermission(d.id, once.optionId)

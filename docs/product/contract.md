@@ -534,11 +534,19 @@
     "root:om_xxx": { "key": "root:om_xxx", "chatId": "oc_xxx", "replyTo": "om_xxx|null",
                      "sessionId": "acp-1a2b3c4d", "directory": "/abs/path", "chatName": "可选", "updatedAt": 1700000000000 }
   },
-  "queue":    { "<绑定键>": [ { "qid", "text", "userId", "messageId", "chatId", "replyTo", "cardId", "at" } ] },  // 忙时排队的消息
-  "inflight": { "<桥接会话 id>": { "cardId", "chatId", "replyTo", "key", "startedAt" } },                     // 未收尾的执行卡片，重启时标为已中断
+  "queue":    { "<绑定键>": [ { "qid", "taskId", "text", "sender", "messageId", "chatId", "replyTo", "cardId", "at" } ] }, // 排队卡片与任务接收状态分别保存
+  "inflight": { "<桥接会话 id>": { "taskId", "messageId", "chatId", "replyTo", "key", "startedAt" } }, // 新任务不依赖 cardId；旧 cardId 记录仍可恢复
+  "deliveries": { "<taskId>": { "taskId", "ownerId", "memberId", "messageId", "chatId", "replyTo", "key", "phase", "reactionId", "getUnknown", "getCleared", "sourceGone", "reactionBlocked", "status", "startedAt", "endedAt", "meta", "pieces" } },
+  "acceptedMessages": [ { "messageId", "ownerId", "memberId" } ], // 最近 2000 条已接收源消息，避免重启后的事件重放
   "sessionSeq": { "day": "20260101", "n": 3 }
 }
 ```
+
+`deliveries.phase` 为 `queued`、`running`、`pending` 或 `cleanup`。`ownerId` 是协作空间的应用身份（飞书为 `app_id`），`memberId` 是本地智体 ID。换绑后不使用新身份操作旧记录。每个 `pieces` 条目含 `{text, uuid, attemptedAt?, messageId?, unknown?, blocked?, error?}`。终态正文、固定耗时与片段先原子写入 `state.json`，再执行外部请求；首次 `attemptedAt` 在请求之前保存，后续重试不刷新起点。
+
+全部片段取得非空消息 ID 后进入 `cleanup`，清除本智体的 Get 后才添加终态表情。交付失败或表情清理失败的记录独立保留，运行清理与后续队列继续执行。添加 Get 的结果不明且无法查询到自己的表情时，保留清理记录，不叠加终态表情。单个完整 mention 超出消息大小限制时，保留完整正文并停止该答复的自动交付，后续任务继续执行。表情权限不足等永久错误停止自动重试；源消息撤回后停止表情请求。回复目标明确不可用且此前没有结果不明请求时，可以回到同一群聊。
+
+飞书 `uuid` 长度不超过 50，去重窗口为首次请求起的一小时。超时、连接中断与成功响应缺少消息 ID 属于结果不明。窗口内重试沿用原 `uuid`；达到一小时后，结果不明片段停止自动重发，后续片段暂停，正文与记录保留。接口明确拒绝与结果不明分别记录。重启时，运行中的任务转换为一次幂等中止交付；待交付任务只恢复未确认的片段；已交付任务只恢复表情清理，不重新执行 ACP。旧 `cardId` inflight 继续按中止卡片收尾。
 
 `members/<id>/sessions/`：
 
@@ -553,14 +561,14 @@
 #### 6.1.2 其他约定
 
 - `AgentDriver.start(member, {env, redactions?})`：`redactions` 可选，来自 `IdentityEnv.buildEnv`，用于从智能体 stderr 日志里抹掉明文；另外名字含 TOKEN / SECRET / PASSWORD / PRIVATE / API_KEY 的环境变量值也会被抹掉。
-- `AgentDriver.prompt` 额外接受 `acpSessionId`、`model`、`onBusy`，resolve 值额外带 `acpSessionId`、`resumed`。`login` 的 `onInteraction` 额外带 `command`（终端类登录要用户在终端运行的整行命令）。
+- `AgentDriver.prompt` 额外接受 `acpSessionId`、`model`、`onBusy`、`turnId`，resolve 值额外带 `acpSessionId`、`resumed`。`turnId` 由普通任务身份生成，随驱动和桥接事件传递；旧回合的事件不能更改新回合。`login` 的 `onInteraction` 额外带 `command`（终端类登录要用户在终端运行的整行命令）。
 - 智能体进程意外退出：进行中的回合以 `error` 事件收尾，`events` 触发 `'exit'`；下一次 `prompt` 自动重启进程并恢复会话。智体状态不因此变为 `error`（只有 `start` 失败才会）。
 - 登录 flow（kind `agent.login`）的 `data`：`{message?:string, url?:string, code?:string, command?:string}`，`awaiting_user` 状态下前端把 `command` 显示成可复制的终端命令，flow 每 4 秒自动检测登录是否完成，10 分钟超时（`login_timeout`）。
 - SSE `agents.updated` 除逐个智能体的 `{registryId, state}` 外，整轮扫描结束时再发一条 `{registryId:'*', state:'scanned', scanId}`。
-- 宿主工具（`send_message`、`list_chats`、`ask_human`）经 ACP `session/new` 的 `mcpServers` 注入：智能体声明支持 http 类 MCP 时给 http 条目，否则给 stdio 条目（`node src/agent/host-mcp-stdio.js`，转发到守护进程内仅监听 127.0.0.1 的服务，路径带每次启动随机的令牌）。环境变量 `OCB_AGENT_HOST_TOOLS=0` 关闭。
+- 智体主动协作使用已安装的飞书 CLI，以本智体的应用身份发送消息、mention 同伴和读取历史；群内协作请求需要 mention 接收者，话题回复使用原话题中的消息 ID。桥接负责 Get/DONE、最终文本答复、队列、权限与交付恢复。ACP `session/new`、`session/load`、`session/resume` 的标准 `mcpServers` 字段传空数组；本地 agent 自己的 MCP 配置与通用协议能力保持不变。
 - `HubHandlers.onMessage(msg)` 可选字段：`chatName`（群名，记入绑定供会话列表展示）、`senderName`（发言人显示名，写入消息历史）。
 - Bridge（`src/handler.js`）不再做任何放行判定：消息闸门（白名单、@ 判定、智体间可见）与卡片回调的点击者校验（`allowFrom`，缺省 `[ownerOpenId]`）都在协作空间（FeishuHub）完成，到达 handler 的消息与回调都已放行。Bridge 只读标准化消息的 `sender`、`mentionedMe`、`workspace`、`memberId`、`chatName`、`isGroup`，出站只依赖 `WorkspaceTransport`（§6.3）：`sendCard` / `patchCard` / `sendText` / `nameOf` / `label` / `cards`；卡片构造器经 `transport.cards` 取得，handler 不 import `src/cards.js`，源码里不出现 open_id、飞书卡片 JSON 等协作空间私有概念（`test/product/handler-boundary.test.mjs` 检查）。`sendCard` / `sendText` 返回消息 id 字符串。
-- `member.permissions`（§3.2）由 `AcpBackend` 在每次 `permission_request` 到达时现读：`mode:'auto'` 且类别在放行清单内时直接回答「允许一次」，否则走权限卡片。
+- `member.permissions.askKinds`（§3.2）由 `AcpBackend` 在每次 `permission_request` 到达时现读。默认空数组；未勾选类别且存在 `allow_once` 时自动允许一次；被勾选的类别与缺少允许一次选项的请求继续发送审批卡片。ACP ToolKind 保持英文名称。
 
 ### 6.2 IdentityEnv（T2）
 
@@ -572,6 +580,8 @@
 | `prepareSandbox(member)` → `{home, created}` | 幂等地建立沙盒目录、lark-cli 配置、白名单符号链接 |
 | `describe(member)` → object | 供 `GET /api/members/:id/identity`：`{home, env:[{key, source:'feishu'|'github'|'tool:<name>'|'sandbox'|'passthrough', secret:boolean}], passthrough:[{path}], github:{mode, botLogin}}`，只含变量名与路径，不含值 |
 | `secrets.get/set/delete(ref)` | 薄封装 `platform.secrets` |
+
+CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`。可用的自定义 CLI 所在目录优先于 `<OCB_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。
 
 约束：`buildEnv` 对任一密钥读取失败时抛出带 `code`（如 `secret_missing`）的错误，由 supervisor 记入状态；不得静默降级为守护进程自身环境。
 
@@ -592,6 +602,10 @@
 **标准化消息。** `handlers.onMessage(msg)` 的 `msg` 在契约原字段（`chatId key rootId threadId isGroup userId isBot origin oncePrefix topicContext layout text cmdText messageId chatType`）之外增加：`memberId`、`workspace:'feishu'`、`sender:{id,name,isBot}`、`mentionedMe`、`chatName`。`userId`、`isBot`、`chatType` 作为兼容字段保留给飞书层自己的测试，handler 只读 `sender`、`mentionedMe`、`isGroup`、`chatName`。`cmdText` 先在原文里剥掉开头的 @ 占位符再还原名字，智体名带空格（如「Alice Bot」）时命令识别也正确。`handlers.onCardAction({memberId, chatId, userId, action, messageId})`，返回值是卡片回调响应（`{toast}`）；点击者的放行校验在 hub 内完成（`gateAction`），不通过时直接回「无权限」，不进入 handler。
 
 **WorkspaceTransport**（`hub.transport(id)`）：`sendCard(chatId, card, {replyTo})`、`patchCard(cardId, card)`、`sendText(chatId, text, {replyTo})`、`fetchRecent({chatId, threadId, limit})`（话题近况，标准化条目）、`listChats()`、`listChatMembers(chatId)`（返回 `{users, bots}`）、`listExternalBots()`、`nameOf(personId)`、`workspace`，以及 **`cards`**：卡片构造器集合（`runCard textCard sessionsCard loginCard permissionCard queuedCard… helpCard statusCard`，即 `src/cards.js` 的导出）。handler 通过 `transport.cards.xxx(...)` 取卡片，不直接 `import src/cards.js`；自建协作空间提供自己的同名构造器。`sendCard` 返回的卡片 id 交给 `patchCard`。`patchCard` 对同一张卡片按最小间隔（1 秒）合并：间隔内到达的更新只发最新一份，所有等待者在它发出后一起返回，终态卡片不会被中间帧覆盖或丢弃；飞书限频错误自动退避重试。handler 自己的刷新节流可保留，二者叠加无副作用。
+
+普通任务通过 `taskIdentity()`、`setTaskStatus(messageId, status)`、`clearTaskStatus(messageId, reactionId)`、`findTaskStatus(messageId, status)` 与 `splitText(text)` 交付。任务状态采用通用的 `accepted`、`done`、`failed`；飞书适配器分别映射为 `Get`、`DONE`、`CrossMark`，只查询和删除本应用的表情。普通任务接收后不发送执行卡片，不直播过程。`RunState.text` 保留完整叙述；最终答复使用单独的 `finalText`，通过助手消息 ID 或实际 ACP 工具边界选择最后一个答复段，工具、推理与执行前叙述不进入答复。步数仍采用 `RunState.steps`，不以工具数量推算。最终答复为 `msg_type:text`，沿用会话与话题位置，不自动 mention 原发言人；长文本按 UTF-8 和 JSON 序列化大小分片，保护 Unicode 字符与完整 mention，最后一条附目录、模型、固定耗时与步数。普通答复进入 TopicLog 与历史补读路径；只有主动 mention 才触发任务。权限、会话、登录和队列按钮继续使用交互卡片。
+
+`sendText(chatId, text, {replyTo, uuid?, requireMessageId?, attemptedAt?})` 扩展现有调用。普通任务使用稳定的每片段 `uuid`，并设置 `requireMessageId:true`；缺少非空消息 ID 不能确认交付。每个消息与表情请求有明确超时，最多尝试三次；限频采用服务端退避信息，超过有界等待预算时保留记录。协作空间错误通过 `deliveryUnknown`、`permanent`、`sourceGone` 标记交付结果与恢复边界。`im:message` 已覆盖表情读写，不增加事件订阅或身份权限模型。
 
 **闸门规则**（hub 内，每条消息现读 `ctx.members.get(id)`，热生效）：
 1. 群消息必须 @ 的是本智体（按 `botOpenId` 精确比对）；私聊不需要 @。

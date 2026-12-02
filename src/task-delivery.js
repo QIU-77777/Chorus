@@ -1,0 +1,195 @@
+import { randomUUID, createHash } from 'node:crypto'
+
+const DEDUP_MS = 60 * 60_000
+
+/** 通用任务交付：记录与副作用按顺序执行，失败记录与会话忙闲状态独立。 */
+export class TaskDelivery {
+  constructor(store, transport, logger) {
+    this.store = store
+    this.t = transport
+    this.log = logger
+    this.active = new Map()
+  }
+
+  owns(record) {
+    const current = this.t.taskIdentity?.() || {}
+    return record.ownerId === current.ownerId && record.memberId === current.memberId
+  }
+
+  seen(messageId) {
+    if (!messageId) return false
+    return [...(this.store.data.acceptedMessages || []), ...Object.values(this.store.data.deliveries || {})]
+      .some((x) => x.messageId === messageId && this.owns(x))
+  }
+
+  async accept(msg, ctx, phase = 'running', onAccepted = null) {
+    let record = msg.taskId && this.store.data.deliveries?.[msg.taskId]
+    if (record) return record
+    record = { taskId: randomUUID(), ...this.t.taskIdentity?.(), messageId: msg.messageId,
+      chatId: ctx.chatId, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now() }
+    if (record.messageId) {
+      const accepted = this.store.data.acceptedMessages || (this.store.data.acceptedMessages = [])
+      accepted.push({ messageId: record.messageId, ownerId: record.ownerId, memberId: record.memberId })
+      if (accepted.length > 2000) accepted.splice(0, accepted.length - 2000)
+    }
+    // 入队内容与接收记录一起原子保存，表情请求开始前原消息已经可以恢复。
+    onAccepted?.(record)
+    this.store.saveDelivery(record)
+    if (record.messageId && this.t.setTaskStatus) {
+      record.getAttempted = true
+      record.getUnknown = true
+      this.store.saveDelivery(record)
+      try {
+        record.reactionId = await this.t.setTaskStatus(record.messageId, 'accepted')
+        record.getUnknown = false
+      } catch (err) {
+        record.sourceGone = Boolean(err.sourceGone)
+        // 不明结果需要通过本身份的表情列表恢复，不能假定 Get 未添加。
+        record.getUnknown = err.deliveryUnknown !== false
+        record.reactionError = err.message
+        this.log.warn?.(`任务接收状态失败 ${record.taskId}: ${err.message}`)
+      }
+      this.store.saveDelivery(record)
+    }
+    return record
+  }
+
+  finish(record, state, meta) {
+    if (record.phase === 'pending' || record.phase === 'cleanup') return
+    const endedAt = state.endedAt || Date.now()
+    const elapsed = Number.isFinite(state.startedAt) ? `${Math.max(0, (endedAt - state.startedAt) / 1000).toFixed(1)}s` : '未知'
+    const footer = `目录：${meta.directory || '未知'} · 模型：${meta.model || '未知'} · 耗时：${elapsed} · 步数：${Number.isFinite(state.steps) ? state.steps : '未知'}`
+    const body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
+      : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
+      : '执行已中止。'
+    const full = `${body}\n\n${footer}`
+    let texts
+    try {
+      texts = this.t.splitText?.(full) || [full]
+    } catch (err) {
+      texts = [full]
+      record.deliveryError = err.message
+      this.log.warn?.(`任务答复分片失败 ${record.taskId}: ${err.message}`)
+    }
+    record.endedAt = endedAt
+    record.status = state.status
+    record.phase = 'pending'
+    record.pieces = texts.map((text, index) => ({ text, uuid: createHash('sha256').update(`${record.ownerId}:${record.memberId}:${record.taskId}:${index}`).digest('hex').slice(0, 40), ...(record.deliveryError ? { blocked: true, error: record.deliveryError } : {}) }))
+    this.store.saveDelivery(record)
+  }
+
+  deliver(record) {
+    if (!this.owns(record)) {
+      this.log.warn?.(`任务身份已改变，保留原身份交付记录 ${record.taskId}`)
+      return Promise.resolve()
+    }
+    if (this.active.has(record.taskId)) return this.active.get(record.taskId)
+    const promise = this._deliver(record).catch((err) => {
+      this.log.warn?.(`任务交付失败 ${record.taskId}: ${err.message}`)
+    }).finally(() => this.active.delete(record.taskId))
+    this.active.set(record.taskId, promise)
+    return promise
+  }
+
+  async _deliver(record) {
+    if (record.phase === 'pending') {
+      for (const piece of record.pieces || []) {
+        if (!this.owns(record)) return
+        if (piece.messageId) continue
+        if (piece.blocked || (piece.attemptedAt && piece.unknown !== false && Date.now() - piece.attemptedAt >= DEDUP_MS)) {
+          this.log.warn?.(`任务交付暂停 ${record.taskId}: ${piece.blocked ? (piece.error || '接口明确拒绝') : '结果不明且已超过去重窗口'}`)
+          return
+        }
+        // 首次请求起点永不刷新。请求尚在进行时也视为结果不明。
+        const priorUnknown = Boolean(piece.attemptedAt && piece.unknown !== false)
+        piece.attemptedAt ??= Date.now()
+        piece.unknown = true
+        this.store.saveDelivery(record)
+        try {
+          const messageId = await this.t.sendText(record.chatId, piece.text, {
+            replyTo: record.fallback ? null : record.replyTo, uuid: piece.uuid,
+            requireMessageId: true, attemptedAt: piece.attemptedAt,
+          })
+          if (typeof messageId !== 'string' || !messageId.trim()) throw new Error('消息发送未返回有效消息 ID')
+          piece.messageId = messageId
+          piece.unknown = false
+        } catch (err) {
+          // 先前不明请求可能成功，即使本次明确拒绝也不能消除原来的不明结果。
+          piece.unknown = priorUnknown || err.deliveryUnknown !== false
+          piece.error = err.message
+          piece.blocked = Boolean(err.permanent && !piece.unknown)
+          if (err.sourceGone && !piece.unknown && record.replyTo && !record.fallback) {
+            record.fallback = true
+            piece.blocked = false
+            this.store.saveDelivery(record)
+            return this._deliver(record)
+          }
+          this.store.saveDelivery(record)
+          this.log.warn?.(`任务交付失败 ${record.taskId}: ${err.message}`)
+          return
+        }
+        this.store.saveDelivery(record)
+      }
+      record.phase = 'cleanup'
+      this.store.saveDelivery(record)
+    }
+    if (record.phase !== 'cleanup') return
+    await this.cleanup(record)
+  }
+
+  async cancel(record) {
+    if (!record || !this.owns(record)) return
+    record.status = 'aborted'
+    record.phase = 'cleanup'
+    this.store.saveDelivery(record)
+    await this.deliver(record)
+  }
+
+  async cleanup(record) {
+    if (!this.owns(record) || record.reactionBlocked) return
+    if (record.messageId && !record.sourceGone) {
+      try {
+        if (!record.getCleared) {
+          // 添加请求结果不明时，查询本应用的 Get；已知 ID 直接删除。
+          const id = record.reactionId || (record.getUnknown && await this.t.findTaskStatus?.(record.messageId, 'accepted'))
+          if (record.getUnknown && !id) {
+            this.log.warn?.(`任务接收表情结果仍不明，保留清理记录 ${record.taskId}`)
+            return
+          }
+          if (id) await this.t.clearTaskStatus?.(record.messageId, id)
+          record.getCleared = true
+          this.store.saveDelivery(record)
+        }
+        if (!this.owns(record)) return
+        if (record.status === 'done' || record.status === 'failed') {
+          await this.t.setTaskStatus?.(record.messageId, record.status)
+        }
+      } catch (err) {
+        record.sourceGone = Boolean(err.sourceGone)
+        record.reactionBlocked = Boolean(err.permanent && !err.sourceGone)
+        record.reactionError = err.message
+        this.store.saveDelivery(record)
+        this.log.warn?.(`任务表情清理失败 ${record.taskId}: ${err.message}`)
+        if (!record.sourceGone) return
+      }
+    }
+    this.store.clearDelivery(record.taskId)
+  }
+
+  async reconcile() {
+    const queued = new Set(Object.values(this.store.data.queue || {}).flat().map((x) => x.taskId))
+    for (const record of Object.values(this.store.data.deliveries || {})) {
+      if (!this.owns(record)) continue
+      if (record.phase === 'queued' && queued.has(record.taskId)) continue
+      if (record.phase === 'running') {
+        // 活跃进程的检查不改变正在执行的任务；启动恢复由 Bridge 传入运行集合。
+        if (this.live?.(record.taskId)) continue
+        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '', steps: null }, record.meta || {})
+      } else if (record.phase === 'queued') {
+        await this.cancel(record)
+        continue
+      }
+      await this.deliver(record)
+    }
+  }
+}

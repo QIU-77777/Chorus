@@ -23,6 +23,9 @@ export async function startFeishuMock(over = {}) {
     threadMessages: [],
     messageSenders: {},
     patchFailOnce: 0,
+    failures: {},
+    reactions: [],
+    sentByUuid: {},
     ...over,
   }
   const log = []
@@ -41,6 +44,7 @@ export async function startFeishuMock(over = {}) {
     }
     const rec = { method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, auth }
     log.push(rec)
+    state.onRequest?.(rec)
     const send = (obj, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(obj))
@@ -79,12 +83,44 @@ export async function startFeishuMock(over = {}) {
         return send(state.registration.result)
       }
     }
-    // IM
-    if (url.pathname === '/open-apis/im/v1/messages' && req.method === 'POST') {
-      return send({ code: 0, data: { message_id: `om_${++msgSeq}` } })
+    // IM：仅网络协议使用替身，交付与状态规则由真实业务类执行。
+    const op = url.pathname.endsWith('/reactions') ? (req.method === 'POST' ? 'reactionAdd' : 'reactionList')
+      : /\/reactions\//.test(url.pathname) ? 'reactionDelete'
+      : /\/reply$/.test(url.pathname) ? 'reply'
+      : url.pathname === '/open-apis/im/v1/messages' && req.method === 'POST' ? 'send' : null
+    const failure = state.failures[op]?.shift()
+    if (failure) {
+      if (failure.delay) await new Promise((r) => setTimeout(r, failure.delay))
+      return send(failure.response || { code: 99991672, msg: 'no permission' }, failure.status || 200)
     }
+    const sent = () => {
+      const key = body?.uuid && `${appOfToken()}:${body.uuid}`
+      const message_id = (key && state.sentByUuid[key]) || `om_${++msgSeq}`
+      if (key) state.sentByUuid[key] = message_id
+      return send({ code: 0, data: { message_id } })
+    }
+    if (url.pathname === '/open-apis/im/v1/messages' && req.method === 'POST') return sent()
     let m
-    if ((m = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/reply$/.exec(url.pathname))) return send({ code: 0, data: { message_id: `om_${++msgSeq}` } })
+    if ((m = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/reactions(?:\/([^/]+))?$/.exec(url.pathname))) {
+      const owner = appOfToken()
+      if (req.method === 'POST') {
+        let reaction = state.reactions.find((x) => x.message_id === m[1] && x.operator.operator_id === owner && x.reaction_type.emoji_type === body.reaction_type.emoji_type)
+        if (!reaction) {
+          reaction = { message_id: m[1], reaction_id: `r_${++msgSeq}`, operator: { operator_id: owner, operator_type: 'app' }, reaction_type: body.reaction_type }
+          state.reactions.push(reaction)
+        }
+        return send({ code: 0, data: reaction })
+      }
+      if (req.method === 'DELETE') {
+        state.reactions = state.reactions.filter((x) => !(x.reaction_id === m[2] && x.operator.operator_id === owner))
+        return send({ code: 0, data: { reaction_id: m[2] } })
+      }
+      if (Number(url.searchParams.get('page_size') || 20) > 50) {
+        return send({ code: 99992402, msg: 'field validation failed: page_size must not exceed 50' })
+      }
+      return send({ code: 0, data: { items: state.reactions.filter((x) => x.message_id === m[1] && (!url.searchParams.get('reaction_type') || x.reaction_type.emoji_type === url.searchParams.get('reaction_type'))), has_more: false } })
+    }
+    if ((m = /^\/open-apis\/im\/v1\/messages\/([^/]+)\/reply$/.exec(url.pathname))) return sent()
     if ((m = /^\/open-apis\/im\/v1\/messages\/([^/]+)$/.exec(url.pathname))) {
       if (req.method === 'PATCH') {
         if (state.patchFailOnce > 0) {

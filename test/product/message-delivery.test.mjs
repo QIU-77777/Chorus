@@ -1,0 +1,474 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Bridge } from '../../src/handler.js'
+import { Store } from '../../src/store.js'
+import { FeishuTransport } from '../../src/feishu.js'
+import { createEventTranslator } from '../../src/agent/events.js'
+import * as cards from '../../src/cards.js'
+import { startFeishuMock, groupMsg } from './feishu-mock.mjs'
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+async function env(t, { appId = 'cli_a1', mock: shared, storePath } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'ocb-delivery-'))
+  const mock = shared || await startFeishuMock()
+  const store = new Store(storePath || join(dir, 'state.json'))
+  const config = { feishu: { appId, appSecret: mock.state.apps[appId], botOpenId: appId === 'cli_a1' ? 'ou_bot_a' : 'ou_bot_b', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true } }
+  const prompts = []
+  const backend = { health: async () => ({ ok: true }), location: async () => ({ directory: '/tmp' }), subscribe: () => () => {}, createSession: async () => ({ id: `s${prompts.length}`, location: { directory: '/tmp' } }), getSession: async (id) => ({ id, location: { directory: '/tmp' } }), prompt: async (...args) => { prompts.push(args) }, interrupt: async () => true }
+  let bridge
+  const transport = new FeishuTransport(config, { client: mock.deps.clientFactory({ appId, appSecret: config.feishu.appSecret }), onMessage: (msg) => bridge.onMessage(msg), onCardAction: () => {}, memberId: appId, logger: { info() {}, warn() {}, error() {} } })
+  transport.cards = cards
+  bridge = new Bridge({ store, config, oc: backend, transport, logger: { info() {}, warn() {}, error() {} } })
+  const translate = createEventTranslator()
+  const emit = (type, data = {}, sid = [...bridge.runs.keys()].at(-1)) => {
+    for (const event of translate({ type, sessionId: sid, data })) bridge.onEvent(event)
+  }
+  const query = (id = 'q1', extra = {}) => bridge.onMessage({ text: '处理任务', messageId: id, chatId: 'oc_1', isGroup: true, sender: { id: 'ou_u1' }, ...extra })
+  const settle = async () => {
+    await Promise.all([...bridge.runs.values()].map((r) => r.deliveryPromise))
+  }
+  t.after(async () => { bridge.stop(); store.close(); if (!shared) await mock.close(); rmSync(dir, { recursive: true, force: true }) })
+  return { dir, mock, store, config, prompts, backend, transport, bridge, emit, query, settle }
+}
+const replies = (h) => h.mock.log.filter((x) => x.method === 'POST' && (x.path.endsWith('/reply') || x.path === '/open-apis/im/v1/messages'))
+const additions = (h) => h.mock.log.filter((x) => x.method === 'POST' && x.path.endsWith('/reactions'))
+
+test('M01 M02 M03 M04 M10 M16: accepted source, silent execution, final segment, ordered terminal, late events', async (t) => {
+  const h = await env(t)
+  await h.query('q1', { rootId: 'root' })
+  await h.query('q1', { rootId: 'root' })
+  assert.equal(replies(h).length, 0)
+  assert.equal(additions(h).length, 1)
+  assert.equal(additions(h)[0]?.path, '/open-apis/im/v1/messages/q1/reactions')
+  assert.equal(additions(h)[0]?.body.reaction_type.emoji_type, 'Get')
+  h.emit('turn_started')
+  h.emit('text', { messageId: 'assistant-1', delta: '先检查文件。' })
+  h.emit('thought', { delta: '推理' })
+  h.emit('tool_call', { id: 'tool1', kind: 'read', status: 'in_progress' })
+  h.emit('tool_update', { id: 'tool1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '工具结果' } }] })
+  h.emit('text', { messageId: 'assistant-2', delta: '最终\n```js\nconst a = 1\n```\nhttps://example.com' })
+  h.emit('model', { model: 'real-model' })
+  h.emit('usage', { tokens: { input: 10, output: 20 } })
+  await sleep(10)
+  assert.equal(replies(h).length, 0)
+  h.emit('done', { stopReason: 'end_turn' })
+  h.emit('done', { stopReason: 'end_turn' })
+  h.emit('text', { delta: '迟到内容' })
+  await Promise.all([h.bridge.flushRun('s0'), h.bridge.flushRun('s0')])
+  await h.settle()
+  const sent = replies(h)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].body.msg_type, 'text')
+  assert.equal(sent[0].path, '/open-apis/im/v1/messages/root/reply')
+  const text = JSON.parse(sent[0].body.content).text
+  assert.match(text, /^最终\n```js\nconst a = 1\n```\nhttps:\/\/example.com\n\n目录：\/tmp · 模型：real-model · 耗时：\d+(\.\d+)?s · 步数：2$/)
+  assert.doesNotMatch(text, /先检查|工具结果|推理|迟到|<at/)
+  const del = h.mock.log.findIndex((x) => x.method === 'DELETE' && x.path.includes('/q1/reactions/'))
+  const done = h.mock.log.findIndex((x) => x.body?.reaction_type?.emoji_type === 'DONE')
+  assert.ok(del > h.mock.log.indexOf(sent[0]) && done > del)
+  assert.equal(h.store.inflightList().length, 0)
+})
+
+test('M05: failed, interrupted and tool-level failure have separate terminal effects', async (t) => {
+  for (const [type, data, emoji] of [['error', { message: '执行错误' }, 'CrossMark'], ['done', { stopReason: 'cancelled' }, null], ['done', { stopReason: 'end_turn' }, 'DONE']]) {
+    const h = await env(t)
+    await h.query()
+    h.emit('tool_call', { id: 't', status: 'failed', kind: 'read' })
+    assert.equal(h.bridge.runs.get('s0').state.status, 'running')
+    h.emit('text', { delta: '已处理' })
+    h.emit(type, data)
+    await h.settle()
+    assert.equal(replies(h).length, 1)
+    assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), emoji ? ['Get', emoji] : ['Get'])
+  }
+})
+
+test('M06: two applications independently own reactions on one query', async (t) => {
+  const a = await env(t)
+  const b = await env(t, { appId: 'cli_b2', mock: a.mock })
+  await a.query(); await b.query()
+  a.emit('done', { stopReason: 'end_turn' }); await a.settle()
+  assert.ok(a.mock.state.reactions.some((x) => x.operator.operator_id === 'cli_b2' && x.reaction_type.emoji_type === 'Get'))
+  b.emit('done', { stopReason: 'end_turn' }); await b.settle()
+  assert.equal(a.mock.state.reactions.filter((x) => x.reaction_type.emoji_type === 'DONE').length, 2)
+})
+
+test('M07: unmentioned peer text enters context and only a later mention executes', async (t) => {
+  const h = await env(t)
+  await h.transport.handleImMessage(groupMsg({ id: 'peer', from: 'ou_bot_b', senderType: 'app', text: '同伴最终答复' }))
+  assert.equal(h.prompts.length, 0)
+  assert.equal(additions(h).length, 0)
+  await h.transport.handleImMessage(groupMsg({ id: 'q', text: '继续', mentions: [{ openId: 'ou_bot_a', name: 'A' }] }))
+  assert.equal(h.prompts.length, 1)
+  assert.match(h.prompts[0][1], /同伴最终答复/)
+})
+
+test('M08: permission requests retain approval cards, terminal output is text', async (t) => {
+  const h = await env(t); await h.query()
+  h.bridge.onEvent({ type: 'session.permission.asked', data: { sessionID: 's0', request: { id: 'p', kinds: ['allow_once'], action: 'read' } } })
+  await sleep(30)
+  assert.equal(replies(h)[0].body.msg_type, 'interactive')
+  h.emit('text', { delta: '批准后完成' }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.equal(replies(h).at(-1).body.msg_type, 'text')
+})
+
+test('M09: queue acceptance, dequeue and cancel preserve their own source status', async (t) => {
+  const h = await env(t); await h.query('first')
+  await h.query('queued', { rootId: 'first' })
+  assert.equal(h.store.queueLength('root:first'), 1)
+  assert.equal(additions(h).filter((x) => x.path.includes('/queued/')).length, 1)
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  await h.bridge.drainQueue('root:first')
+  assert.equal(h.prompts.length, 2)
+  assert.equal(additions(h).filter((x) => x.path.includes('/queued/')).length, 1)
+  await h.query('cancel', { rootId: 'first' })
+  await h.bridge.onCardAction({ chatId: 'oc_1', sender: { id: 'ou_u1' }, action: { a: 'drop', k: 'root:first', q: 'cancel' } })
+  assert.equal(h.store.queueLength('root:first'), 0)
+  assert.ok(!h.mock.state.reactions.some((x) => x.message_id === 'cancel' && x.reaction_type.emoji_type === 'Get'))
+})
+
+test('M11: Get deletion failure retains cleanup without stacking DONE and permits next task', async (t) => {
+  const h = await env(t); await h.query()
+  h.mock.state.failures.reactionDelete = [{ response: { code: 99991672 } }]
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.equal(replies(h).length, 1)
+  assert.equal(additions(h).filter((x) => x.body.reaction_type.emoji_type === 'DONE').length, 0)
+  assert.ok(Object.values(h.store.data.deliveries || {}).some((x) => x.phase === 'cleanup'))
+  await h.query('next', { rootId: 'q1' }); assert.equal(h.prompts.length, 2)
+})
+
+test('M12 M14: missing message ID retains pending delivery; restart reuses uuid without ACP rerun', async (t) => {
+  const h = await env(t); await h.query()
+  h.mock.state.failures.reply = Array.from({ length: 3 }, () => ({ response: { code: 0, data: {} } }))
+  h.emit('text', { delta: '待交付' }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.equal(additions(h).filter((x) => x.body.reaction_type.emoji_type === 'DONE').length, 0)
+  assert.ok(Object.values(h.store.data.deliveries || {}).some((x) => x.phase === 'pending'))
+  const uuids = replies(h).map((x) => x.body.uuid)
+  assert.ok(uuids[0]); assert.equal(new Set(uuids).size, 1)
+  h.store.close(); h.bridge.stop()
+  const r = await env(t, { mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight()
+  assert.equal(r.prompts.length, 0)
+  assert.equal(replies(h).at(-1).body.uuid, uuids[0])
+  assert.equal(additions(h).at(-1).body.reaction_type.emoji_type, 'DONE')
+})
+
+test('M13: serialized-size splitting preserves Unicode and active mention, footer only last', async (t) => {
+  const h = await env(t); await h.query()
+  const text = ('中文😀\\"\n'.repeat(26000)) + '<at user_id="ou_bot_b">同伴</at>' + '尾部'
+  h.emit('text', { delta: text }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  const sent = replies(h)
+  assert.ok(sent.length > 1)
+  assert.equal(new Set(sent.map((x) => x.body.uuid)).size, sent.length)
+  const parts = sent.map((x) => JSON.parse(x.body.content).text)
+  assert.equal(parts.join('').split('\n\n目录：')[0], text)
+  assert.ok(sent.every((x) => Buffer.byteLength(JSON.stringify(x.body)) <= 150 * 1024))
+  assert.equal(parts.filter((x) => x.includes('目录：')).length, 1)
+  assert.ok(parts.some((x) => x.includes('<at user_id="ou_bot_b">同伴</at>')))
+  assert.ok(parts.every((x) => !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(x)))
+})
+
+test('M14: restart running aborts once, delivered cleanup never resends', async (t) => {
+  const h = await env(t); await h.query()
+  h.store.close(); h.bridge.stop()
+  const r = await env(t, { mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight(); await r.bridge.reconcileInflight()
+  assert.equal(r.prompts.length, 0)
+  assert.equal(replies(h).length, 1)
+  assert.match(JSON.parse(replies(h)[0].body.content).text, /中断|中止/)
+  assert.ok(!h.mock.state.reactions.some((x) => x.reaction_type.emoji_type === 'Get' || x.reaction_type.emoji_type === 'DONE'))
+})
+
+test('M15: legacy inflight closes; identity rebinding never operates old records', async (t) => {
+  const h = await env(t); await h.query()
+  h.store.setInflight('legacy', { cardId: 'old-card', chatId: 'oc_1' }); h.store.flush()
+  h.store.close(); h.bridge.stop()
+  const before = h.mock.log.length
+  const r = await env(t, { appId: 'cli_b2', mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight()
+  assert.ok(!h.mock.log.slice(before).some((x) => x.path.includes('/q1/reactions') || x.path.endsWith('/q1/reply')))
+  assert.ok(h.mock.log.slice(before).some((x) => x.method === 'PATCH' && x.path.endsWith('/old-card')))
+})
+
+test('M12: first attempt is durable; uncertain expiry pauses following pieces without extending window', async (t) => {
+  const h = await env(t); await h.query()
+  const observed = []
+  h.mock.state.onRequest = (rec) => {
+    if (rec.path.endsWith('/reply')) {
+      const disk = JSON.parse(readFileSync(h.store.path, 'utf8'))
+      observed.push(Object.values(disk.deliveries || {})[0]?.pieces[0]?.attemptedAt)
+    }
+  }
+  h.mock.state.failures.reply = Array.from({ length: 3 }, () => ({ response: { code: 0, data: {} } }))
+  h.emit('text', { delta: '长答复'.repeat(60000) }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.ok(observed[0] > 0)
+  assert.equal(new Set(observed).size, 1)
+  const record = Object.values(h.store.data.deliveries || {})[0]
+  assert.ok(record.pieces.length > 1)
+  const firstAttempt = record.pieces[0].attemptedAt
+  let now = firstAttempt + 1000
+  t.mock.method(Date, 'now', () => now)
+  h.mock.state.failures.reply = Array.from({ length: 3 }, () => ({ response: { code: 0, data: {} } }))
+  await h.bridge.reconcileInflight()
+  assert.equal(record.pieces[0].attemptedAt, firstAttempt)
+  assert.equal(new Set(observed).size, 1)
+  now = firstAttempt + 60 * 60_000
+  const before = replies(h).length
+  await h.bridge.reconcileInflight()
+  assert.equal(replies(h).length, before)
+  assert.ok(record.pieces.every((x) => !x.messageId))
+  await h.query('independent', { rootId: 'q1' })
+  assert.equal(h.prompts.length, 2)
+})
+
+test('M11: reaction rate limiting, timeout, permanent errors and withdrawn reply have bounded effects', async (t) => {
+  const h = await env(t)
+  h.mock.state.failures.reactionAdd = [{ response: { code: 230020, retry_after: 0.001 } }]
+  await h.query()
+  assert.equal(h.prompts.length, 1)
+  assert.equal(additions(h).length, 2)
+  h.mock.state.failures.reply = [{ response: { code: 230011, msg: 'message recalled' } }]
+  h.mock.state.failures.reactionDelete = [{ response: { code: 230110 } }]
+  h.emit('text', { delta: '回到原群' }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.equal(replies(h).at(-1).body.receive_id, 'oc_1')
+  assert.equal(additions(h).filter((x) => x.body.reaction_type.emoji_type === 'DONE').length, 0)
+  const prior = h.mock.log.length
+  await h.bridge.reconcileInflight()
+  assert.equal(h.mock.log.length, prior)
+})
+
+test('M03: ACP without message IDs separates final answer at actual tool boundaries', async (t) => {
+  const h = await env(t); await h.query()
+  h.emit('text', { delta: '执行前叙述' })
+  h.emit('tool_call', { id: 't1', kind: 'read', status: 'completed' })
+  h.emit('text', { delta: '第二段过程' })
+  h.emit('tool_call', { id: 't2', kind: 'execute', status: 'completed' })
+  h.emit('text', { delta: '最终段第一行\n' }); h.emit('text', { delta: '最终段第二行' })
+  const state = h.bridge.runs.get('s0').state
+  assert.match(state.text, /执行前叙述[\s\S]*第二段过程[\s\S]*最终段/)
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.equal(JSON.parse(replies(h)[0].body.content).text.split('\n\n目录：')[0], '最终段第一行\n最终段第二行')
+  assert.match(JSON.parse(replies(h)[0].body.content).text, /步数：0$/)
+})
+
+test('M14: already delivered cleanup is recovered without repeating text', async (t) => {
+  const h = await env(t); await h.query()
+  h.mock.state.failures.reactionDelete = Array.from({ length: 3 }, () => ({ response: { code: 230020, retry_after: 0.001 } }))
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.equal(replies(h).length, 1)
+  h.store.close(); h.bridge.stop()
+  const r = await env(t, { mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight()
+  assert.equal(replies(h).length, 1)
+  assert.equal(additions(h).at(-1).body.reaction_type.emoji_type, 'DONE')
+})
+
+test('M11: timeouts on Get do not block execution and only own recovered reaction is removed', async (t) => {
+  const h = await env(t)
+  const oldTimeout = process.env.OCB_SDK_TIMEOUT_MS
+  process.env.OCB_SDK_TIMEOUT_MS = '10'
+  t.after(() => { if (oldTimeout === undefined) delete process.env.OCB_SDK_TIMEOUT_MS; else process.env.OCB_SDK_TIMEOUT_MS = oldTimeout })
+  h.mock.state.failures.reactionAdd = Array.from({ length: 3 }, () => ({ delay: 20, response: { code: 0, data: {} } }))
+  await h.query()
+  assert.equal(h.prompts.length, 1)
+  process.env.OCB_SDK_TIMEOUT_MS = '1000'
+  h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'other-r', operator: { operator_type: 'app', operator_id: 'cli_b2' }, reaction_type: { emoji_type: 'Get' } })
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.ok(h.mock.state.reactions.some((x) => x.reaction_id === 'other-r'))
+  assert.equal(additions(h).filter((x) => x.body.reaction_type.emoji_type === 'DONE').length, 0)
+  h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'own-late', operator: { operator_type: 'app', operator_id: 'cli_a1' }, reaction_type: { emoji_type: 'Get' } })
+  await h.bridge.reconcileInflight()
+  assert.ok(!h.mock.state.reactions.some((x) => x.reaction_id === 'own-late'))
+  assert.equal(additions(h).at(-1).body.reaction_type.emoji_type, 'DONE')
+})
+
+test('M15: queue buttons after application rebinding do not modify old application entries', async (t) => {
+  const h = await env(t); await h.query('first'); await h.query('queued', { rootId: 'first' })
+  h.config.feishu.appId = 'cli_b2'
+  const before = h.mock.log.length
+  await h.bridge.onCardAction({ chatId: 'oc_1', action: { a: 'drop', k: 'root:first', q: 'queued' } })
+  assert.equal(h.store.queueLength('root:first'), 1)
+  assert.equal(h.mock.log.length, before)
+})
+
+test('M01 M14: replaying an accepted source after restart does not run it again', async (t) => {
+  const h = await env(t); await h.query()
+  h.store.close(); h.bridge.stop()
+  const r = await env(t, { mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight()
+  await r.query()
+  assert.equal(r.prompts.length, 0)
+})
+
+test('M10: a tagged terminal or text from the prior run cannot change the new run', async (t) => {
+  const h = await env(t); await h.query()
+  const previous = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  await h.query('next', { rootId: 'q1' })
+  const current = h.bridge.runs.get('s0')
+  assert.notEqual(current, previous)
+  h.bridge.onEvent({ type: 'session.text.delta', data: { sessionID: 's0', turnId: previous.task.taskId, delta: '旧任务文字' } })
+  h.bridge.onEvent({ type: 'session.execution.succeeded', data: { sessionID: 's0', turnId: previous.task.taskId } })
+  assert.equal(current.state.status, 'running')
+  assert.equal(current.state.finalText, '')
+})
+
+test('M09 M11: delayed failed queue acceptance still drains after the running task finishes', async (t) => {
+  const h = await env(t); await h.query('first')
+  h.mock.state.failures.reactionAdd = [{ delay: 60, response: { code: 99991672 } }]
+  const queued = h.query('queued', { rootId: 'first' })
+  await sleep(10)
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  await queued
+  await sleep(1700)
+  assert.equal(h.prompts.length, 2)
+  assert.equal(h.store.queueLength('root:first'), 0)
+})
+
+test('M09 M10: concurrent queue drains run only the head and retain the next source', async (t) => {
+  const h = await env(t); await h.query('first')
+  await h.query('second', { rootId: 'first' }); await h.query('third', { rootId: 'first' })
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  await Promise.all([h.bridge.drainQueue('root:first'), h.bridge.drainQueue('root:first')])
+  assert.equal(h.prompts.length, 2)
+  assert.equal(h.store.data.queue['root:first'][0].messageId, 'third')
+  assert.equal(replies(h).filter((x) => x.body.msg_type === 'interactive').length, 2)
+})
+
+test('M14: restart skips confirmed long-answer pieces and sends only the remainder', async (t) => {
+  const h = await env(t); await h.query()
+  h.mock.state.failures.reply = [null, ...Array.from({ length: 3 }, () => ({ response: { code: 0, data: {} } }))]
+  h.emit('text', { delta: '答复😀'.repeat(40000) }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  const record = Object.values(h.store.data.deliveries)[0]
+  assert.ok(record.pieces[0].messageId)
+  assert.ok(!record.pieces[1].messageId)
+  const firstUuid = record.pieces[0].uuid
+  const pendingUuid = record.pieces[1].uuid
+  h.store.close(); h.bridge.stop()
+  const r = await env(t, { mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight()
+  assert.equal(replies(h).filter((x) => x.body.uuid === firstUuid).length, 1)
+  assert.equal(replies(h).filter((x) => x.body.uuid === pendingUuid).length, 4)
+  assert.equal(r.prompts.length, 0)
+  assert.equal(Object.values(r.store.data.deliveries).length, 0)
+})
+
+test('M09 M14: restart drains a saved queue without adding Get again', async (t) => {
+  const h = await env(t); await h.query('first'); await h.query('queued', { rootId: 'first' })
+  h.store.close(); h.bridge.stop()
+  const r = await env(t, { mock: h.mock, storePath: h.store.path })
+  await r.bridge.reconcileInflight()
+  await r.bridge.drainQueue('root:first')
+  assert.equal(r.prompts.length, 1)
+  assert.equal(additions(h).filter((x) => x.path.includes('/queued/')).length, 1)
+  assert.equal(r.bridge.runs.get('s1')?.task.messageId || [...r.bridge.runs.values()][0].task.messageId, 'queued')
+})
+
+test('M15: identity change during delivery pauses subsequent cleanup requests', async (t) => {
+  const h = await env(t); await h.query()
+  h.mock.state.onRequest = (rec) => {
+    if (rec.path.endsWith('/reply')) {
+      h.config.feishu.appId = 'cli_b2'
+      h.transport.client = h.mock.deps.clientFactory({ appId: 'cli_b2', appSecret: h.mock.state.apps.cli_b2 })
+    }
+  }
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.ok(!h.mock.log.some((x) => x.auth === 'Bearer t-cli_b2' && x.path.includes('/q1/reactions')))
+  assert.ok(Object.values(h.store.data.deliveries).some((x) => x.phase === 'cleanup'))
+})
+
+test('M10 M11: terminal watchdog keeps pending delivery and drains the independent queue', async (t) => {
+  const h = await env(t); await h.query('first'); await h.query('second', { rootId: 'first' })
+  h.mock.state.failures.reply = [{ delay: 100, response: { code: 0, data: { message_id: 'confirmed-old' } } }]
+  const old = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  const future = old.terminalAt + 2 * 60_000 + 1
+  t.mock.method(Date, 'now', () => future)
+  h.bridge.checkIdle(0)
+  assert.ok(Object.values(h.store.data.deliveries).some((x) => x.taskId === old.task.taskId))
+  await old.deliveryPromise
+  await sleep(1700)
+  assert.equal(h.prompts.length, 2)
+  assert.notEqual(h.bridge.runs.get('s0'), old)
+  assert.equal(h.bridge.runs.get('s0').state.status, 'running')
+})
+
+test('M09 M10: delayed initial Get preserves one active task and arrival-order queue', async (t) => {
+  const h = await env(t)
+  h.store.set('root:first', { sessionId: 's0', chatId: 'oc_1', replyTo: 'first', directory: '/tmp' }); h.store.flush()
+  h.mock.state.failures.reactionAdd = [{ delay: 60, response: { code: 99991672 } }]
+  let reached
+  const requestStarted = new Promise((resolve) => { reached = resolve })
+  h.mock.state.onRequest = (rec) => { if (rec.path.endsWith('/first/reactions')) reached() }
+  const first = h.query('first', { rootId: 'first' })
+  await requestStarted
+  const second = h.query('second', { rootId: 'first' })
+  await Promise.all([first, second])
+  assert.equal(h.prompts.length, 1)
+  assert.equal(h.bridge.runs.get('s0').task.messageId, 'first')
+  assert.equal(h.store.queueLength('root:first'), 1)
+  assert.equal(h.store.data.queue['root:first'][0].messageId, 'second')
+})
+
+test('M09 M14: queued source is on disk before its Get network request begins', async (t) => {
+  const h = await env(t); await h.query('first')
+  h.mock.state.failures.reactionAdd = [{ delay: 60, response: { code: 99991672 } }]
+  let queuedAtRequest
+  h.mock.state.onRequest = (rec) => {
+    if (rec.path.endsWith('/queued/reactions')) {
+      const disk = JSON.parse(readFileSync(h.store.path, 'utf8'))
+      queuedAtRequest = disk.queue?.['root:first']?.[0]
+    }
+  }
+  await h.query('queued', { rootId: 'first' })
+  assert.equal(queuedAtRequest?.messageId, 'queued')
+  assert.equal(queuedAtRequest?.text, '处理任务')
+  assert.ok(queuedAtRequest?.taskId)
+})
+
+test('M09 M14: updating a queued card does not delay starting its durable task', async (t) => {
+  const h = await env(t); await h.query('first'); await h.query('queued', { rootId: 'first' })
+  h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  let release, entered
+  const waiting = new Promise((resolve) => { release = resolve })
+  const patchStarted = new Promise((resolve) => { entered = resolve })
+  t.after(() => release())
+  t.mock.method(h.transport.client.im.v1.message, 'patch', async () => {
+    entered(); await waiting; return { code: 0 }
+  })
+  const draining = h.bridge.drainQueue('root:first')
+  await patchStarted; await sleep(10)
+  const startedBeforePatchFinished = h.prompts.length
+  const disk = JSON.parse(readFileSync(h.store.path, 'utf8'))
+  const phaseBeforePatchFinished = Object.values(disk.deliveries || {}).find((x) => x.messageId === 'queued')?.phase
+  release(); await draining
+  assert.equal(startedBeforePatchFinished, 2)
+  assert.equal(phaseBeforePatchFinished, 'running')
+})
+
+test('M11 M14: reaction lookup respects the API page limit and finds the owned Get', async (t) => {
+  const h = await env(t); await h.query()
+  const own = h.mock.state.reactions.find((x) => x.operator.operator_id === 'cli_a1')
+  const id = await h.transport.findTaskStatus('q1', 'accepted')
+  assert.equal(id, own.reaction_id)
+  const request = h.mock.log.findLast((x) => x.method === 'GET' && x.path.endsWith('/q1/reactions'))
+  assert.equal(request.query.page_size, '50')
+  assert.equal(request.query.reaction_type, 'Get')
+})
+
+test('M11 M13: an indivisible oversized mention preserves the answer without blocking the next task', async (t) => {
+  const h = await env(t); await h.query()
+  const body = '<at user_id="ou_bot_b">' + '内容'.repeat(30000) + '</at>'
+  h.emit('text', { delta: body })
+  assert.doesNotThrow(() => h.emit('done', { stopReason: 'end_turn' }))
+  await h.settle()
+  const record = Object.values(h.store.data.deliveries)[0]
+  assert.ok(record.pieces[0].text.startsWith(body))
+  assert.equal(replies(h).length, 0)
+  assert.ok(record.pieces[0].blocked)
+  await h.query('independent', { rootId: 'q1' })
+  assert.equal(h.prompts.length, 2)
+})

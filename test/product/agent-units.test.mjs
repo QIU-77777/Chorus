@@ -1,21 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { join, dirname } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { createEventTranslator } from '../../src/agent/events.js'
 import { RunState } from '../../src/render.js'
 import { SessionIndex } from '../../src/agent/sessions.js'
 import { listSessions, listMessages } from '../../src/agent/sessions-view.js'
-import { createHostToolsServer, handleRpc } from '../../src/agent/host-tools.js'
 import { createLayout } from '../../src/layout.js'
 import { Store } from '../../src/store.js'
 import { AcpBackend } from '../../src/agent/backend.js'
 import { EventEmitter } from 'node:events'
 import { tempHome } from './helpers.mjs'
-
-const STDIO = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'agent', 'host-mcp-stdio.js')
 
 /** 把驱动事件序列翻译后喂给 RunState，返回最终运行态 */
 function run(events) {
@@ -120,47 +115,6 @@ test('会话视图：成员停止时从磁盘读绑定；迁移而来的记录�
   } finally { t.cleanup() }
 })
 
-test('宿主工具 JSON-RPC：initialize / tools/list / 未知方法 / 通知', async () => {
-  const host = { transport: { sendText: async () => 'id1' }, store: { all: () => [] } }
-  const init = await handleRpc(host, { id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } })
-  assert.equal(init.result.serverInfo.name, 'feishu')
-  assert.equal((await handleRpc(host, { id: 2, method: 'nope' })).error.code, -32601)
-  assert.equal(await handleRpc(host, { method: 'notifications/initialized' }), null)
-  const noTransport = await handleRpc({}, { id: 3, method: 'tools/call', params: { name: 'send_message', arguments: { chat_id: 'a', text: 'b' } } })
-  assert.equal(noTransport.result.isError, true)
-  const empty = await handleRpc(host, { id: 4, method: 'tools/call', params: { name: 'send_message', arguments: {} } })
-  assert.equal(empty.result.isError, true)
-})
-
-test('宿主工具：stdio 转发脚本把请求转到守护进程内的服务', async () => {
-  const sent = []
-  const server = createHostToolsServer()
-  await server.start()
-  const reg = server.register({ transport: { sendText: async (c, t) => { sent.push([c, t]); return 'm1' } } })
-  try {
-    const [spec] = server.mcpServersFor(reg.token, { mcpCapabilities: { http: false } })
-    assert.equal(spec.command, process.execPath)
-    const url = spec.env.find((e) => e.name === 'OCB_HOST_MCP_URL').value
-    const httpSpec = server.mcpServersFor(reg.token, { mcpCapabilities: { http: true } })[0]
-    assert.equal(httpSpec.type, 'http')
-    assert.equal(httpSpec.url, url)
-    const child = spawn(process.execPath, [STDIO], { env: { ...process.env, OCB_HOST_MCP_URL: url }, stdio: ['pipe', 'pipe', 'inherit'] })
-    const lines = []
-    child.stdout.on('data', (d) => lines.push(...d.toString().trim().split('\n')))
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) + '\n')
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n')
-    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'send_message', arguments: { chat_id: 'oc', text: '嗨' } } }) + '\n')
-    child.stdin.end()
-    await new Promise((r) => child.on('close', r))
-    assert.equal(lines.length, 2, '通知没有响应')
-    assert.deepEqual(JSON.parse(lines[0]).result.tools.map((x) => x.name), ['send_message', 'list_chats', 'ask_human'])
-    assert.deepEqual(sent, [['oc', '嗨']])
-    reg.release()
-    const after = await fetch(url, { method: 'POST', body: '{}' })
-    assert.equal(after.status, 404, '注销后令牌失效')
-  } finally { await server.stop() }
-})
-
 test('AcpBackend：权限决定映射到 ACP 选项；拒绝但无拒绝选项时按取消处理', async () => {
   const answers = []
   const driver = { events: new EventEmitter(), answerPermission: (id, opt) => { answers.push([id, opt]); return true }, cancel: async () => true }
@@ -178,4 +132,24 @@ test('AcpBackend：权限决定映射到 ACP 选项；拒绝但无拒绝选项�
     await b.replyPermission('s', 'p3', 'reject')
     assert.deepEqual(answers, [['p1', 'o-allow_always'], ['p2', 'o-allow_once'], ['p3', null]])
   } finally { t.cleanup() }
+})
+
+test('AcpBackend：other 确认缺失或扩展类别，未勾选类别仍自动允许一次', async () => {
+  const t = tempHome()
+  const answers = [], asked = []
+  const driver = { events: new EventEmitter(), answerPermission: (id, option) => { answers.push([id, option]); return true } }
+  let permissions = { askKinds: ['other'] }
+  const backend = new AcpBackend({ driver, sessions: new SessionIndex(join(t.dir, 's')), defaultDirectory: '/tmp', registryId: 'x', label: 'X', getPermissions: () => permissions })
+  const unsubscribe = backend.subscribe((event) => { if (event.type === 'session.permission.asked') asked.push(event.data.request.id) }, () => {})
+  const request = (id, kind) => driver.events.emit('event', { type: 'permission_request', sessionId: 's', data: { id, kind, options: [{ kind: 'allow_once', optionId: 'once' }] } })
+  try {
+    request('custom', 'custom_operation')
+    request('missing', undefined)
+    request('read', 'read')
+    assert.deepEqual(asked, ['custom', 'missing'])
+    assert.deepEqual(answers, [['read', 'once']])
+    permissions = { askKinds: [] }
+    request('default', 'custom_operation')
+    assert.deepEqual(answers, [['read', 'once'], ['default', 'once']])
+  } finally { unsubscribe(); t.cleanup() }
 })

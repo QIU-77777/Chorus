@@ -73,7 +73,7 @@ const skill = readFileSync(skillPath, 'utf8')
     ['@ 用 at 标签加 open_id', /<at user_id="[^"]*"/],
     ['230027 时请人贴原文或开权限', /230027[\s\S]*贴原文/],
     ['指向 skill 名', /bridge-collaboration/],
-    ['CLI 不在 PATH 时怎么找', /command -v feishu-cli/],
+    ['CLI 执行前确认可执行路径', /command -v feishu-cli|检查 feishu-cli 或 lark-cli 的可执行路径/],
     ['发出消息后不退出，轮询前先读 skill 第四节', /发出消息后不要退出[\s\S]*bridge-collaboration 第四节[\s\S]*轮询/],
     ['重放去重：回复前先查已有回复', /重放[\s\S]*已有你的回复[\s\S]*跳过/],
     ['只用注入的应用身份，不换别的凭证', /不要换用别的应用凭证/],

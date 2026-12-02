@@ -5,6 +5,7 @@ import { RunState } from './render.js'
 import { truncate } from './render.js'
 import { renderXmlBody } from './prompt-layout.js'
 import { LoginSession } from './agent/login-session.js'
+import { TaskDelivery } from './task-delivery.js'
 
 const MAX_PROMPT_CHARS = 20000
 
@@ -33,14 +34,16 @@ export class Bridge {
     this.t = transport
     this.caps = capabilities
     this.log = logger
+    this.delivery = new TaskDelivery(store, transport, logger)
+    this.delivery.live = (taskId) => [...this.runs.values()].some((r) => r.task?.taskId === taskId && r.state.status === 'running')
 
     /** @type {Map<string, {state: RunState, cardId: string|null, chatId: string, timer: any, lastFlush: number, meta: object}>} */
     this.runs = new Map()
+    this.draining = new Set()
+    this.admitting = new Map()
     /** @type {Map<string, {sessions: any[], expires: number}>} */
     this.sessionCache = new Map()
     this.seenMessages = new Map()
-    /** chatId -> 等待中的提问（ask_human 工具）：下一条同会话的消息就是回答 */
-    this.pendingAsks = new Map()
     this.serverInfo = null
     this.lastEnv = null
   }
@@ -84,20 +87,16 @@ export class Bridge {
     this.watchdog = setInterval(() => this.checkIdle(idleMs), tick)
     this.watchdog.unref?.()
 
-    // 上一个进程可能死在半路，协作空间里留着没收尾的卡片，先统一标注掉
+    // 恢复上次进程的任务交付、表情清理与旧卡片。
     await this.reconcileInflight()
   }
 
-  /**
-   * 把上次进程遗留的「执行中」卡片标成已中断。
-   *
-   * run 状态只活在内存里，进程一换就没了，但协作空间里那张卡片还在，会永远停在
-   * 「正在等待模型响应… 耗时 8s」。启动时拿 state.json 里的 inflight 记录补一刀。
-   * 失败不影响启动 —— 卡片大不了继续僵尸，不能因为一条旧卡片起不来服务。
-   */
+  /** 恢复未确认的交付与表情清理；在途任务中止，旧执行卡片按原协议收尾。 */
   async reconcileInflight() {
+    await this.delivery.reconcile()
     const list = this.store.inflightList?.() || []
     for (const it of list) {
+      if (it.taskId && this.delivery.live(it.taskId)) continue
       if (it.cardId) {
         const st = new RunState(it.sessionId)
         st.status = 'aborted'
@@ -182,6 +181,11 @@ export class Bridge {
       if (!['done', 'failed', 'aborted'].includes(run.state.status)) continue
       const since = run.terminalAt || run.state.updatedAt || run.state.startedAt
       if (now - since < WEDGE_MS) continue
+      if (run.task) {
+        this.log.warn?.(`会话 ${sid} 交付耗时超过运行清理预算，保留交付记录并继续队列`)
+        this._finalizeRun(sid, run)
+        continue
+      }
       this.log.warn(`会话 ${sid} 终态卡片更新疑似卡死（${Math.round((now - since) / 1000)}s 未完成），强制收殓状态`)
       run.flushed = true
       this.store.clearInflight?.(sid)
@@ -202,6 +206,9 @@ export class Bridge {
   onEvent(ev) {
     const sid = ev?.data?.sessionID
     if (!sid) return
+    const current = this.runs.get(sid)
+    if (current && ev.data?.turnId && current.task?.taskId !== ev.data.turnId) return
+    if (current && current.state.status !== 'running') return
 
     // 智能体在会话建立后才报出真实模型，用它补上卡片前缀
     if (ev.type === 'backend.meta' && ev.data?.model) {
@@ -276,7 +283,7 @@ export class Bridge {
 
   scheduleFlush(sid) {
     const run = this.runs.get(sid)
-    if (!run) return
+    if (!run || run.task || run.state.status !== 'running') return
     const interval = this.cfg.behavior.streamIntervalMs
     const now = Date.now()
     const elapsed = now - run.lastFlush
@@ -291,20 +298,17 @@ export class Bridge {
     }, interval - elapsed)
   }
 
-  /**
-   * 刷新卡片。同一张卡的多次更新串行发出。
-   *
-   * 为什么必须串行：终态事件和最后一条文本事件常常在同一时刻到达——回合收尾时
-   * 连发 usage / succeeded 等事件，每个都触发一次立即刷新。旧实现每次都直接发起一次 patch，两个请求同时在途，对端
-   * 的生效顺序没有保证。真实事故：任务早已完成，「已完成」快照先到、「执行中」
-   * 快照后到，卡片永远停在「⏳ 执行中」，正文却是完整答案，用户完全看不出任务
-   * 已经结束。串行之后终态一定最后生效。
-   *
-   * 在途期间到达的刷新只标记 patchDue，由在途那次收尾时带上最新快照再发一次：
-   * 同一时刻积压的多次刷新合并成一次 patch，对端 QPS 压力也小一个量级。
-   */
+  /** 普通任务仅交付终态；旧执行卡片的更新保持串行。 */
   flushRun(sid) {
     const run = this.runs.get(sid)
+    if (run?.task) {
+      if (run.state.status === 'running') return
+      if (run.deliveryPromise) return run.deliveryPromise
+      run.state.endedAt ??= run.terminalAt || Date.now()
+      this.delivery.finish(run.task, run.state, run.meta)
+      run.deliveryPromise = this.delivery.deliver(run.task).finally(() => this._finalizeRun(sid, run))
+      return run.deliveryPromise
+    }
     if (!run?.cardId) return
     run.patchDue = true
     // 有一次 patch 在途：交给它收尾时一起发，这里只记状态
@@ -345,27 +349,22 @@ export class Bridge {
     }
   }
 
-  /** 终态卡片已经发过：抹掉 inflight、排进清理、把忙等队列排空 */
+  /** 终态交付尝试结束后清理运行记录；未交付正文和遗留表情独立保留。 */
   _finalizeRun(sid, run) {
     if (run.flushed) return
     run.flushed = true
-    // 卡片已经收尾，把「还有人在跑」的记录抹掉，重启时就不会误标成已中断
-    this.store.clearInflight?.(sid)
-    // 结束后再保留一小段时间便于清理。**只删还是同一个 run 对象的情况**：
-    // 同一个会话 60 秒内完全可能又起一个新 run（用户连着发两句，前一句跑得
-    // 快），新 run 的 this.runs.set 会覆盖旧条目，而这个定时器只认 sid——
-    // 无条件删会把新 run 的对象删掉，它的终态事件随后被 onEvent 的
-    // 「找不到 run 就丢弃」全部吃掉，卡片永远停在「执行中」。真实事故：
-    // 22:12:19 排的定时器在 22:13:19 删掉了 22:13:10 才开始的 run，那张卡
-    // 至今停在「执行中 · 耗时 7s · 正在等待模型响应…」，而答案早就产出了
-    setTimeout(() => {
+    // 仅清除属于本任务的在途记录，不影响同会话后续任务。
+    this.store.clearInflight?.(sid, run.task?.taskId)
+    this.store.flush?.()
+    // 清理定时器只删除同一个运行对象。
+    const cleanup = setTimeout(() => {
       if (this.runs.get(sid) === run) this.runs.delete(sid)
     }, 60_000)
-    // 忙等时排队或插队的消息，到这里接着发。等 1.5 秒让卡片落定、
-    // 迟到的 abort 事件过去，避免两条消息挤在同一张卡片上
+    cleanup.unref?.()
+    // 本轮结束后继续处理同一会话的队列。
     const qk = run.meta?.key
     if (qk && (this.store.queueLength?.(qk) || 0) > 0) {
-      setTimeout(() => this.drainQueue(qk), 1500)
+      this.scheduleDrainIfIdle(qk)
     }
   }
 
@@ -374,29 +373,46 @@ export class Bridge {
    * 「中止当前改发这条」的 interrupt 收尾时也会走到这里。
    */
   async drainQueue(key) {
-    const cap = Number(this.cfg.behavior?.maxParallel) || 0
-    if (cap > 0 && this.runningCount() >= cap) {
-      // 撞并发上限：消息还压在队首（没出队），稍后重试。已经出队再被拒
-      // 会把内容丢掉。定时器 unref，不拖住事件循环
-      const head = this.store.data?.queue?.[key]?.[0]
-      if (head) {
-        const t = setTimeout(() => this.drainQueue(key), 10_000)
-        t.unref?.()
-      }
-      return
-    }
-    const msg = this.store.dequeue(key)
-    if (!msg) return
-    // 翻新排队卡片：它还挂着「已加入队列」和两个按钮，而消息已经发出去了
-    this.refreshQueuedCard(msg, this.cards.queuedSentCard)
-    const ctx = { key, chatId: msg.chatId, replyTo: msg.replyTo || null }
+    if (this.draining.has(key)) return
+    const binding = this.store.get(key)
+    const active = binding?.sessionId && this.runs.get(binding.sessionId)
+    if (active?.state.status === 'running' || (active?.task && !active.flushed)) return
+    this.draining.add(key)
     try {
-      await this.runPrompt(msg, ctx)
-    } catch (err) {
-      this.log.error?.(`排队消息发送失败: ${err.message}`)
-      this.t
-        .sendText(ctx.chatId, `排队的内容发送失败: ${err.message}`, { replyTo: ctx.replyTo })
-        ?.catch?.(() => { })
+      const cap = Number(this.cfg.behavior?.maxParallel) || 0
+      if (cap > 0 && this.runningCount() >= cap) {
+        // 撞并发上限：消息还压在队首（没出队），稍后重试。已经出队再被拒
+        // 会把内容丢掉。定时器 unref，不拖住事件循环
+        const head = this.store.data?.queue?.[key]?.[0]
+        if (head) {
+          const t = setTimeout(() => this.drainQueue(key), 10_000)
+          t.unref?.()
+        }
+        return
+      }
+      const head = this.store.data?.queue?.[key]?.[0]
+      if (head?.taskId) {
+        const record = this.store.data.deliveries?.[head.taskId]
+        if (record && !this.delivery.owns(record)) {
+          this.log.warn?.(`队列身份已改变，保留原记录 ${head.taskId}`)
+          return
+        }
+      }
+      const msg = this.store.dequeue(key)
+      if (!msg) return
+      // 队列卡片独立更新，不能让显示状态的网络请求延迟任务执行与持久化。
+      this.refreshQueuedCard(msg, this.cards.queuedSentCard)
+      const ctx = { key, chatId: msg.chatId, replyTo: msg.replyTo || null }
+      try {
+        await this.runPrompt(msg, ctx)
+      } catch (err) {
+        this.log.error?.(`排队消息发送失败: ${err.message}`)
+        this.t
+          .sendText(ctx.chatId, `排队的内容发送失败: ${err.message}`, { replyTo: ctx.replyTo })
+          ?.catch?.(() => { })
+      }
+    } finally {
+      this.draining.delete(key)
     }
   }
 
@@ -409,7 +425,7 @@ export class Bridge {
   scheduleDrainIfIdle(key, delay = 1500) {
     const binding = this.store.get(key)
     const running = binding?.sessionId
-      ? this.runs.get(binding.sessionId)?.state?.status === 'running'
+      ? (this.runs.get(binding.sessionId)?.state?.status === 'running' || Boolean(this.runs.get(binding.sessionId)?.task && !this.runs.get(binding.sessionId).flushed))
       : false
     if (running) return
     const t = setTimeout(() => this.drainQueue(key), delay)
@@ -428,7 +444,7 @@ export class Bridge {
       preview: item.text,
       from: this.senderLabel(item.sender),
     })
-    this.t
+    return this.t
       .patchCard(item.cardId, card)
       .catch((e) => this.log.warn?.(`排队卡片翻新失败: ${e.message}`))
   }
@@ -470,18 +486,6 @@ export class Bridge {
     return { key: msg.key || `root:${rootId}`, chatId: msg.chatId, replyTo: rootId }
   }
 
-  /**
-   * 等待类状态的作用域键：chat 加 thread。
-   *
-   * 登录取消与 ask_human 都只收同一个作用域里的答案。只按 chatId 收会把同一
-   * 个群里别的话题的消息吞掉——那边的人 @ 了我，消息却没了，agent 水远看不到。
-   */
-  _scopeKey(msg) {
-    // 私聊没有话题：thread 段恒为空，与宿主工具（ask_human）按 chat_id 算出的键一致
-    if (!msg.isGroup) return `chat:${msg.chatId}|thread:`
-    return `chat:${msg.chatId}|thread:${msg.rootId || ''}`
-  }
-
   /** 一条消息是否落在某个作用域里 */
   _inScope(scope, msg) {
     if (!scope) return false
@@ -491,22 +495,11 @@ export class Bridge {
   async onMessage(msg) {
     const text = (msg.text || '').trim()
     if (!text) return
-    if (this.dedupe(msg.messageId)) return
+    if (this.dedupe(msg.messageId) || this.delivery.seen(msg.messageId)) return
 
     // 登录卡片发在哪个话题就只收那个话题里的「取消」
     if (this.loginSession && this._inScope(this.loginScope, msg) && ['/取消', '/cancel'].includes(text)) {
       this.loginSession.cancel()
-      return null
-    }
-
-    // 有人在等问题回答（ask_human 工具）：同一条作用域规则，问题发在主聊天流
-    // 就只收主聊天流的回答
-    const askKey = this._scopeKey(msg)
-    const ask = this.pendingAsks.get(askKey)
-    if (ask) {
-      this.pendingAsks.delete(askKey)
-      clearTimeout(ask.timer)
-      ask.resolve(text)
       return null
     }
 
@@ -529,7 +522,19 @@ export class Bridge {
     return n
   }
 
+  /** 同一会话的准入串行完成，避免表情请求延迟期间同时建立两个运行记录。 */
   async runPrompt(msg, ctx) {
+    const prior = this.admitting.get(ctx.key) || Promise.resolve()
+    const pending = prior.catch(() => {}).then(() => this._runPrompt(msg, ctx))
+    this.admitting.set(ctx.key, pending)
+    try {
+      return await pending
+    } finally {
+      if (this.admitting.get(ctx.key) === pending) this.admitting.delete(ctx.key)
+    }
+  }
+
+  async _runPrompt(msg, ctx) {
     let binding = this.store.get(ctx.key)
     const directory = binding?.directory || this.cfg.agent.defaultDirectory
 
@@ -537,42 +542,48 @@ export class Bridge {
     //
     // 一个会话同时只跑一个任务。否则新 run 会覆盖旧的，旧卡片永远停在「执行中」
     const busy = binding?.sessionId ? this.runs.get(binding.sessionId) : null
-    if (busy?.state?.status === 'running') {
+    if (busy?.state?.status === 'running' || (busy?.task && !busy.flushed)) {
       // 加塞的消息（人或其他机器人）默认按 follow-up 处理：直接排进队列，
       // 不用用户点任何按钮。ACP 不支持往正在跑的回合里注入消息，所以改主意
       // 有两个选择：取消（摘掉）、中止并改发（取消当前回合，这条接着发）。
       // 回一张卡片告诉用户排在第几位。队列在任务收尾后自动排空
-      const item = {
-        text: msg.text,
-        sender: msg.sender,
-        messageId: msg.messageId,
-        origin: msg.origin,
-        oncePrefix: msg.oncePrefix,
-        // 入队时的近况快照跟着走：出队重放时 runPrompt 还能拼上。快照是排队
-        // 那一刻的视角，比出队时旧一点——正是用户发这条消息时看到的讨论
-        topicContext: msg.topicContext,
-        // xml 布局快照也要跟着排队：出队重放时仍按入队那一刻的身份、来源
-        // 和近况拼 body，不能拿后来变化的字段
-        layout: msg.layout,
-        isGroup: msg.isGroup,
-        chatId: ctx.chatId,
-        replyTo: ctx.replyTo,
+      let qid, position
+      await this.delivery.accept(msg, ctx, 'queued', (task) => {
+        const item = {
+          taskId: task.taskId,
+          text: msg.text,
+          sender: msg.sender,
+          messageId: msg.messageId,
+          origin: msg.origin,
+          oncePrefix: msg.oncePrefix,
+          // 保存入队时的上下文与布局，出队时保留原消息的视角。
+          topicContext: msg.topicContext,
+          layout: msg.layout,
+          isGroup: msg.isGroup,
+          chatId: ctx.chatId,
+          replyTo: ctx.replyTo,
+        }
+        qid = this.store.qidOf(item)
+        position = this.store.enqueue(ctx.key, { ...item, qid })
+      })
+      let cardId
+      try {
+        cardId = await this.t.sendCard(
+          ctx.chatId,
+          this.cards.queuedCard({
+            preview: msg.text,
+            from: this.senderLabel(msg.sender),
+            qid,
+            position,
+            k: ctx.key,
+            rt: ctx.replyTo,
+          }),
+          { replyTo: ctx.replyTo },
+        )
+      } catch (err) {
+        this.log.warn?.(`排队卡片发送失败: ${err.message}`)
       }
-      // qid 是这条排队消息的身份证：卡片上的按钮只对得上同一条
-      const qid = this.store.qidOf(item)
-      const position = this.store.enqueue(ctx.key, { ...item, qid })
-      const cardId = await this.t.sendCard(
-        ctx.chatId,
-        this.cards.queuedCard({
-          preview: msg.text,
-          from: this.senderLabel(msg.sender),
-          qid,
-          position,
-          k: ctx.key,
-          rt: ctx.replyTo,
-        }),
-        { replyTo: ctx.replyTo },
-      )
+      this.scheduleDrainIfIdle(ctx.key)
       // 记住这张卡的 ID：消息出队、取消或引导时要翻新它，不然它会一直挂着
       // 「已加入队列」和两个点不动的按钮，而消息早就处理完了
       this.store.setQueuedCard(ctx.key, qid, cardId)
@@ -589,6 +600,9 @@ export class Bridge {
       )
     }
 
+    const task = await this.delivery.accept(msg, ctx)
+    task.phase = 'running'
+    this.store.saveDelivery(task)
     // 没有绑定或不存在的会话 -> 自动建一个
     let session
     let isNewSession = false
@@ -601,8 +615,15 @@ export class Bridge {
       binding = null
     }
     if (!session) {
-      session = await this.createAndBind(ctx, directory)
-      isNewSession = true
+      try {
+        session = await this.createAndBind(ctx, directory)
+        isNewSession = true
+      } catch (err) {
+        this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt, steps: null }, { directory })
+        await this.delivery.deliver(task)
+        this.scheduleDrainIfIdle(ctx.key)
+        return
+      }
     }
 
     const raw = msg.text || ''
@@ -634,32 +655,22 @@ export class Bridge {
       rootId: ctx.replyTo,
       isGroup: Boolean(msg.isGroup),
     }
-    const run = { state, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta }
+    const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta }
     this.runs.set(session.id, run)
+    task.sessionId = session.id
+    task.startedAt = state.startedAt
+    task.meta = meta
+    this.store.saveDelivery(task)
+    this.store.setInflight?.(session.id, {
+      taskId: task.taskId, messageId: msg.messageId, chatId: ctx.chatId, replyTo: ctx.replyTo,
+      key: ctx.key, directory: meta.directory, model: meta.model, startedAt: state.startedAt,
+    })
+    this.store.flush?.()
 
     try {
-      const cardId = await this.t.sendCard(ctx.chatId, this.cards.runCard(state, meta), { replyTo: ctx.replyTo })
-      run.cardId = cardId
-      run.lastFlush = Date.now()
-      // 卡片一发出去就落盘：进程要是这时候被杀，下次启动才知道该收尾哪张卡
-      this.store.setInflight?.(session.id, {
-        cardId,
-        chatId: ctx.chatId,
-        replyTo: ctx.replyTo,
-        key: ctx.key,
-        directory: meta.directory,
-        model: meta.model,
-        title: meta.title,
-        isGroup: meta.isGroup,
-        startedAt: state.startedAt,
-      })
+      await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.senderLabel(msg.sender) || null, turnId: task.taskId })
     } catch (err) {
-      this.log.error('发送执行卡片失败: ' + err.message)
-    }
-
-    try {
-      await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.senderLabel(msg.sender) || null })
-    } catch (err) {
+      if (this.runs.get(session.id) !== run || state.status !== 'running') return
       state.status = 'failed'
       state.error = { message: err.message }
       this.flushRun(session.id)
@@ -969,48 +980,6 @@ export class Bridge {
     return this.t.sendText(ctx.chatId, '请在智能体自己的命令行里登出，桥接不代理登出。', { replyTo: ctx.replyTo })
   }
 
-  // ---------- 向人提问（ask_human 工具用） ----------
-
-  /**
-   * 给一个会话提一个问题，等到回答或超时。
-   *
-   * 一个会话同时只等一个回答：第二个问题会顶掉第一个（第一个拿到超时）。
-   * 回答不挑人——群里任何人答都算，这本来就是把决定权交回给群里。
-   *
-   * @returns {Promise<string|null>} 回答的文本；超时返回 null
-   */
-  /**
-   * 给一个会话提一个问题，等到回答或超时。
-   *
-   * 一个作用域同时只等一个回答：第二个问题会顶掉第一个（第一个拿到超时）。
-   * 回答不挑人——群里任何人答都算，这本来就是把决定权交回给群里。
-   * 作用域按 chat 加 thread：别的话题、别的群的消息不会被吞。
-   *
-   * @param {string} scopeKey _scopeKey 算出来的作用域
-   * @returns {Promise<string|null>} 回答的文本；超时返回 null
-   */
-  async askHuman(scopeKey, question, timeoutMs = 300_000) {
-    const chatId = String(scopeKey).replace(/^chat:([^|]+)(\|thread:.*)?$/, '$1')
-    await this.t.sendText(chatId, question)
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        if (this.pendingAsks.get(scopeKey)?.resolve === resolve) this.pendingAsks.delete(scopeKey)
-        resolve(null)
-      }, timeoutMs)
-      this.pendingAsks.set(scopeKey, { resolve, timer })
-    })
-  }
-
-  /** 传输层到了之后把协作空间能力交给后端：宿主工具在这一刻才能起 */
-  attachHostTools() {
-    this.oc.setHost?.({
-      transport: this.t,
-      store: this.store,
-      // 作用域由桥接算：宿主的 askHuman 只拿得到 chat_id，thread 在桥接这边
-      askHuman: (scopeKey, question, timeoutMs) => this.askHuman(scopeKey, question, timeoutMs),
-    })
-  }
-
   async cmdAgent(ctx, arg) {
     if (this.caps.agents === false) {
       return this.t.sendText(
@@ -1060,6 +1029,11 @@ export class Bridge {
     const key = a.k || this.keyForCard(messageId) || chatId
     const replyTo = a.rt || null
     const ctx = { key, chatId, replyTo }
+    if (a.a === 'drop' || a.a === 'steer') {
+      const item = this.store.data.queue?.[key]?.find((x) => x.qid === a.q)
+      const record = item?.taskId && this.store.data.deliveries?.[item.taskId]
+      if (record && !this.delivery.owns(record)) return { toast: { type: 'info', content: '此任务属于原应用身份，已保留原记录' } }
+    }
 
     // 新发一条消息承载结果，历史保持不变
     const replyNew = (toast, card) => {
@@ -1208,8 +1182,9 @@ export class Bridge {
           // 取消 = 把这条已排队的消息从队列里摘掉。摘不到说明它已经发出去了
           const p = this.store.removeQueued(key, a.q)
           if (!p) return { toast: { type: 'error', content: '这条消息不在队列里（可能已经发出）' } }
+          await this.delivery.cancel(this.store.data.deliveries?.[p.taskId])
           // 翻新那张「已加入队列」：消息已经取消，按钮也该撤掉
-          this.refreshQueuedCard(p, this.cards.queuedDroppedCard)
+          await this.refreshQueuedCard(p, this.cards.queuedDroppedCard)
           return { toast: { type: 'info', content: '已取消，消息没有发送' } }
         }
         case 'noop':

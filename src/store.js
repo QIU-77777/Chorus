@@ -177,21 +177,36 @@ export class Store {
    * 否则卡片会永远停在「正在等待模型响应… 耗时 8s」。
    */
   setInflight(sessionId, info) {
-    if (!sessionId || !info?.cardId) return
+    if (!sessionId || (!info?.cardId && !info?.taskId)) return
     const m = this.data.inflight || (this.data.inflight = {})
     m[sessionId] = { ...info, startedAt: info.startedAt || Date.now() }
     this.scheduleSave()
   }
 
-  clearInflight(sessionId) {
+  clearInflight(sessionId, taskId = null) {
     const m = this.data.inflight
-    if (!m || !m[sessionId]) return
+    if (!m || !m[sessionId] || (taskId && m[sessionId].taskId !== taskId)) return
     delete m[sessionId]
     this.scheduleSave()
   }
 
   inflightList() {
     return Object.entries(this.data.inflight || {}).map(([sessionId, v]) => ({ sessionId, ...v }))
+  }
+
+  /** 交付记录在每个外部副作用之前原子保存，独立于会话的当前运行。 */
+  saveDelivery(record) {
+    const records = this.data.deliveries || (this.data.deliveries = {})
+    records[record.taskId] = record
+    this.dirty = true
+    this.flush()
+  }
+
+  clearDelivery(taskId) {
+    if (!this.data.deliveries?.[taskId]) return
+    delete this.data.deliveries[taskId]
+    this.dirty = true
+    this.flush()
   }
 
   /** 找出所有绑定了某个 session 的 chat，用于事件回推 */

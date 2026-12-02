@@ -29,6 +29,8 @@ export class RunState {
     this.updatedAt = Date.now()
     this.reasoning = ''
     this.text = ''
+    this.finalText = ''
+    this.endedAt = null
     // 当前这一段的文本缓冲（delta 往这里累加，text.ended 用它做整段替换）
     this.seg = ''
     // 下一段文本要另起一段：前面已有内容就先空一行
@@ -64,6 +66,7 @@ export class RunState {
     this._breakLine()
     this.seg += s
     this.text += s
+    this.finalText += s
   }
 
   /**
@@ -77,12 +80,13 @@ export class RunState {
     if (full.length < this.seg.length) return
     this.text = this.text.slice(0, this.text.length - this.seg.length) + full
     this.seg = full
+    this.finalText = full
   }
 
   /** 只处理属于本 session 的事件，返回是否命中 */
   apply(event) {
     const d = event.data || {}
-    if (d.sessionID !== this.sessionId) return false
+    if (d.sessionID !== this.sessionId || this.status !== 'running') return false
     this.updatedAt = Date.now()
 
     switch (event.type) {
@@ -100,8 +104,14 @@ export class RunState {
         if (d.assistantMessageID && d.assistantMessageID !== this.assistantMessageID) {
           this.assistantMessageID = d.assistantMessageID
           this.pendingBreak = true
+          this.finalText = ''
           this.reasoning = ''
         }
+        break
+
+      case 'session.text.segment.started':
+        this.pendingBreak = true
+        this.finalText = ''
         break
 
       case 'session.reasoning.delta':
@@ -118,6 +128,7 @@ export class RunState {
 
       // 工具名在 input.started 里给，参数在 called 里给，要分两步拼
       case 'session.tool.input.started': {
+        this.finalText = ''
         if (d.id && !this.tools.some((t) => t.id === d.id)) {
           this.tools.push({ id: d.id, name: d.name || 'tool', input: null, status: 'running', output: '' })
         }
@@ -193,6 +204,7 @@ export class RunState {
       default:
         break
     }
+    if (this.status !== 'running') this.endedAt ??= this.updatedAt
     return true
   }
 

@@ -48,16 +48,20 @@ export function toolContentText(content) {
 export function createEventTranslator() {
   const lastMessage = new Map()
   const tools = new Map()
+  const afterTool = new Set()
+  const firstText = new Set()
 
   return (ev) => {
     const sid = ev.sessionId
     const d = ev.data || {}
-    const base = { sessionID: sid }
+    const base = { sessionID: sid, ...(ev.turnId ? { turnId: ev.turnId } : {}) }
 
     switch (ev.type) {
       case 'turn_started':
         lastMessage.delete(sid)
         tools.delete(sid)
+        afterTool.delete(sid)
+        firstText.add(sid)
         return [{ type: 'session.execution.started', data: base }]
 
       case 'text': {
@@ -66,7 +70,12 @@ export function createEventTranslator() {
         if (d.messageId && lastMessage.get(sid) !== d.messageId) {
           lastMessage.set(sid, d.messageId)
           out.push({ type: 'session.step.started', data: { ...base, assistantMessageID: d.messageId } })
+        } else if (afterTool.has(sid) || firstText.has(sid)) {
+          // ACP 常省略 messageId；工具调用是实际可观测的助手答复边界。
+          out.push({ type: 'session.text.segment.started', data: base })
         }
+        afterTool.delete(sid)
+        firstText.delete(sid)
         out.push({ type: 'session.text.delta', data: { ...base, delta: d.delta || '' } })
         return out
       }
@@ -75,6 +84,7 @@ export function createEventTranslator() {
         return [{ type: 'session.reasoning.delta', data: { ...base, delta: d.delta || '' } }]
 
       case 'tool_call': {
+        afterTool.add(sid)
         const set = tools.get(sid) || new Set()
         tools.set(sid, set)
         const name = toolNameOf(d.kind, d.title)

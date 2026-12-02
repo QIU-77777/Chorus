@@ -18,7 +18,7 @@
  * @property {ReturnType<typeof import('./secrets.js').createSecretsApi>} secrets
  */
 import * as nodeFs from 'node:fs'
-import { join } from 'node:path'
+import { join, dirname, win32 } from 'node:path'
 import { BRAND } from '../brand.js'
 import { loadPassthrough, passthroughFor } from './passthrough.js'
 import { prepareSandboxDirs, removeSandboxLinks } from './sandbox.js'
@@ -53,9 +53,10 @@ const MIN_REDACTION_LENGTH = 4
  * @param {{apiBase?:string, fetchImpl?:typeof fetch}} [deps.github]
  * @param {typeof nodeFs} [deps.fs]
  * @param {string} [deps.nodePath]
+ * @param {()=>string|null} [deps.getLarkCliPath] 当前设置中的自定义 CLI 路径
  * @returns {IdentityEnv}
  */
-export function createIdentityEnv({ platform, layout, secrets, logger, realEnv = process.env, passthrough = loadPassthrough(), github = {}, fs = nodeFs, nodePath = process.execPath }) {
+export function createIdentityEnv({ platform, layout, secrets, logger, realEnv = process.env, passthrough = loadPassthrough(), github = {}, fs = nodeFs, nodePath = process.execPath, getLarkCliPath = () => null }) {
   const platformId = platform.id
   const win = platformId === 'win32'
   const delim = win ? ';' : ':'
@@ -93,7 +94,11 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     const parts = String(envGet('PATH') || '').split(delim).filter(Boolean)
     // 守护进程由 launchd 或任务计划程序启动时 PATH 很短：补上常见安装目录，成员才找得到 node、npm、gh 等
     for (const d of platform.userBinDirs()) if (!parts.includes(d) && fs.existsSync(d)) parts.push(d)
-    env.PATH = parts.join(delim)
+    const custom = getLarkCliPath()
+    const managed = join(ocbHome, 'tools', 'lark-cli', 'node_modules', '.bin', win ? 'lark-cli.cmd' : 'lark-cli')
+    const cliDirs = [custom, managed].filter((file) => file && fs.existsSync(file)).map((file) => (win ? win32.dirname(file) : dirname(file)))
+    // 自定义 CLI 优先于托管安装；保留既有目录，避免重复。
+    env.PATH = [...new Set([...cliDirs, ...parts])].join(delim)
     return env
   }
 

@@ -15,11 +15,10 @@ import { createMigrateModule } from '../../src/migrate/index.js'
 import { memorySecrets, tempHome } from './helpers.mjs'
 import { startFeishuMock, fakeWs, groupMsg } from './feishu-mock.mjs'
 import { startMockGithub } from './github-mock.mjs'
-import { FAKE_AGENT, FAKE_ENTRY, fakeRegistry, fakeCatalog, waitFor, titleOf, cardText } from './agent-helpers.mjs'
+import { FAKE_AGENT, FAKE_ENTRY, fakeRegistry, fakeCatalog, waitFor, titleOf } from './agent-helpers.mjs'
 import { makeLegacyHome, mockExec, hashDir } from './migrate-helpers.mjs'
 
 const PI_ENTRY = { ...FAKE_ENTRY, id: 'pi-acp', name: 'pi', distribution: { npx: { package: 'fake-pi-acp@1.0.0', args: [] } } }
-const RUN_TITLE = /^(⏳ 执行中|✅ 已完成|❌ 失败|⏹ 已中止)/
 const ME = { alice: 'ou_bot_a', bob: 'ou_bot_b' }
 const NAME = { alice: 'Alice Bot', bob: 'Bob Bot' }
 
@@ -90,7 +89,8 @@ async function stack({ migrate } = {}) {
       }
     }
     const latest = (id) => patches.filter((p) => p.id === id).at(-1)?.card || sent.find((s) => s.id === id)?.card
-    return { sent, patches, latest, runCards: () => sent.filter((s) => s.card && RUN_TITLE.test(titleOf(s.card))) }
+    const replies = () => sent.filter((x) => x.type === 'text' && x.text?.includes('\n\n目录：'))
+    return { sent, patches, latest, replies }
   }
 
   const wsOf = (appId) => [...ws.sessions].reverse().find((s) => s.opts.appId === appId && !s.closed)
@@ -135,7 +135,7 @@ async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, 
   return r.json
 }
 
-test('链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限卡片放行 → 终态；无权限的人点按钮被拒绝', async () => {
+test('链路：创建成员 → 群里 @ → Get → 最终文本；审批卡片保留准入检查', async () => {
   const s = await stack()
   try {
     const { api } = await s.boot()
@@ -150,14 +150,16 @@ test('链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限�
     assert.equal(alice.feishu.botOpenId, ME.alice)
     assert.equal((await api('GET', '/api/members/alice/status')).json.feishu.connected, true)
 
-    // 流式：慢速输出，卡片先出现「执行中」，随后更新到「已完成」
+    // 普通任务通过原消息的表情表达状态，执行期间不发送过程消息。
     await s.say('alice', 'cli_a1', 'om_u1', 'slow 请慢慢来')
-    const run = await waitFor(() => s.outbound().runCards()[0], { what: '执行卡片' })
-    assert.equal(run.replyTo, 'om_u1', '群里的回复进话题')
-    assert.match(titleOf(run.card), /^⏳ 执行中/)
-    await waitFor(() => /^✅ 已完成/.test(titleOf(s.outbound().latest(run.id))), { timeout: 15_000, what: '终态' })
-    assert.ok(s.outbound().patches.filter((p) => p.id === run.id).length >= 1, '收到卡片更新')
-    assert.match(cardText(s.outbound().latest(run.id)), /块19/)
+    await waitFor(() => s.mock.state.reactions.some((x) => x.message_id === 'om_u1' && x.reaction_type.emoji_type === 'Get'))
+    assert.equal(s.outbound().sent.length, 0)
+    const run = await waitFor(() => s.outbound().replies()[0], { timeout: 15_000, what: '最终答复' })
+    assert.equal(run.replyTo, 'om_u1')
+    assert.equal(run.type, 'text')
+    assert.equal(s.outbound().patches.length, 0)
+    assert.match(run.text, /块19/)
+    await waitFor(() => s.mock.state.reactions.some((x) => x.message_id === 'om_u1' && x.reaction_type.emoji_type === 'DONE'))
 
     // 权限：卡片里有按钮；非名单的人点击被拒绝；创建者点击放行，回合收尾
     await s.say('alice', 'cli_a1', 'om_u2', 'perm 写文件', { root: 'om_u2' })
@@ -168,23 +170,20 @@ test('链路：创建成员 → 启动 → 群里 @ → 流式卡片 → 权限�
     assert.equal(denied?.toast?.content, '无权限')
     const allowed = await click('ou_owner')
     assert.equal(allowed?.toast?.content, '已允许一次')
-    const run2 = await waitFor(() => s.outbound().runCards().find((c) => c.replyTo === 'om_u2'), { what: '第二个话题的执行卡片' })
-    await waitFor(() => /^✅/.test(titleOf(s.outbound().latest(run2.id))), { timeout: 15_000, what: '授权后收尾' })
-    assert.match(cardText(s.outbound().latest(run2.id)), /已授权:allow-once/)
+    const run2 = await waitFor(() => s.outbound().replies().find((x) => x.replyTo === 'om_u2'), { timeout: 15_000, what: '授权后文字答复' })
+    assert.match(run2.text, /已授权:allow-once/)
     // 点击回调另发一张「授权已处理」卡片（延迟 250 毫秒发出）：等它出现再结束，避免关闭环境后才发出去
     await waitFor(() => s.outbound().sent.find((x) => x.card && titleOf(x.card).includes('授权已处理')), { what: '授权已处理卡片' })
   } finally { await s.close() }
 })
 
-/** 解析假智能体 whoami 的回复：收集卡片里所有文本，从 WHOAMI 之后取出 JSON */
-function whoami(card) {
-  const texts = []
-  JSON.stringify(card, (_k, v) => { if (typeof v === 'string') texts.push(v); return v })
-  const all = texts.join('\n')
+/** 从最终文本的 WHOAMI 字段读取假智能体返回的 JSON。 */
+function whoami(text) {
+  const all = String(text)
   const i = all.indexOf('WHOAMI')
-  assert.ok(i >= 0, `卡片里没有 whoami 回复：${all.slice(0, 300)}`)
+  assert.ok(i >= 0, `文本里没有 whoami 回复：${all.slice(0, 300)}`)
   const start = all.indexOf('{', i)
-  // 卡片渲染会在 markdown 里保持原文，括号配对取出完整 JSON
+  // 括号配对读取完整 JSON。
   let depth = 0
   for (let j = start; j < all.length; j++) {
     if (all[j] === '{') depth++
@@ -207,9 +206,8 @@ test('隔离：两个成员并行运行，环境变量、HOME、gh 配置、git 
     // 两个成员同时回答
     await Promise.all([s.say('alice', 'cli_a1', 'om_w1', 'whoami'), s.say('bob', 'cli_b2', 'om_w2', 'whoami')])
     const done = async (replyTo) => {
-      const c = await waitFor(() => s.outbound().runCards().find((x) => x.replyTo === replyTo), { what: `${replyTo} 执行卡片` })
-      await waitFor(() => /^✅/.test(titleOf(s.outbound().latest(c.id))), { timeout: 15_000, what: `${replyTo} 收尾` })
-      return s.outbound().latest(c.id)
+      const reply = await waitFor(() => s.outbound().replies().find((x) => x.replyTo === replyTo), { timeout: 15_000, what: `${replyTo} 最终文字` })
+      return reply.text
     }
     const [ca, cb] = await Promise.all([done('om_w1'), done('om_w2')])
     const a = whoami(ca)
@@ -275,9 +273,8 @@ test('删除成员：先 teardownSandbox 再删除目录与密钥；状态与会
     fs.mkdirSync(cwd, { recursive: true })
     await createMember(api, s, { id: 'alice', name: 'Alice', appId: 'cli_a1', secret: 'secret-a1', cwd, tools: { E2E_TOOL_TOKEN: 'tool-alice-1111', FAKE_STATE_DIR: `${s.t.dir}/fake-a` } })
     await s.say('alice', 'cli_a1', 'om_d1', 'whoami')
-    const c = await waitFor(() => s.outbound().runCards()[0], { what: '执行卡片' })
-    await waitFor(() => /^✅/.test(titleOf(s.outbound().latest(c.id))), { timeout: 15_000 })
-    s.agentPids.add(whoami(s.outbound().latest(c.id)).pid)
+    const c = await waitFor(() => s.outbound().replies()[0], { timeout: 15_000, what: '最终文字' })
+    s.agentPids.add(whoami(c.text).pid)
 
     const events = []
     const identity = ctx.modules.identity.identity
@@ -303,7 +300,7 @@ test('删除成员：先 teardownSandbox 再删除目录与密钥；状态与会
   } finally { await s.close() }
 })
 
-test('重启恢复：守护进程退出时回合未完成，重启后成员自动恢复，遗留卡片标为已中断，会话继续', async () => {
+test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续', async () => {
   const s = await stack()
   try {
     let { api, d } = await s.boot()
@@ -312,14 +309,16 @@ test('重启恢复：守护进程退出时回合未完成，重启后成员自�
     fs.mkdirSync(cwd, { recursive: true })
     await createMember(api, s, { id: 'alice', name: 'Alice', appId: 'cli_a1', secret: 'secret-a1', cwd, tools: { E2E_TOOL_TOKEN: 'tool-alice-1111', FAKE_STATE_DIR: `${s.t.dir}/fake-a` } })
     await s.say('alice', 'cli_a1', 'om_r0', 'whoami')
-    const first = await waitFor(() => s.outbound().runCards()[0], { what: '第一张卡' })
-    await waitFor(() => /^✅/.test(titleOf(s.outbound().latest(first.id))), { timeout: 15_000 })
-    s.agentPids.add(whoami(s.outbound().latest(first.id)).pid)
+    const first = await waitFor(() => s.outbound().replies()[0], { timeout: 15_000, what: '第一条答复' })
+    s.agentPids.add(whoami(first.text).pid)
 
     // 回合进行到一半时杀掉守护进程（模拟崩溃：不等回合结束）
     await s.say('alice', 'cli_a1', 'om_r1', 'slow 长任务', { root: 'om_r0' })
-    const mid = await waitFor(() => s.outbound().runCards().find((c) => c.replyTo === 'om_r0' && c.id !== first.id), { what: '第二张卡' })
-    assert.match(titleOf(s.outbound().latest(mid.id)), /^⏳/)
+    await waitFor(() => {
+      const state = JSON.parse(readFileSync(d.ctx.layout.memberStateJson('alice'), 'utf8'))
+      return Object.values(state.inflight || {}).some((x) => x.messageId === 'om_r1')
+    }, { what: '在途任务持久化' })
+    assert.ok(s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && x.reaction_type.emoji_type === 'Get'))
     const before = (await api('GET', '/api/members/alice/sessions')).json.sessions
     await d.stop()
     assert.equal(existsSync(d.ctx.layout.daemonJson), false)
@@ -327,14 +326,14 @@ test('重启恢复：守护进程退出时回合未完成，重启后成员自�
     // 重启：enabled 的成员自动拉起
     ;({ api, d } = await s.boot())
     await waitFor(async () => (await api('GET', '/api/members/alice/status')).json.state === 'running', { timeout: 15_000, what: '重启后自动运行' })
-    await waitFor(() => /^⏹/.test(titleOf(s.outbound().latest(mid.id))), { what: '遗留的执行中卡片被标为已中断' })
-    assert.match(cardText(s.outbound().latest(mid.id)), /中断/)
+    const aborted = await waitFor(() => s.outbound().replies().find((x) => x.text.startsWith('执行已中止。')), { what: '中止说明' })
+    assert.equal(aborted.replyTo, 'om_r0')
+    assert.ok(!s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && ['Get', 'DONE'].includes(x.reaction_type.emoji_type)))
 
     // 会话仍在，新消息接着用同一个话题会话
     await s.say('alice', 'cli_a1', 'om_r2', 'whoami', { root: 'om_r0' })
-    const again = await waitFor(() => s.outbound().runCards().find((c) => c.replyTo === 'om_r0' && c.id !== first.id && c.id !== mid.id), { what: '重启后的执行卡片' })
-    await waitFor(() => /^✅/.test(titleOf(s.outbound().latest(again.id))), { timeout: 15_000, what: '重启后收尾' })
-    s.agentPids.add(whoami(s.outbound().latest(again.id)).pid)
+    const again = await waitFor(() => s.outbound().replies().find((x) => x.replyTo === 'om_r0' && x.id !== first.id && x.id !== aborted.id), { timeout: 15_000, what: '重启后最终文字' })
+    s.agentPids.add(whoami(again.text).pid)
     const after = (await api('GET', '/api/members/alice/sessions')).json.sessions
     assert.equal(after.length, before.length, '没有因为重启多出会话')
   } finally { await s.close() }
@@ -379,9 +378,8 @@ test('迁移：用旧实例 fixture 导入 → 成员出现在成员墙 → 配�
 
     // 导入的成员收到消息能回复（lil-p 的创建者 ou_owner_p）
     await s.ws.emitMessage(groupMsg({ id: 'om_m1', from: 'ou_owner_p', text: 'whoami', mentions: [{ openId: 'ou_bot_p', name: 'Lil_P' }], chat: 'oc_1' }), s.wsOf('cli_fixture_p'))
-    const c = await waitFor(() => s.outbound().runCards()[0], { what: '导入成员的执行卡片' })
-    await waitFor(() => /^✅/.test(titleOf(s.outbound().latest(c.id))), { timeout: 15_000 })
-    const w = whoami(s.outbound().latest(c.id))
+    const c = await waitFor(() => s.outbound().replies()[0], { timeout: 15_000, what: '导入成员最终文字' })
+    const w = whoami(c.text)
     s.agentPids.add(w.pid)
     assert.equal(w.env.HOME, join(s.home, 'members', 'lil-p', 'home'))
     assert.equal(w.env.GH_TOKEN, 'FIXTURE-PAT-P')

@@ -2,12 +2,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, statSync, realpathSync } from 'node:fs'
 import * as realFs from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { homedir } from 'node:os'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createLayout } from '../../src/layout.js'
 import { createPlatform } from '../../src/platform/index.js'
 import { createIdentityEnv } from '../../src/identity/identity-env.js'
+import { createIdentityModule } from '../../src/identity/index.js'
 import { createSecretsApi } from '../../src/identity/secrets.js'
 import { tempHome, memorySecrets } from './helpers.mjs'
 import { startMockGithub } from './github-mock.mjs'
@@ -40,7 +41,7 @@ function member(id, over = {}) {
   }
 }
 
-function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir } = {}) {
+function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir, larkCliPath = null } = {}) {
   const realHome = realHomeDir || fakeRealHome(t.dir)
   const ocb = join(t.dir, 'ocb')
   mkdirSync(ocb, { recursive: true })
@@ -50,7 +51,7 @@ function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir
   const platform = { ...base, id: platformId, homeDir: realHome, secrets: store, userBinDirs: () => [], process: { ...base.process, which: (bin) => (bin === 'gh' ? join(t.dir, 'fakebin', 'gh') : '') } }
   const secrets = createSecretsApi({ platform })
   const env = realEnv || { PATH: `${join(t.dir, 'fakebin')}:/usr/bin:/bin`, LANG: 'zh_CN.UTF-8', GH_TOKEN: 'daemon-gh-token', AWS_SECRET_ACCESS_KEY: 'daemon-aws', FEISHU_APP_SECRET: 'daemon-feishu', SSH_AUTH_SOCK: '/tmp/agent.sock', ANTHROPIC_API_KEY: 'sk-ant-daemon' }
-  const identity = createIdentityEnv({ platform, layout, secrets, realEnv: env, github, ...(fs ? { fs } : {}) })
+  const identity = createIdentityEnv({ platform, layout, secrets, realEnv: env, github, getLarkCliPath: () => larkCliPath, ...(fs ? { fs } : {}) })
   return { realHome, layout, store, identity, platform, ocb }
 }
 
@@ -58,6 +59,76 @@ async function seed(s, m, extra = {}) {
   await s.store.set(m.feishu.appSecretRef, `feishu-secret-of-${m.id}`)
   for (const [ref, v] of Object.entries(extra)) await s.store.set(ref, v)
 }
+
+test('CLI PATH：自定义与托管目录按优先级进入沙盒，子进程可执行 CLI', { skip: process.platform === 'win32' }, async () => {
+  const t = tempHome()
+  try {
+    const customDir = join(t.dir, 'custom cli')
+    const custom = join(customDir, 'lark-cli')
+    mkdirSync(customDir, { recursive: true })
+    writeFileSync(custom, '#!/bin/sh\nprintf "custom:%s" "$FEISHU_APP_ID"\n', { mode: 0o755 })
+    const s = setup(t, { larkCliPath: custom, realEnv: { PATH: '/usr/bin:/bin' } })
+    const managedDir = join(s.layout.home, 'tools', 'lark-cli', 'node_modules', '.bin')
+    mkdirSync(managedDir, { recursive: true })
+    writeFileSync(join(managedDir, 'lark-cli'), '#!/bin/sh\nprintf "managed:%s" "$FEISHU_APP_ID"\n', { mode: 0o755 })
+    const m = member('alice'); await seed(s, m)
+    const { env } = await s.identity.buildEnv(m)
+    assert.deepEqual(env.PATH.split(':'), [customDir, managedDir, '/usr/bin', '/bin'])
+    assert.equal(execFileSync('lark-cli', ['--version'], { env, encoding: 'utf8' }), 'custom:cli_alice')
+    const managed = setup(t, { realEnv: { PATH: '/usr/bin:/bin' } })
+    await seed(managed, m)
+    const managedEnv = (await managed.identity.buildEnv(m)).env
+    assert.equal(execFileSync('lark-cli', ['--version'], { env: managedEnv, encoding: 'utf8' }), 'managed:cli_alice')
+    assert.equal(JSON.parse(readFileSync(join(env.LARKSUITE_CLI_CONFIG_DIR, 'config.json'), 'utf8')).strictMode, 'bot')
+  } finally { t.cleanup() }
+})
+
+test('CLI PATH：身份模块现读自定义设置，修改后新环境使用新目录', async () => {
+  const t = tempHome()
+  try {
+    const s = setup(t)
+    const m = member('alice'); await seed(s, m)
+    let custom = null
+    const mod = createIdentityModule({ platform: s.platform, layout: s.layout, logger: {}, settings: { get: () => ({ larkCliPath: custom }) } }, { realEnv: { PATH: '/usr/bin:/bin' } })
+    assert.equal((await mod.identity.buildEnv(m)).env.PATH, '/usr/bin:/bin')
+    const dir = join(t.dir, 'new-cli')
+    mkdirSync(dir, { recursive: true })
+    custom = join(dir, 'lark-cli')
+    writeFileSync(custom, 'fake')
+    assert.equal((await mod.identity.buildEnv(m)).env.PATH, `${dir}:/usr/bin:/bin`)
+  } finally { t.cleanup() }
+})
+
+test('CLI PATH：缺失的 CLI 文件不添加目录，已有 PATH 目录不重复', async () => {
+  const t = tempHome()
+  try {
+    const missing = join(t.dir, 'missing', 'lark-cli')
+    const s = setup(t, { larkCliPath: missing, realEnv: { PATH: '/usr/bin:/bin' } })
+    mkdirSync(join(t.dir, 'missing'), { recursive: true })
+    mkdirSync(join(s.layout.home, 'tools', 'lark-cli', 'node_modules', '.bin'), { recursive: true })
+    const m = member('alice'); await seed(s, m)
+    assert.equal((await s.identity.buildEnv(m)).env.PATH, '/usr/bin:/bin')
+    writeFileSync(missing, 'fake')
+    const duplicate = setup(t, { larkCliPath: missing, realEnv: { PATH: `${join(t.dir, 'missing')}:/usr/bin:/bin` } })
+    await seed(duplicate, m)
+    assert.equal((await duplicate.identity.buildEnv(m)).env.PATH, `${join(t.dir, 'missing')}:/usr/bin:/bin`)
+  } finally { t.cleanup() }
+})
+
+test('CLI PATH win32：自定义 .cmd 使用 Windows 目录解析与分号分隔', async () => {
+  const t = tempHome()
+  try {
+    const custom = 'C:\\Program Files\\Lark CLI\\lark-cli.cmd'
+    const managed = join(t.dir, 'ocb', 'tools', 'lark-cli', 'node_modules', '.bin', 'lark-cli.cmd')
+    const fsx = { ...realFs, existsSync: (p) => p === custom || p === managed || realFs.existsSync(p) }
+    const s = setup(t, { platformId: 'win32', larkCliPath: custom, realEnv: { Path: 'C:\\Windows;C:\\Windows\\System32' }, fs: fsx })
+    const m = member('alice'); await seed(s, m)
+    const { env } = await s.identity.buildEnv(m)
+    assert.deepEqual(env.PATH.split(';'), ['C:\\Program Files\\Lark CLI', win32.dirname(managed), 'C:\\Windows', 'C:\\Windows\\System32'])
+    assert.equal(env.FEISHU_APP_ID, 'cli_alice')
+    assert.equal(env.LARKSUITE_CLI_CONFIG_DIR, s.layout.memberLarkCliDir('alice'))
+  } finally { t.cleanup() }
+})
 
 test('两个成员并行构造环境：目录、署名、lark-cli 配置、HOME 互不相同，密钥互不出现', async () => {
   const t = tempHome()

@@ -84,6 +84,17 @@ test('prompt：新会话、流式文本、用量与终态；协议外的横幅�
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
+test('prompt：回合身份随所有驱动事件传递', async () => {
+  const t = tempHome()
+  const s = setup(t)
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await s.driver.prompt({ sessionKey: 'k', turnId: 'turn-a', text: '你好', cwd: t.dir })
+    assert.ok(s.events.length > 0)
+    assert.ok(s.events.every((e) => e.turnId === 'turn-a'))
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
 test('prompt：工具调用与工具更新事件', async () => {
   const t = tempHome()
   const s = setup(t)
@@ -284,32 +295,26 @@ test('模型：成员指定的模型经 session/set_config_option 设置；不�
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('宿主工具：按智能体能力挂载 http 或 stdio 类型的 MCP 服务', async () => {
-  const t = tempHome()
-  try {
-    const mk = (fakeEnv) => {
-      const calls = []
-      const s = setup(t, fakeEnv, {
-        mcpServersFor: (caps, key) => {
-          calls.push(key)
-          return caps.mcpCapabilities?.http
-            ? [{ type: 'http', name: 'feishu', url: 'http://127.0.0.1:1/mcp/x', headers: [] }]
-            : [{ name: 'feishu', command: 'node', args: ['x.js'], env: [] }]
-        },
-      })
-      return s
-    }
-    for (const [fakeEnv, expectHttp] of [[{ FAKE_HTTP_MCP: '1' }, true], [{}, false]]) {
-      const s = mk(fakeEnv)
+for (const fakeEnv of [{}, { FAKE_HTTP_MCP: '1', FAKE_RESUME: '1' }]) {
+  test(`ACP 会话创建与恢复：标准 mcpServers 为空数组（${fakeEnv.FAKE_RESUME ? 'resume' : 'load'}）`, async () => {
+    const t = tempHome()
+    const s = setup(t, fakeEnv)
+    try {
       await s.driver.start(s.member, { env: s.env })
-      await s.driver.prompt({ sessionKey: 'h', text: 'mcp', cwd: t.dir })
-      const reply = JSON.parse(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''))
-      assert.equal(reply[0].name, 'feishu')
-      assert.equal(reply[0].type === 'http', expectHttp)
+      const first = await s.driver.prompt({ sessionKey: 'h', text: 'mcp', cwd: t.dir })
+      assert.deepEqual(s.calls().find((c) => c.m === 'newSession').mcpServers, [])
       await s.driver.stop()
-    }
-  } finally { t.cleanup() }
-})
+      await s.driver.start(s.member, { env: s.env })
+      const before = s.events.length
+      const again = await s.driver.prompt({ sessionKey: 'h', text: 'mcp', cwd: t.dir, resume: true, acpSessionId: first.acpSessionId })
+      assert.equal(again.resumed, true)
+      assert.equal(again.acpSessionId, first.acpSessionId)
+      const restored = s.calls().find((c) => c.m === (fakeEnv.FAKE_RESUME ? 'resumeSession' : 'loadSession'))
+      assert.deepEqual(restored.mcpServers, [])
+      assert.equal(s.events.slice(before).filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), '[]')
+    } finally { await s.driver.stop(); t.cleanup() }
+  })
+}
 
 test('停止：stop 之后进程已结束，进行中的回合以错误收尾', async () => {
   const t = tempHome()

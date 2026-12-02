@@ -66,7 +66,7 @@ function cfgOf(tpl, backendType, layout) {
       idleTimeoutMs: 0,
       maxBodyChars: 6000,
     },
-    opencode: { defaultDirectory: '/Users/me/proj', defaultModel: '' },
+    agent: { defaultDirectory: '/Users/me/proj', defaultModel: '' },
     _backendType: backendType,
   }
 }
@@ -196,6 +196,7 @@ async function scenarios(tpl, dir, layout) {
     const h = makeHarness(tpl, 'opencode', dir, layout)
     await run(h, [ev({ id: 'om_1', text: '先把配置改了', ms: TS_MS - 200_000 })], ev({ id: 'om_2', text: '@_user_1 开个头', atMe: true, ms: TS_MS - 150_000 }))
     h.bridge.runs.get('ses_probe').state.status = 'done'
+    await h.bridge.flushRun('ses_probe')
     const { body, msg } = await run(h, [ev({ id: 'om_3', text: '改完了，下一步看测试', ms: TS_MS - 60_000 })], ev({ id: 'om_4', text: '@_user_1 继续', atMe: true }))
     out.push({ name: 'B · 群聊 / 话题内 / 续聊 / opencode', body, msg, note: '同会话第二条：长期规则不再重复（xml 下整个 <profile> 都不发，plain 下省掉 once 规则），近况仍带。' })
   }

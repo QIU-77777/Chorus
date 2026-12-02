@@ -64,12 +64,11 @@ export function buildRedactor(env = {}, extra = []) {
  * @param {string} o.probeCwd  探测与登录使用的临时目录
  * @param {object} [o.platform]
  * @param {object} [o.logger]
- * @param {(caps:object, sessionKey:string)=>object[]} [o.mcpServersFor]  给会话挂载的 MCP 服务
  * @param {() => Record<string,string>} [o.baseEnv]  探测与登录用的环境（真实环境，用于读取用户已有的登录状态）
  * @param {string} [o.clientVersion]
  * @returns {AgentDriver}
  */
-export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, mcpServersFor, baseEnv = () => ({ ...process.env }), clientVersion = '0' }) {
+export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), clientVersion = '0' }) {
   const log = logger || console
   const events = new EventEmitter()
   events.setMaxListeners(50)
@@ -91,7 +90,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   /** 权限请求：id → {resolve, sessionKey} */
   const perms = new Map()
 
-  const emit = (type, sessionId, data = {}) => events.emit('event', { type, sessionId, data })
+  const emit = (type, sessionId, data = {}, turn = turns.get(sessionId)) => events.emit('event', { type, sessionId, data, ...(turn?.turnId ? { turnId: turn.turnId } : {}) })
 
   // ---------- 来自智能体的通知与请求 ----------
 
@@ -99,7 +98,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     const key = byAcp.get(n.sessionId)
     const s = key && live.get(key)
     // 恢复会话时智能体会重放历史：那不是新内容，丢弃
-    if (!s || s.loading) return
+    if (!s || s.loading || !turns.has(key) || turns.get(key).ended) return
     const u = n.update || {}
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
@@ -228,7 +227,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     const existing = live.get(sessionKey)
     if (existing && existing.proc === p) return { s: existing, resumed: true }
 
-    const mcpServers = mcpServersFor ? mcpServersFor(p.capabilities, sessionKey) : []
+    const mcpServers = []
     let s = null
     let resumed = false
     let configOptions = null
@@ -298,7 +297,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         })
       }
       const stopReason = turn.cancelled ? 'cancelled' : res.stopReason
-      emit('done', sessionKey, { stopReason })
+      turn.ended = true
+      emit('done', sessionKey, { stopReason }, turn)
       return { stopReason, acpSessionId: s.acpId, resumed }
     } catch (rawErr) {
       cancelPermissions(sessionKey)
@@ -307,9 +307,11 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       if (closed && proc) await Promise.race([proc.exitPromise, new Promise((r) => setTimeout(r, 2000))])
       const err = turn.exitError || (closed ? Object.assign(new Error('智能体进程退出'), { code: 'process_exit' }) : rawErr)
       if (turn.cancelled) {
-        emit('done', sessionKey, { stopReason: 'cancelled' })
+        turn.ended = true
+        emit('done', sessionKey, { stopReason: 'cancelled' }, turn)
         return { stopReason: 'cancelled', acpSessionId: live.get(sessionKey)?.acpId || req.acpSessionId || null, resumed: false }
       }
+      turn.ended = true
       if (isAuthRequired(err)) {
         events.emit('auth_required', { methods: proc?.authMethods || [] })
         emit('error', sessionKey, { code: 'auth_required', message: '这个本地智能体还没有登录。到「本地智能体」页面点「去登录」，或在群里发送 /login。' })
@@ -370,6 +372,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       let abort
       const turn = {
         cancelled: false,
+        turnId: req.turnId,
+        ended: false,
         done: null,
         aborted: new Promise((_, reject) => {
           abort = reject
@@ -422,7 +426,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       return { running: Boolean(proc && !proc.exited), version: proc?.init?.agentInfo?.version || null, name: proc?.init?.agentInfo?.title || proc?.init?.agentInfo?.name || null, stopping }
     },
 
-    /** 当前进程的能力（供 MCP 注入与 /help 使用） */
+    /** 当前进程的 ACP 能力 */
     capabilities() {
       return proc?.capabilities || {}
     },

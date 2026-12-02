@@ -53,7 +53,12 @@
  * @property {'feishu'|string} workspace
  * @property {(chatId:string, card:object, o?:{replyTo?:string|null}) => Promise<string>} sendCard  返回卡片 id
  * @property {(cardId:string, card:object) => Promise<boolean>} patchCard  同一张卡片的频繁更新由实现节流合并
- * @property {(chatId:string, text:string, o?:{replyTo?:string|null}) => Promise<string>} sendText
+ * @property {(chatId:string, text:string, o?:{replyTo?:string|null, uuid?:string, requireMessageId?:boolean, attemptedAt?:number}) => Promise<string>} sendText
+ * @property {() => {ownerId:string, memberId:string}} taskIdentity  当前发送身份，保存在每个任务的交付记录中
+ * @property {(messageId:string, status:'accepted'|'done'|'failed') => Promise<string>} setTaskStatus  返回本身份的状态标识
+ * @property {(messageId:string, reactionId:string) => Promise<void>} clearTaskStatus  仅清除本身份保存的状态
+ * @property {(messageId:string, status:'accepted'|'done'|'failed') => Promise<string|null>} findTaskStatus  请求结果不明时查找本身份的状态
+ * @property {(text:string) => string[]} splitText  按本空间的消息大小限制分片，保留字符与 mention
  * @property {(o:{chatId:string, threadId?:string|null, limit?:number}) => Promise<RecentMessage[]>} fetchRecent
  * @property {() => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
  * @property {(chatId:string) => Promise<{openId:string, name:string, avatar:string|null, isBot:boolean}[]>} listChatMembers
