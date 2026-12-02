@@ -14,7 +14,21 @@ import { tempHome } from './helpers.mjs'
 
 const INSTALL_DIR = fileURLToPath(new URL('../../install/', import.meta.url))
 const read = (f) => readFileSync(join(INSTALL_DIR, f), 'utf8')
-const have = (cmd) => spawnSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { encoding: 'utf8' }).status === 0
+/**
+ * 找可执行文件的绝对路径；找不到返回空串。
+ *
+ * 为什么不用 `have()` 之后直接写命令名：下面几条 pwsh 用例会把子进程的 PATH
+ * 收紧成 /usr/bin:/bin（模拟用户机器上只有系统目录，避免安装脚本顺手找到 node），
+ * 收紧之后按名字找 pwsh 就 ENOENT 了 —— spawnSync 返回 status=null，断言
+ * `null !== 0` 在 macOS 运行器上一直红。这里一次解析成绝对路径，后面都用它。
+ */
+const whichPath = (cmd) => {
+  const r = spawnSync(process.platform === 'win32' ? 'where' : 'which', [cmd], { encoding: 'utf8' })
+  if (r.status !== 0) return ''
+  const first = String(r.stdout || '').split('\n').map((x) => x.trim()).filter(Boolean)[0]
+  return first || ''
+}
+const have = (cmd) => whichPath(cmd) !== ''
 const skipSh = process.platform === 'win32' ? '脚本是 POSIX sh，Windows 运行器上没有 sh' : false
 
 function sh(script, args, { home, path = process.env.PATH, extra = {} }) {
@@ -109,7 +123,7 @@ test('PowerShell 脚本：UTF-8 带 BOM（Windows PowerShell 5.1 才能显示中
   }
 })
 
-const pwsh = process.env.OCB_TEST_PWSH || (have('pwsh') ? 'pwsh' : '')
+const pwsh = process.env.OCB_TEST_PWSH || whichPath('pwsh')
 test('PowerShell 脚本：解析器无语法错误（有 pwsh 时运行）', { skip: pwsh ? false : '本机没有 pwsh（可用 OCB_TEST_PWSH 指定）' }, () => {
   const t = tempHome()
   try {
