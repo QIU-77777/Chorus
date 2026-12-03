@@ -1,39 +1,59 @@
 # 管理页（T4）
 
-目录 `admin/public/`，由守护进程静态托管。零构建：原生 ES 模块 + Web Components（Light DOM），样式用 CSS 变量与 `light-dark()`，浅色/深色跟随系统。
+目录 `admin/public/`，由守护进程静态托管。零构建：原生 ES 模块 + Preact + htm（产物在 `vendor/`，见 `docs/product/admin-frontend.md`），样式用 CSS 变量与 `light-dark()`，浅色与深色跟随系统。
 
-## 结构
+界面的信息架构见 `docs/product/bot-admin.md`：左栏是 Bot，每个 Bot 的默认视图是它此刻在做什么，配置分成档案、环境、账号三处。界面上这个单元叫「Bot」，接口与磁盘上仍叫 `member`。
 
-| 路径 | 职责 |
+## 结构与路由
+
+| 路径 | 视图 |
 |---|---|
-| `index.html` `main.js` `styles.css` | 入口、样式与组件注册 |
-| `copy.zh.js` | 全部界面文案（仅中文）。读取缺失的键会返回 `⟦键⟧` 并在控制台告警；`test/product/admin-copy.test.mjs` 检查代码引用的键都已定义，且文案不含旧术语 |
-| `core/api.js` | 所有 `/api` 请求的唯一出口；统一错误形状（`ApiError`）、401 处理、模拟层切换 |
-| `core/events.js` `core/flow.js` | SSE 订阅；向导类流程（flow）的 SSE + 1.5 秒轮询跟踪 |
-| `core/store.js` `core/status.js` | 智体与智能体共享数据；运行状态到「运行中 / 需登录 / 需配置 / 已停止 / 出错」的映射 |
-| `core/base.js` | 组件基类：`data-act` 点击动作、`data-bind` 输入绑定、`data-submit` 表单；嵌套组件各自处理自己的事件 |
-| `components/` | `app`（外壳、登录）、`welcome`、`wall`、`wizard`（含 `feishu-setup` `github-setup` `env-vars` `dirs` `agents`）、`member` + `member-panels`、`settings` |
-| `mock/mock-server.js` | 浏览器内模拟层，按契约形状模拟全部端点 |
-| `vendor/qrcode.mjs` | qrcode-generator 2.0.4（MIT），生成二维码 |
+| `#/` | Bot 列表（没有 Bot 时进欢迎页） |
+| `#/new` | 新建向导：身份 → 大脑 → 环境 → GitHub → 确认 |
+| `#/m/:id` | Bot 页，默认 `activity` |
+| `#/m/:id/:tab` | `activity` `profile` `environment` `collaborate` `account` `logs` |
+| `#/m/:id/sessions/:key` | 会话详情（含「在飞书里打开这个话题」） |
+| `#/runs/:runId?m=:id` | 一次运行的事实头与事件时间线（进行中按 `run.updated` 追加） |
+| `#/inbox` | 待处理四类 |
+| `#/envs` `#/envs/:envId` | 环境列表与编辑 |
+| `#/agents` | 本地智能体目录（登录、安装） |
+| `#/settings` | 设置 |
+| `#/welcome` | 首次引导 |
 
-路由为哈希路由：`#/`、`#/welcome`、`#/new?agent=<registryId>`、`#/m/<id>/<identity|directory|access|chats|sessions|logs>`、`#/settings`。
+旧深链接就地换成新地址：`identity` → `account`、`directory` → `profile`、`access` 与 `chats` → `collaborate`、`sessions` → `activity`。
+
+| 文件 | 职责 |
+|---|---|
+| `index.html` `main.js` `styles.css` | 入口、样式与根组件挂载 |
+| `copy.zh.js` | 全部界面文案（仅中文）。缺失键返回 `⟦键⟧` 并告警；`test/product/admin-copy.test.mjs` 检查引用的键都已定义，且文案不含旧术语 |
+| `core/api.js` | 所有 `/api` 请求的唯一出口；统一错误形状（`ApiError`）、401 处理、模拟层切换 |
+| `core/router.js` | 哈希路由与旧深链接重定向 |
+| `core/store.js` `core/status.js` `core/activity.js` | Bot、环境、待处理共享数据；错误码与运行状态到页面状态的映射；左栏一行活动摘要 |
+| `core/runfmt.js` `core/profile.js` | 运行记录的排版；档案字段名、版本比较与行级差异 |
+| `components/shell.js` | 左栏 + 主区 |
+| `components/wall.js` `member.js` | Bot 列表；Bot 页头部与标签页 |
+| `components/bot-*.js` | 活动（含会话详情）、档案、环境、协作、账号、日志 |
+| `components/run-detail.js` `inbox.js` `envs.js` | 运行详情、待处理、环境库 |
+| `components/wizard.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步与本地智能体目录 |
+| `components/dirs.js` `env-vars.js` | 目录选择（单目录 / 环境多目录）与环境变量编辑 |
+| `mock/mock-server.js` | 浏览器内模拟层，按契约形状模拟全部端点 |
 
 ## 模拟层
 
-打开 `/?mock=1`（有智体）或 `/?mock=empty`（无智体），可加 `&legacy=1`（多一个还没有选择本地智能体的智体）、`&delay=毫秒` 控制向导步骤推进速度。`?mock=0` 关闭。`window.__ocbMock` 提供 `setStatus`、`setAgent`、`emit` 等测试入口。正式使用时不会加载模拟层。
+打开 `/?mock=1`（有 Bot）、`/?mock=empty`（没有 Bot）或 `/?mock=busy`（一个在跑的任务、一条待批准、一条送达不明、一次被接力上限拦下）。可加 `&legacy=1`（多一个还没有选择本地智能体的 Bot）、`&delay=毫秒` 控制向导步骤推进速度、`&latency=毫秒` 控制请求延迟。`?mock=0` 关闭。
+
+`window.__ocbMock` 提供测试入口：`setStatus`、`setAgent`、`setProfile`、`advanceRun`（推进在跑的任务，推完就收尾）、`inbox()`、`groupRules(id)`，以及 `members`、`profiles`、`environments`、`runs`、`approvals` 等数据。
 
 ## 状态映射
 
-错误码到页面状态的对照表在契约 `contract.md` §5.3「错误码与页面状态」，`core/status.js` 的 `STATUS_BY_CODE` 与它逐行一致（`test/product/status-map.test.mjs` 比对）。表里没有的码显示「出错」。需要用户处理的状态在智体详情头部给出直达按钮：需配置跳到「工作目录」或「身份」标签页，需登录打开登录对话框。`agent.registryId='unmapped'`（还没有选择本地智能体）的智体显示「需配置」，按钮为「选择本地 agent」，在「工作目录」页的下拉框里选择后才能保存与启动。
+`core/status.js` 的 `deriveStatus` 把运行状态归为运行中、需登录、需配置、已停止、出错（另有启动中、停止中）；`botStatus` 再把运行中细分为工作中、空闲、等待处理：有待批准是等待处理，有在跑的任务是工作中，否则空闲。
 
-## 设置与常用目录
+错误码到页面状态的对照表在契约 `contract.md` §5.3「错误码与页面状态」，`STATUS_BY_CODE` 与它逐行一致（`test/product/status-map.test.mjs` 比对）。表里没有的码显示「出错」。需要处理的错误在 Bot 页头部给出直达按钮，去处是新的标签页：账号、档案、环境，或打开本地智能体登录。
 
-常用目录保存在守护进程设置 `favoriteDirs` 里；页面启动时若设置为空而浏览器 `localStorage` 的 `ocb.favDirs` 有旧数据，则一次性迁移进设置并删除本地副本。设置页只有守护进程信息、开机自启、开放浏览器、日志级别与守护进程日志。
+## 待处理
 
-## 权限模式
-
-智体详情「权限」页的「权限请求」：默认「每次发卡片确认」；可改为「自动放行以下类型」，类别为读取、搜索、访问网页、思考、编辑（执行命令、删除、移动永远发卡片）。热生效，不需要重启。
+四类待办全部由现有数据算出，不另建状态表：批准来自待批准登记，需要处理来自运行状态，答复送达不明来自交付记录的 `uncertain`，被接力上限拦下来自 `outcome:"chain_stopped"` 的运行。左栏角标是四类之和，随 `inbox.updated` 事件更新。
 
 ## 测试
 
-`npm run test:product:admin`（已包含在 `npm run test:product`）：Playwright（`playwright-core`，驱动本机已有的 Chromium 系浏览器；可用 `OCB_TEST_BROWSER` 指定可执行文件）对临时 `OCB_HOME` 的真实守护进程做端到端冒烟，截图写入 `docs/product/screenshots/`。
+`npm run test:product:admin`（已包含在 `npm run test:product`）：Playwright（`playwright-core`，驱动本机已有的 Chromium 系浏览器；可用 `OCB_TEST_BROWSER` 指定可执行文件）对临时 `OCB_HOME` 的真实守护进程与模拟层做端到端冒烟，截图写入 `docs/product/screenshots/`。

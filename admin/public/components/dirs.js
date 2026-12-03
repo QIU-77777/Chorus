@@ -1,5 +1,6 @@
 /**
- * 工作目录选择：目录浏览器对话框 + 常用目录（保存在守护进程设置里）+ 目录字段。
+ * 目录选择：目录浏览器对话框 + 常用目录（保存在守护进程设置里）+ 单目录字段 + 多目录列表。
+ * 多目录列表用在环境（向导与环境页）：一个主目录，其余是附带目录。
  */
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
@@ -12,7 +13,8 @@ import { toast } from '../ui/toast.js'
 import { useStore } from '../core/hooks.js'
 import { pathBase } from '../core/util.js'
 
-export const recentDirs = () => [...new Set(store.members.map((m) => m.agent?.cwd).filter(Boolean))]
+/** 环境里已经在用的目录：目录字段的候选之一 */
+export const recentDirs = () => [...new Set(store.environments.flatMap((e) => (e.dirs || []).map((d) => d.path)).filter(Boolean))]
 
 /** 目录浏览器（对话框内容）：逐级浏览，选中后把路径交回调用方 */
 export function DirPicker({ start }) {
@@ -92,12 +94,12 @@ export function DirField({ value, onChange }) {
   return html`<div class="stack-sm">
     <div class="row">
       <div class="input grow ellipsis mono" data-testid="dir-value" style="display:flex;align-items:center"
-        >${value || html`<span class="muted">${t.agent.dirNone}</span>`}</div
+        >${value || html`<span class="muted">${t.dirs.none}</span>`}</div
       >
-      <button class="btn" type="button" onClick=${pick} data-testid="dir-pick">${t.agent.dirPick}</button>
+      <button class="btn" type="button" onClick=${pick} data-testid="dir-pick">${t.dirs.pick}</button>
       ${value
         ? html`<button class="btn btn-ghost" type="button" onClick=${() => toggle(value)} aria-pressed=${String(isFav)}
-            >${isFav ? '★' : '☆'} ${isFav ? t.agent.favRemove : t.agent.favAdd}</button
+            >${isFav ? '★' : '☆'} ${isFav ? t.dirs.favRemove : t.dirs.favAdd}</button
           >`
         : null}
     </div>
@@ -109,7 +111,7 @@ export function DirField({ value, onChange }) {
               >${fav ? '★ ' : ''}${pathBase(p)}${fav
                 ? html`<button
                     class="x"
-                    aria-label=${t.agent.favRemove}
+                    aria-label=${t.dirs.favRemove}
                     onClick=${(e) => {
                       e.stopPropagation()
                       toggle(p)
@@ -122,5 +124,34 @@ export function DirField({ value, onChange }) {
           })}
         </div>`
       : null}
+  </div>`
+}
+
+/**
+ * 多目录列表：环境的工作目录。第一个加进来的是主目录，也可以把别的改成主目录。
+ * value 是 [{path, primary}]；至少要有一项，且恰好一个 primary。
+ */
+export function DirListField({ value = [], onChange }) {
+  const dirs = value || []
+  const add = async () => {
+    const p = await pickDirectory(dirs[0]?.path)
+    if (p && !dirs.some((d) => d.path === p)) onChange([...dirs, { path: p, primary: dirs.length === 0 }])
+  }
+  const setPrimary = (path) => onChange(dirs.map((d) => ({ ...d, primary: d.path === path })))
+  return html`<div class="stack-sm" data-testid="dir-list">
+    ${dirs.length
+      ? dirs.map(
+          (d) => html`<div class="list-item" key=${d.path} data-testid="dir-row">
+            <label class="row grow" title=${t.envs.primary}>
+              <input type="radio" name="primary-dir" checked=${!!d.primary} onChange=${() => setPrimary(d.path)} data-testid="dir-primary" />
+              <span class="mono ellipsis">${d.path}</span>
+            </label>
+            <button class="btn btn-sm btn-ghost" onClick=${() => onChange(dirs.filter((x) => x.path !== d.path))} disabled=${dirs.length <= 1} aria-label=${t.dirs.remove}>
+              ✕
+            </button>
+          </div>`,
+        )
+      : html`<div class="muted">${t.envs.dirEmpty}</div>`}
+    <div><button class="btn btn-sm" type="button" onClick=${add} data-testid="dir-add">${t.envs.dirAdd}</button></div>
   </div>`
 }

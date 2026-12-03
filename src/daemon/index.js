@@ -13,8 +13,10 @@ import { atomicWriteJson } from '../platform/common.js'
 import { AuthManager } from './auth.js'
 import { EventBus } from './events.js'
 import { FlowManager } from './flows.js'
+import { EnvironmentStore } from './environments.js'
 import { createLogger } from './logger.js'
-import { MemberRegistry } from './members.js'
+import { MemberRegistry, migrateMembersV2 } from './members.js'
+import { ProfileStore } from './profiles.js'
 import { createDaemonServer } from './server.js'
 import { SettingsStore } from './settings.js'
 import { MemberSupervisor } from './supervisor.js'
@@ -44,7 +46,7 @@ export function readDaemonJson(layout) {
 
 /**
  * @param {{home:string, platform?:import('../platform/index.js').Platform, port?:number, modules?:object,
- *   publicDir?:string, checkCwd?:boolean, logLevel?:string, echoLog?:boolean, writeDaemonJson?:boolean}} opts
+ *   publicDir?:string, logLevel?:string, echoLog?:boolean, writeDaemonJson?:boolean}} opts
  */
 export async function createDaemon(opts) {
   const layout = createLayout(resolve(opts.home))
@@ -56,7 +58,12 @@ export async function createDaemon(opts) {
   const events = new EventBus()
   const auth = new AuthManager({ layout })
   const flows = new FlowManager({ events, secrets: platform.secrets, layout, logger })
-  const members = new MemberRegistry({ layout, events, secrets: platform.secrets, logger, checkCwd: opts.checkCwd !== false })
+  // 环境与档案先于成员建好：成员只引用它们，加载成员时要能查到
+  const environments = new EnvironmentStore({ layout, logger })
+  const profiles = new ProfileStore({ layout, logger })
+  // v1 → v2 迁移必须在读取成员之前完成：加载成员时读的是 v2 结构（契约 §13）
+  await migrateMembersV2({ layout, environments, profiles, secrets: platform.secrets, logger })
+  const members = new MemberRegistry({ layout, events, secrets: platform.secrets, logger, environments, profiles })
 
   /** @type {import('./context.js').DaemonContext} */
   const ctx = {
@@ -71,6 +78,8 @@ export async function createDaemon(opts) {
     events,
     flows,
     auth,
+    environments,
+    profiles,
     members,
     supervisor: null,
     logger,

@@ -1,5 +1,5 @@
 /**
- * 应用外壳：认证检查、顶栏、路由到各视图、连接状态条、顶部提示与对话框容器。
+ * 应用外壳的入口：认证检查、左栏 + 主区、路由到各视图、连接状态条、顶部提示与对话框容器。
  *
  * 视图是纯渲染的组件：外壳自己只在认证阶段变化时重绘，交给 Preact 做差异更新，
  * 所以 SSE 推送不会打断视图里的输入。
@@ -8,20 +8,30 @@ import { Fragment } from '../vendor/preact.module.mjs'
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
-import { api, ApiError, onUnauthorized, isMock } from '../core/api.js'
-import { parseHash, navigate, useRoute } from '../core/router.js'
+import { api, ApiError, onUnauthorized } from '../core/api.js'
+import { parseHash, useRoute } from '../core/router.js'
 import { startEvents, onConnection, isConnected } from '../core/events.js'
-import { store, loadMembers, loadAgents, loadFavorites, initStoreEvents } from '../core/store.js'
+import { store, loadMembers, loadAgents, loadFavorites, loadEnvironments, loadInbox, initStoreEvents } from '../core/store.js'
+import { navigate } from '../core/router.js'
 import { Spinner } from '../ui/blocks.js'
 import { Toasts } from '../ui/toast.js'
 import { DialogHost } from '../ui/dialog.js'
+import { Shell } from './shell.js'
 import { Wall } from './wall.js'
 import { Welcome } from './welcome.js'
 import { Wizard } from './wizard.js'
 import { MemberPage } from './member.js'
 import { Settings } from './settings.js'
+import { InboxPage } from './inbox.js'
+import { EnvListPage, EnvEditPage } from './envs.js'
+import { AgentsPage } from './agents.js'
+import { RunPage } from './run-detail.js'
+import { SessionPage } from './bot-activity.js'
 
-const VIEWS = { wall: Wall, welcome: Welcome, wizard: Wizard, member: MemberPage, settings: Settings }
+/** 有左栏的页面 */
+const IN_SHELL = { wall: Wall, wizard: Wizard, member: MemberPage, settings: Settings, inbox: InboxPage, envs: EnvListPage, env: EnvEditPage, agents: AgentsPage, run: RunPage }
+/** 没有左栏的页面 */
+const FULL_PAGE = { welcome: Welcome }
 
 export function App() {
   const route = useRoute()
@@ -42,10 +52,10 @@ export function App() {
         return
       }
       initStoreEvents()
-      await Promise.all([loadMembers(), loadAgents(), loadFavorites()])
+      await Promise.all([loadMembers(), loadAgents(), loadFavorites(), loadEnvironments(), loadInbox()])
       startEvents()
       setConnected(isConnected())
-      // 首次进入且没有成员：走欢迎引导
+      // 首次进入且没有 Bot：走欢迎引导
       const r = parseHash()
       if (r.name === 'wall' && store.membersLoaded && !store.members.length && !store.membersError && !sessionStorage.getItem('ocb.skipWelcome')) {
         navigate('/welcome', { replace: true })
@@ -59,10 +69,10 @@ export function App() {
     }
   }, [])
 
-  // 换页回到顶部（同一成员内换标签页也算换页）
+  // 换页回到顶部（同一 Bot 内换标签页也算换页）
   useEffect(() => {
     window.scrollTo({ top: 0 })
-  }, [route.name, route.params.id, route.params.tab])
+  }, [route.name, route.params.id, route.params.tab, route.params.session, route.params.runId])
 
   const logout = async () => {
     try {
@@ -77,23 +87,21 @@ export function App() {
   if (phase === 'boot') body = html`<div class="page"><${Spinner} /></div>`
   else if (phase === 'login') body = html`<${Login} offline=${offline} />`
   else {
-    const View = VIEWS[route.name] || Wall
-    // 同一成员内换标签页只更新参数，不销毁视图；换成员才重建
-    const key = route.name === 'member' ? `member:${route.params.id}` : route.name
-    const nav = route.name === 'settings' ? 'settings' : 'wall'
-    body = html`<${Fragment}>
-      <header class="topbar">
-        <a class="brand" href="#/"><img src="/logo.png" alt="" width="24" height="24" />${t.brand}</a>
-        <nav class="topnav" aria-label="主导航">
-          <a href="#/" data-nav="wall" aria-current=${nav === 'wall' ? 'page' : undefined}>${t.nav.members}</a>
-          <a href="#/settings" data-nav="settings" aria-current=${nav === 'settings' ? 'page' : undefined}>${t.nav.settings}</a>
-        </nav>
-        ${isMock ? html`<span class="tag">模拟数据</span>` : null}
-        <button class="btn btn-ghost btn-sm" onClick=${logout}>${t.nav.logout}</button>
-      </header>
-      <div class="conn-banner" role="status" hidden=${connected}>${t.common.connectionLost}</div>
-      <main id="view"><${View} key=${key} route=${route} /></main>
-    <//>`
+    // 会话详情挂在 Bot 页的路由下，但整页显示消息
+    const isSession = route.name === 'member' && route.params.session
+    const Full = FULL_PAGE[route.name]
+    if (Full) {
+      body = html`<${Fragment}><div class="corner"><button class="btn btn-ghost btn-sm" onClick=${logout}>${t.nav.logout}</button></div><main id="view"><${Full} /></main><//>`
+    } else {
+      const View = isSession ? SessionPage : IN_SHELL[route.name] || Wall
+      const key = route.name === 'member' ? `member:${route.params.id}` : route.name === 'run' ? `run:${route.params.runId}` : route.name
+      body = html`<${Fragment}>
+        <${Shell} route=${route} onLogout=${logout}>
+          <div class="conn-banner" role="status" hidden=${connected}>${t.common.connectionLost}</div>
+          <${View} key=${key} route=${route} />
+        <//>
+      <//>`
+    }
   }
 
   return html`<${Fragment}>${body}<${Toasts} /><${DialogHost} /><//>`

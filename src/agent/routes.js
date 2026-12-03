@@ -1,9 +1,13 @@
 /** T1 路由：本地智能体目录、登录 flow、会话历史。键与 src/daemon/routes.js 一致（契约 §5.2、§5.6）。 */
 import { ApiError, badRequest, notFound, reply } from '../daemon/api-error.js'
+import { summaryOf } from '../runs.js'
 import { runLogin } from './login.js'
-import { listMessages, listSessions } from './sessions-view.js'
+import { eventsOfRun, listMessages, listSessions } from './sessions-view.js'
 
 const svc = (ctx) => ctx.modules.agent.service
+
+/** 成员的运行表；成员从没启动过也有，空的 */
+const runsOf = (ctx, id) => svc(ctx).runsOf(id)
 
 function requireAgent(ctx, id) {
   const a = svc(ctx).catalog.get(id)
@@ -91,6 +95,52 @@ export const routes = {
       limit: req.query.get('limit') || 50,
       cursor: req.query.get('cursor'),
     })
+  },
+
+  'GET /api/members/:id/runs': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    const { runs, nextCursor } = runsOf(ctx, id).list({
+      cursor: req.query.get('cursor'),
+      limit: req.query.get('limit') || 30,
+      outcome: req.query.get('outcome') || null,
+    })
+    return { runs: runs.map((r) => summaryOf(r, id)), nextCursor }
+  },
+
+  'GET /api/members/:id/runs/:runId': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    const run = runsOf(ctx, id).get(req.params.runId)
+    if (!run) throw notFound(`没有这次运行：${req.params.runId}`)
+    const live = svc(ctx).liveOf(id)
+    return { run: summaryOf(run, id), events: eventsOfRun({ layout: ctx.layout, live }, id, run) }
+  },
+
+  // 与飞书 /stop 同一个动作：调用驱动层的中止（规格 §10.6）
+  'POST /api/members/:id/runs/:runId/cancel': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    if (!runsOf(ctx, id).get(req.params.runId)) throw notFound(`没有这次运行：${req.params.runId}`)
+    const live = svc(ctx).liveOf(id)
+    const ok = await live?.bridge?.cancelRun?.(req.params.runId)
+    if (!ok) throw new ApiError(409, 'run_not_active', '这次运行已经结束，没有可中止的任务', { owner: 'T1' })
+    return { ok: true, cancelled: true }
+  },
+
+  'GET /api/members/:id/usage': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return { days: runsOf(ctx, id).usage({ days: req.query.get('days') || 7 }) }
+  },
+
+  // 管理页作答一条授权申请（规格 §10.5）：同一个 requestId 只有第一次生效
+  'POST /api/inbox/approvals/:requestId': async (req, ctx) => {
+    const decision = req.body?.decision
+    if (decision !== 'allow' && decision !== 'deny') throw badRequest('invalid_request', 'decision 只能是 allow 或 deny')
+    const requestId = req.params.requestId
+    for (const m of ctx.members.list()) {
+      const bridge = svc(ctx).liveOf(m.id)?.bridge
+      if (!bridge?.approvals?.has(requestId)) continue
+      if ((await bridge.answerApproval(requestId, decision)) === 'handled') return { handled: true }
+    }
+    throw new ApiError(409, 'approval_gone', '这条批准已经处理过，或对应的申请已经不在了', { owner: 'T1' })
   },
 
   'GET /api/members/:id/sessions/:key/messages': async (req, ctx) => {

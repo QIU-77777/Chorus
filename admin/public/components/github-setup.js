@@ -1,7 +1,7 @@
 /**
  * GitHub 身份配置：一键创建 App / 已有 App 或令牌 / 暂不配置。
- * 向导第三步与成员详情的「更换 GitHub 身份」共用。
- * 选择有效时把可直接放进成员 github 字段的对象交给调用方；
+ * 向导第四步与账号页的「更换 GitHub 身份」共用。
+ * 选择有效时把可直接放进 Bot 的 github 字段的对象交给调用方；
  * 尚未完成（例如创建 App 的中途）时给出 null。
  */
 import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'

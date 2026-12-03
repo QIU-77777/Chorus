@@ -60,8 +60,8 @@ test('内置 prompts.json 通过 validateDoc', () => {
   assert.deepEqual(r.errors, [])
   assert.equal(r.ok, true)
   assert.equal(doc.version, 2)
-  // 只保留 identity / source / ids 三组短语，不再有 layout / always / once
-  assert.deepEqual(Object.keys(doc.phrases).sort(), ['identity', 'ids', 'source'])
+  // 短语只有这几组：身份、来源、协作 id、接手方式；不再有 layout / always / once
+  assert.deepEqual(Object.keys(doc.phrases).sort(), ['handoff', 'identity', 'ids', 'source'])
   assert.deepEqual(Object.keys(doc.phrases.identity).sort(), ['bot', 'opencode'])
   assert.equal('layout' in doc || 'always' in doc || 'once' in doc, false)
   // 每条块都带名字、归属与时机，从上往下读一遍就知道模型收到什么
@@ -475,7 +475,9 @@ async function daemonWithMember() {
   const cwd = h.mkdir('work')
   const stage = await h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'sec' })
   const r = await h.api('POST', '/api/members', {
-    name: 'Mock Bot', id: 'mockbot', agent: { registryId: 'fake-acp', cwd },
+    name: 'Mock Bot', id: 'mockbot',
+    environment: { name: 'Mock 环境', dirs: [{ path: cwd, primary: true }] },
+    profile: { agent: { registryId: 'fake-acp' } },
     feishu: { appId: 'cli_x', appSecretRef: stage.json.ref, ownerOpenId: 'ou_1' }, start: false,
   })
   assert.equal(r.status, 201, r.text)
@@ -519,28 +521,33 @@ test('群规则接口：读写、空串删除、长度上限、未知成员 404'
 
 // ---------- 9. 成员分工字段 ----------
 
-test('成员分工：role 与 instructions 落盘，热生效不要求重启', async () => {
+test('成员分工：role 与 instructions 写进档案，热生效不要求重启', async () => {
   const h = await daemonWithMember()
   try {
-    let r = await h.api('PATCH', '/api/members/mockbot', { agent: { role: '审查员', instructions: '只评审，不改代码' } })
+    const save = (agent) => h.api('PUT', '/api/members/mockbot/profile', { profile: { agent: { registryId: 'fake-acp', ...agent } } })
+    let r = await save({ role: '审查员', instructions: '只评审，不改代码' })
     assert.equal(r.status, 200, r.text)
     assert.equal(r.json.restartRequired, false, '分工每回合现读，不需要重启')
-    const disk = JSON.parse(readFileSync(join(h.daemon.ctx.layout.memberJson('mockbot')), 'utf8'))
-    assert.equal(disk.agent.role, '审查员')
-    assert.equal(disk.agent.instructions, '只评审，不改代码')
-    assert.equal(disk.agent.registryId, 'fake-acp', 'PATCH 只改分工，其他字段不动')
+    assert.deepEqual(r.json.changed, ['agent.role', 'agent.instructions'])
+    const disk = JSON.parse(readFileSync(join(h.daemon.ctx.layout.memberProfileJson('mockbot')), 'utf8'))
+    const cur = disk.versions[String(disk.current)].profile.agent
+    assert.equal(cur.role, '审查员')
+    assert.equal(cur.instructions, '只评审，不改代码')
+    assert.equal(cur.registryId, 'fake-acp')
+    assert.equal(JSON.parse(readFileSync(join(h.daemon.ctx.layout.memberJson('mockbot')), 'utf8')).profileVersion, disk.current, '成员记下当前版本')
 
-    r = await h.api('PATCH', '/api/members/mockbot', { agent: { role: 'x'.repeat(13) } })
+    r = await save({ role: 'x'.repeat(13) })
     assert.equal(r.status, 400)
     assert.equal(r.json.field, 'agent.role')
-    r = await h.api('PATCH', '/api/members/mockbot', { agent: { instructions: 'y'.repeat(4001) } })
+    r = await save({ instructions: 'y'.repeat(4001) })
     assert.equal(r.status, 400)
     assert.equal(r.json.field, 'agent.instructions')
 
-    // 换模型这类启动参数才要求重启；成员没在跑时一律 false，所以这里比的是字段本身
-    r = await h.api('PATCH', '/api/members/mockbot', { agent: { model: 'some-model' } })
-    assert.equal(r.json.agent.model, 'some-model')
-    assert.equal(r.json.agent.role, '审查员', '改模型不丢分工')
+    r = await save({ role: '审查员', instructions: '只评审，不改代码', model: 'some-model' })
+    assert.equal(r.json.changed.sort().join(), 'agent.model')
+    const one = await h.api('GET', '/api/members/mockbot')
+    assert.equal(one.json.agent.model, 'some-model')
+    assert.equal(one.json.agent.role, '审查员', '改模型不丢分工')
   } finally { await h.close() }
 })
 
@@ -568,17 +575,22 @@ test('管理页：身份页分工保存热生效，群规则对话框写进接�
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } })
   const page = await ctx.newPage()
   try {
-    await page.goto(`${uiDaemon.daemon.origin}/?mock=1&delay=0&latency=0#/m/atlas`)
-    await page.getByRole('heading', { name: /Atlas/ }).waitFor()
+    // 分工在档案页；保存走 PUT /profile，生成新版本
+    await page.goto(`${uiDaemon.daemon.origin}/?mock=1&delay=0&latency=0#/m/atlas/profile`)
+    await page.locator('.bot-head h1', { hasText: '小K' }).waitFor()
     await page.getByTestId('persona-role').fill('审查员')
     await page.getByTestId('persona-instructions').fill('只评审，不改代码')
-    await page.getByTestId('persona-save').click()
+    await page.getByTestId('profile-save').click()
+    const savedProfile = () => page.evaluate(() => {
+      const p = window.__ocbMock.profiles.get('atlas')
+      return p.versions.get(p.current).profile
+    })
     await page.waitForFunction(() => window.__ocbMock.members.get('atlas').agent.role === '审查员')
-    assert.equal(await page.evaluate(() => window.__ocbMock.members.get('atlas').agent.instructions), '只评审，不改代码')
+    assert.equal((await savedProfile()).agent.instructions, '只评审，不改代码')
     assert.equal(await page.locator('[data-testid="persona-restart"]').count(), 0, '不提示重启')
 
     // 群规则：列表里每个群一个入口，写进接口
-    await page.getByRole('link', { name: '加入群聊' }).click()
+    await page.locator('nav.tabs a[data-tab="collaborate"]').click()
     await page.getByTestId('chat-rules-oc_1').click()
     await page.getByTestId('rules-text').waitFor()
     // 对话框里的问号必须渲染成气泡组件，不能把标签源码当文本显示（append(Raw) 的坑）

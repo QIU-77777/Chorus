@@ -41,9 +41,13 @@
 │   ├── registry.json           ACP 注册表缓存（T1 拥有内容）
 │   └── probe.json              本地 agent探测结果缓存（T1 拥有内容）
 ├── flows/secrets.json          { version:1, refs:[...] } 向导暂存密钥引用清单，崩溃后启动时据此清扫
-├── secrets/<scope>/<key>.dpapi 仅 Windows：内部作用域（_flow-*）的 DPAPI 密文
+├── secrets/<scope>/<key>.dpapi 仅 Windows：内部作用域（_flow-*、env-*）的 DPAPI 密文
+├── environments/<id>/
+│   └── environment.json        环境：工作目录与共享变量（§3.3）
 └── members/<id>/
-    ├── member.json             §3 Member
+    ├── member.json             §3.2 Member（v2）
+    ├── member.v1.json          v1→v2 升级时保留的旧文件原件，只用于手工排查
+    ├── profile.json            档案与全部历史版本（§3.4）
     ├── state.json              智体运行态与会话索引（T1 拥有格式，见 §6.1）
     ├── group-rules.json        这个智体在各群里的规则 {version:1, rules:{<chat_id>:{text, updatedAt}}}（T0 拥有格式，见 §5.3）
     ├── peers.json              同伴通讯录 { version:1, peers:{ <open_id>:{memberId,name} } }（T3 拥有，见 §6.3）
@@ -52,6 +56,8 @@
     │   ├── .config/gh/         GH_CONFIG_DIR
     │   └── .ocb-bin/           gh 包装脚本目录（PATH 前置）
     ├── sessions/               ACP 会话落盘（会话历史只读展示的数据来源，T1 拥有格式）
+    ├── runs/<yyyy-mm-dd>.jsonl 运行记录，一行一次运行（T1 拥有格式）；明细保留 30 天
+    ├── usage.json              每日用量汇总，永久保留；明细删除之前先并进这里
     ├── secrets/<key>.dpapi     仅 Windows：智体密钥的 DPAPI 密文
     └── logs/member.log         智体日志
 ```
@@ -64,30 +70,26 @@
 
 密钥只存引用，不落明文。引用格式 `secret://<scope>/<key>`：
 
-- `scope`：智体 id，或内部作用域 `_flow-<flowId>`（向导暂存，见 §5.4）。正则 `^(?:[a-z0-9][a-z0-9-]{0,31}|_[a-z0-9-]{1,48})$`。
+- `scope`：智体 id、环境作用域 `env-<环境 id>`，或内部作用域 `_flow-<flowId>`（向导暂存，见 §5.4）。正则 `^(?:[a-z0-9][a-z0-9-]{0,31}|_[a-z0-9-]{1,48})$`。
 - `key`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。约定的 key：`feishu.appSecret`、`github.privateKey`、`github.clientSecret`、`github.webhookSecret`、`github.pat`、`env.<KEY>`。
 - macOS：Keychain，service 名 `ocb`（`BRAND.keychainService`），account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
 - Windows：DPAPI 密文文件，位置见 §2。
-- 智体只能引用自己的作用域或 `_flow-` 暂存作用域。校验在 `normalizeMember`。
+- 智体只能引用自己的作用域、`_flow-` 暂存作用域，以及自己所引用环境的作用域 `env-<environmentId>`；环境变量只能引用本环境的作用域或 `_flow-` 暂存。校验在 `normalizeMember`（§3.2）与 `normalizeEnvironment`（§3.3）。共享环境等于共享密钥，这条是隔离边界。
 
 ### 3.2 Member（`members/<id>/member.json`）
 
+v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑」在环境里（§3.3）。
+
 ```jsonc
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "alice",                       // ^[a-z0-9][a-z0-9-]{0,31}$ ；创建后不可改
   "name": "Alice",                     // 显示名，1-40 字符
   "createdAt": "2026-01-01T00:00:00.000Z",
   "updatedAt": "2026-01-01T00:00:00.000Z",
   "enabled": true,                     // 守护进程启动时是否自动拉起
-  "agent": {
-    "registryId": "claude-acp",        // ACP 注册表条目 id
-    "model": null,                     // null = 用智能体自己的默认模型
-    "cwd": "/abs/path",                // 绝对路径，创建时必须存在
-    "extraArgs": [],                   // 追加到智能体启动命令的参数
-    "role": "前端审查员",               // 角色标签，最长 12 字；空串 = 不额外说明
-    "instructions": ""                 // 分工与要求，最长 4000 字；与 role 一起每回合拼进提示词
-  },
+  "profileVersion": 7,                 // 当前使用的档案版本；内容见 profile.json（§3.4）
+  "environmentId": "pay",              // 环境 id（§3.3）；不存在时保存返回 invalid_member
   "feishu": {
     "appId": "cli_xxx",
     "domain": "feishu",                // "feishu" | "lark"
@@ -101,7 +103,8 @@
     },
     "bots": {                          // 哪些智体（飞书应用）能派活给这个智体
       "enabled": true,                 // 同群互通总开关，默认开
-      "blockedAppIds": ["cli_xxx"]     // 不响应的 app_id；只有发过言、被认出过的才挡得住
+      "blockedAppIds": ["cli_xxx"],    // 不响应的 app_id；只有发过言、被认出过的才挡得住
+      "maxChain": 5                    // 同一话题内连续由智体触发的轮次上限，1-20，默认 5
     }
   },
   "github": {
@@ -112,23 +115,93 @@
                                        //   privateKeyRef, clientSecretRef|null, webhookSecretRef|null }
     "pat": null                        // mode=pat 时：{ tokenRef, login }
   },
-  "env": [                             // API 密钥、基础 URL 与其他 CLI 设置，以环境变量注入子进程
-    { "key": "NPM_TOKEN", "valueRef": "secret://alice/env.NPM_TOKEN" }
-  ],
-  "permissions": {                     // 本地 agent 申请操作权限时桥接如何处理（见下文「权限请求」）
-    "askKinds": []                     // 默认全部放行；勾中的类别发卡片等人点，取值即 ACP 的 ToolKind
-  }
+  "env": [                             // 本智体专属变量，同名时覆盖环境的（§3.3）；值进 secret://<id>/env.<KEY>
+    { "key": "KIMI_API_KEY", "valueRef": "secret://alice/env.KIMI_API_KEY" }
+  ]
 }
 ```
 
 规则：
 
-- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。
+- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。环境的共享变量用同一套规则。
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
-- **权限请求**（`permissions`）：本地 agent 经 ACP `session/request_permission` 申请操作时，默认全部放行——桥接直接选「允许一次」，不发卡片。`askKinds` 里勾中的类别发卡片等人点。`askKinds` 的取值就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文，不另起中文名。`kind` 缺失或认不出来时按 `other` 处理。自动放行只选「允许一次」，不会替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。读盘升级：旧字段 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other`，旧 `mode:'ask'` 换算成全部勾选；两者都只在读盘时生效，`PATCH` 里不再认。违规取值 400 `invalid_member`，`field` 为 `permissions.askKinds`。
-- 运行状态不写进 member.json，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
-- `agent.role` / `agent.instructions` 是「分工」：不参与启动参数，Bridge 每回合现读并拼进 `<profile>`。`role` 超过 12 字返 400 `invalid_member`（`field` 为 `agent.role`），`instructions` 超过 4000 字同理。
-- 热生效字段：`feishu.access`、`feishu.bots`、`permissions`、`agent.role`、`agent.instructions`、`name`。FeishuHub 每条消息现读 `ctx.members.get(id)`，不缓存。其余字段变化时 `PATCH` 响应带 `restartRequired:true`。
+- **运行状态不写进 member.json**，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
+- 运行时视图：`ctx.members.runtime(id)` 把当前档案的 `agent` 字段与环境的**主目录**合到成员上（`agent.cwd` = 环境主目录），交给驱动层与身份层。引用的环境不存在时抛 `env_not_found`。
+- 读盘：v1 文件由守护进程启动时的迁移改成 v2（§13 of bot-admin.md）；成员里出现模型不认识的旧字段时静默丢弃。
+- 热生效字段：`feishu.access`、`feishu.bots`、`name`、`enabled`。其余字段变化时 `PATCH` 响应带 `restartRequired:true`（`feishu.appId`、`feishu.domain`、`feishu.appSecretRef`、`github`、`env`、`environmentId`）。档案里的热生效规则见 §3.4。
+- `PATCH` 不再接受 `agent`、`permissions`、`profile`：返回 400 `field_moved`，`field` 是这三个键之一，`message` 指向 `PUT /api/members/:id/profile`。
+
+### 3.3 环境（`environments/<id>/environment.json`）
+
+环境是共享对象：工作目录与共享变量配一次，多个智体引用它；成员专属变量同名时覆盖共享的。
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "id": "pay",
+  "name": "工程组",
+  "createdAt": "…", "updatedAt": "…",
+  "dirs": [
+    { "path": "/Users/me/qiguang/pay", "primary": true },   // 主目录 = 每个新会话的 cwd
+    { "path": "/Users/me/qiguang/pay-api", "primary": false }
+  ],
+  "env": [
+    { "key": "NPM_TOKEN", "valueRef": "secret://env-pay/env.NPM_TOKEN" }
+  ]
+}
+```
+
+- `id`：`^[a-z0-9][a-z0-9-]{0,26}$`，最长 27 个字符（密钥作用域 `env-<id>` 加 4 个字符，总量上限 32）；**不得以 `env-` 开头**。缺省时由 `name` 生成，中文等非 ASCII 名字生成 `environment-xxxx`。
+- `dirs` 1-8 项，恰好一个 `primary`；不指定时第一个为主目录。保存时逐项校验是绝对路径且是目录。
+- `env[].valueRef` 只能是本环境的作用域或 `_flow-` 暂存引用。
+- 删除环境时若有智体引用，返回 409 `env_in_use` 并列出 `usedBy`；删除成功时一并删除 `env-<id>` 作用域里的密钥。
+
+### 3.4 档案（`members/<id>/profile.json`）
+
+档案是「这个智体会什么」，每次保存生成一个不可变版本。
+
+```jsonc
+{
+  "version": 1,               // 文件格式版本
+  "current": 7,               // 当前使用的版本
+  "versions": {
+    "7": { "version": 7, "createdAt": "…", "changed": ["agent.model", "permissions.kinds"], "profile": { … } }
+  }
+}
+```
+
+`profile` 的字段：
+
+```jsonc
+{
+  "agent": {
+    "registryId": "claude-acp",
+    "model": "claude-opus-5-5" | null,
+    "thoughtLevel": "high" | null,           // 智能体上报的 thought_level 取值
+    "extraArgs": [],
+    "role": "前端审查员",                     // ≤12 字
+    "instructions": "…"                      // ≤4000 字
+  },
+  "permissions": { "kinds": { "read": "allow", "edit": "ask", "delete": "deny" } },
+  "mcpServers": [
+    { "name": "sentry", "type": "http", "url": "https://mcp.sentry.dev/mcp",
+      "headers": { "Authorization": "Bearer {{env.SENTRY_TOKEN}}" } },
+    { "name": "gh", "type": "stdio", "command": "gh-mcp", "args": ["--readonly"],
+      "env": { "GH_TOKEN": "{{env.GH_READ_TOKEN}}" } }
+  ]
+}
+```
+
+规则：
+
+- 版本只增不改。回退 = 以旧版本内容生成新版本（例如 v9），历史线性增长，不回写旧版本。内容与当前版本相同时不生成新版本，返回当前版本与空的 `changed`。
+- `changed` 是相对上一版的字段路径列表，取值 `agent.<字段>`、`permissions.kinds`、`mcpServers`；首版为空数组。
+- 单条档案体积上限 64 KB（UTF-8 字节）；`mcpServers` 最多 12 个，名称唯一，`type` 只能是 `stdio`（命令 + 参数 + 变量）或 `http`（地址 + 请求头）。
+- `{{env.KEY}}` 只能引用本智体的专属变量或所引用环境的共享变量，**身份层变量（飞书密钥、GitHub 令牌）不对档案开放**。引用不存在的变量时保存成功，启动时失败（`mcp_env_missing`），因为变量可以先没有后补。
+- **权限策略**：本地 agent 经 ACP `session/request_permission` 申请操作时，桥接按 `permissions.kinds` 处理：`allow` 选「允许一次」，`ask` 发卡片等人点，`deny` 选它的拒绝选项（`reject_once`）；连拒绝选项都没有时按取消回答，回合以 `cancelled` 收尾。未出现的类别按 `allow`。`kinds` 的键就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文。`kind` 缺失或认不出来时按 `other` 处理。`allow` 只选「允许一次」，不替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。
+- 读盘升级：旧字段 `askKinds` 里的类别换算成 `ask`，其余 `allow`；更旧的 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other` 全为 `ask`，旧 `mode:'ask'` 换算成全部 `ask`。三个旧字段只在校验迁移文件时认；接口里出现时返回 400 `invalid_member`。
+- 名字、`enabled`、`feishu`、`github`、`environmentId`、`env` 不进档案，改它们不算新版本。
+- `feishu.bots.maxChain` 是同一话题内连续由智体触发的运行次数上限。第「上限 + 1」次 Bot 触发的消息不受理：在话题里发一条不带 @ 的说明，并写一条 `outcome:"chain_stopped"` 的运行记录。用户消息不计入，且把计数清零。取值必须是 1-20 的整数，否则 400 `invalid_member`（`field` 为 `feishu.bots.maxChain`）。
 
 ## 4. 设置（`settings.json`）
 
@@ -205,6 +278,18 @@
 | GET | `/api/members/:id/logs` | T0 | session | 智体日志尾部 |
 | GET | `/api/members/:id/group-rules` | T0 | session | 这个智体在各群里的规则 |
 | PUT | `/api/members/:id/group-rules/:chatId` | T0 | session | 写某个群的规则；空串删除 |
+| GET | `/api/members/:id/profile` | T0 | session | 当前档案、当前版本号、所有版本摘要 |
+| GET | `/api/members/:id/profile/versions/:n` | T0 | session | 某个版本的完整内容 |
+| PUT | `/api/members/:id/profile` | T0 | session | 保存档案，生成新版本 |
+| POST | `/api/members/:id/profile/rollback/:n` | T0 | session | 以 vN 内容生成新版本 |
+| GET | `/api/environments` | T0 | session | 环境列表（含引用它的智体 id） |
+| POST | `/api/environments` | T0 | session | 新建环境 |
+| GET | `/api/environments/:envId` | T0 | session | 环境详情 |
+| PATCH | `/api/environments/:envId` | T0 | session | 修改目录、名称；`restartRequired` 列出受影响的智体 |
+| DELETE | `/api/environments/:envId` | T0 | session | 删除；被引用时 409 `env_in_use` |
+| POST | `/api/environments/:envId/env` | T2 | session | 添加共享变量 |
+| PUT | `/api/environments/:envId/env/:key` | T2 | session | 替换共享变量的值 |
+| DELETE | `/api/environments/:envId/env/:key` | T2 | session | 删除共享变量 |
 | GET | `/api/agents` | T1 | session | 本地 agent目录 |
 | POST | `/api/agents/scan` | T1 | session | 重新扫描 |
 | GET | `/api/agents/:registryId` | T1 | session | 单个智能体详情与探测结果 |
@@ -213,6 +298,10 @@
 | POST | `/api/agents/:registryId/login` | T1 | session | 创建登录 flow |
 | GET | `/api/members/:id/sessions` | T1 | session | 会话历史列表（只读） |
 | GET | `/api/members/:id/sessions/:key/messages` | T1 | session | 单个会话的消息（只读） |
+| GET | `/api/members/:id/runs` | T1 | session | 运行记录列表，游标分页 |
+| GET | `/api/members/:id/runs/:runId` | T1 | session | 一次运行的事实与事件时间线 |
+| POST | `/api/members/:id/runs/:runId/cancel` | T1 | session | 中止正在运行的任务 |
+| GET | `/api/members/:id/usage` | T1 | session | 每日运行数与用量（汇总 + 最近 30 天明细） |
 | POST | `/api/members/:id/env` | T2 | session | 添加环境变量 |
 | PUT | `/api/members/:id/env/:key` | T2 | session | 更新环境变量的值 |
 | DELETE | `/api/members/:id/env/:key` | T2 | session | 删除环境变量 |
@@ -233,6 +322,9 @@
 | GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群智体（用户与智体分桶） |
 | GET | `/api/members/:id/bot-candidates` | T3 | session | 黑名单候选：本机智体与已识别的外部智体 |
 | GET | `/api/members/:id/invite` | T3 | session | 把智体拉进新群的指引 |
+| GET | `/api/inbox` | T0 | session | 四类待办：批准、需要处理、答复送达不明、被接力上限拦下 |
+| POST | `/api/inbox/approvals/:requestId` | T1 | session | 管理页作答一条授权申请，`{decision:'allow'\|'deny'}` |
+| POST | `/api/inbox/ack` | T0 | session | 「已知悉」，`{itemId}`：送达不明与接力上限两类用它清掉 |
 <!-- ENDPOINTS:END -->
 
 **静态资源**（不经路由表，由 HTTP 服务直接处理）：
@@ -265,13 +357,32 @@
   - `chatId` 只校验格式（`^oc_[A-Za-z0-9]+$`），**不校验群是否存在**：群清单只有成员在运行时才能从飞书取，而群规则应当能在被拉进群之前先写好。格式不对 400 `invalid_request`（`field` 为 `chatId`）。
   - 规则在每个群只由本智体收到，Bridge 每回合现读，保存即生效，不要求重启。
 
+**待处理**（规格见 `docs/product/bot-admin.md` §8）：
+
+- `GET /api/inbox` → `{counts:{approval, attention, uncertain, chain}, items:[{id, type, memberId, memberName, chatId?, chatName?, at, title, detail?, requestId?, toolKind?, runId?, taskId?, fix?}]}`。四类全部现算，按批准、需要处理、送达不明、被接力上限拦下的顺序排列，同类内最新在前。`id` 形如 `approval:<requestId>`、`attention:<memberId>`、`uncertain:<memberId>:<taskId>`、`chain:<memberId>:<runId>`；需要处理一类用本节的错误码表归类，`fix` 是表里的去处。
+- `POST /api/inbox/ack` 请求 `{itemId}` → `{ok:true}`。只接受 `uncertain:` 与 `chain:` 两类：前者写交付记录的 `acknowledgedAt`，后者写运行记录的 `acknowledgedAt`；重复确认保留第一次的时间。其他类别 400 `invalid_request`，找不到 404 `not_found`。
+
 **`GET /api/fs/dirs?path=<绝对路径>&hidden=0|1`** → `{path, parent:string|null, home, entries:[{name, path}]}`。只列目录，默认不含以点开头的目录。路径缺省为用户主目录。
 
 **`POST /api/secrets/stage`** 请求 `{key, value}` → `{ref, expiresAt}`。`ref` 形如 `secret://_flow-s<hex>/<key>`，30 分钟有效。用于「已有应用」手填 appSecret、PAT 等：前端提交明文一次，之后创建智体时只传 `ref`。
 
 **智体**
 
-`MemberView` = Member（§3.2）加 `status: MemberRuntimeStatus`。
+`MemberView` = Member（§3.2）加：
+
+```jsonc
+{
+  "status": { … },                     // MemberRuntimeStatus
+  "environmentName": "工程组",          // 环境的显示名；环境被删时为 null
+  "env": [{ "key": "NPM_TOKEN", "configured": true }],   // 只回变量名，值只写不读
+  "agent": { "registryId": "claude-acp", "model": "…|null", "role": "前端审查员" },
+                                        // 只读便利副本，给左栏与状态判断用；档案本身从 GET /profile 取
+  "activeRuns": 1, "queuedRuns": 2, "pendingApprovals": 1, "lastRun": null
+                                        // 由运行记录与待批准登记补充（见 bot-admin.md §11）
+}
+```
+
+档案字段（本地智能体、模型、思考强度、权限策略、MCP）不在 `MemberView` 里，改它们走 `PUT /profile`。
 
 `MemberRuntimeStatus`：
 
@@ -285,9 +396,22 @@
 }
 ```
 
-- `GET /api/members` → `{members: MemberView[]}`（按创建时间升序）。
-- `POST /api/members`：请求体是 Member 去掉 `schemaVersion/createdAt/updatedAt` 的创建载荷，外加 `start?:boolean`（默认 true）。`id` 缺省时由 `name` 生成（非 ASCII 名字生成 `member-xxxx`）。`feishu.appSecretRef`、`github.*Ref`、`toolAccounts[].valueRef` 可以是 `_flow-` 暂存引用，创建时由守护进程过户到 `secret://<id>/<同名 key>`。先校验后过户，校验失败不会产生孤儿密钥。返回 201 `MemberView`；智体启动是异步的，状态通过 SSE `member.status` 与 `GET /status` 得到。
-- `PATCH /api/members/:id`：JSON Merge Patch，返回 `MemberView & {restartRequired:boolean}`。可含暂存引用，同样会过户。
+- `GET /api/members` → `{members: MemberView[]}`（按创建时间升序）。`MemberView` 另带活动摘要：`activeRuns`（正在跑几次）、`queuedRuns`（排队几条）、`pendingApprovals`（等着批准的条数）、`lastRun`（`{at, outcome}` 或 `null`，最近一次运行）。
+| `agent_unmapped` | T1 | 需配置 | directory |
+| `agent_not_installed` | T1 | 需配置 | directory |
+| `invalid_member` | T0 | 需配置 | directory |
+| `secret_missing` | T2 / T3 | 需配置 | identity |
+| `mcp_env_missing` | T1 | 需配置 | profile |
+| `env_not_found` | T0 | 需配置 | environment |
+| `bot_identity_unknown` | T3 | 需配置 | identity |
+| `bot_disabled` | T3 | 需配置 | identity |
+| `invalid_credentials` | T3 | 需配置 | identity |
+| `github_not_installed` | T2 | 需配置 | identity |
+| `github_not_app` | T2 | 需配置 | identity |
+| `github_app_incomplete` | T2 | 需配置 | identity |
+| `github_error` | T2 | 需配置 | identity |
+| `installation_not_found` | T2 | 需配置 | identity |
+| `invalid_private_key` | T2 | 需配置 | identity |
 - `DELETE /api/members/:id`：先停止，再删除智体目录与名下全部密钥。→ `{ok:true}`。
 - `POST .../start`：写 `enabled:true` 后启动；失败时返回对应错误并把状态置为 `error`，`MemberRuntimeStatus.error.code` 与响应的 `error` 一致。装配链上抛出的带业务错误码（小写蛇形）的异常保留其码（如 `secret_missing`），Node 系统错误码（`ENOENT` 等）和未知异常记为 `start_failed`。`.../stop`：写 `enabled:false` 后停止。`.../restart`。三者都返回 `MemberRuntimeStatus`。
 
@@ -299,19 +423,21 @@
 | error.code | 来源 | 页面状态 | 去处 |
 |---|---|---|---|
 | `auth_required` | T1 | 需登录 | login |
-| `agent_unmapped` | T1 | 需配置 | directory |
-| `agent_not_installed` | T1 | 需配置 | directory |
-| `invalid_member` | T0 | 需配置 | directory |
-| `secret_missing` | T2 / T3 | 需配置 | identity |
-| `bot_identity_unknown` | T3 | 需配置 | identity |
-| `bot_disabled` | T3 | 需配置 | identity |
-| `invalid_credentials` | T3 | 需配置 | identity |
-| `github_not_installed` | T2 | 需配置 | identity |
-| `github_not_app` | T2 | 需配置 | identity |
-| `github_app_incomplete` | T2 | 需配置 | identity |
-| `github_error` | T2 | 需配置 | identity |
-| `installation_not_found` | T2 | 需配置 | identity |
-| `invalid_private_key` | T2 | 需配置 | identity |
+| `agent_unmapped` | T1 | 需配置 | profile |
+| `agent_not_installed` | T1 | 需配置 | profile |
+| `invalid_member` | T0 | 需配置 | environment |
+| `mcp_env_missing` | T1 | 需配置 | profile |
+| `env_not_found` | T0 | 需配置 | environment |
+| `secret_missing` | T2 / T3 | 需配置 | account |
+| `bot_identity_unknown` | T3 | 需配置 | account |
+| `bot_disabled` | T3 | 需配置 | account |
+| `invalid_credentials` | T3 | 需配置 | account |
+| `github_not_installed` | T2 | 需配置 | account |
+| `github_not_app` | T2 | 需配置 | account |
+| `github_app_incomplete` | T2 | 需配置 | account |
+| `github_error` | T2 | 需配置 | account |
+| `installation_not_found` | T2 | 需配置 | account |
+| `invalid_private_key` | T2 | 需配置 | account |
 | `start_failed` | T0 | 出错 | — |
 | `agent_start_failed` | T1 | 出错 | — |
 | `passthrough_unreadable` | T2 | 出错 | — |
@@ -334,9 +460,26 @@
 | `state=running` 且 `feishu.state='error'` | 用 `feishu.error.code` 查上表，表里没有则「出错」 |
 | `state=running` 且 `feishu.connected=false`（连接中） | 启动中 |
 | `state=running` | 运行中 |
-| `state=stopped` 且 `agent.registryId='unmapped'` | 需配置（尚未选择本地 agent；去处 directory，按钮「选择本地 agent」） |
+| `state=stopped` 且 `agent.registryId='unmapped'` | 需配置（尚未选择本地 agent；去处 profile，按钮「选择本地智能体」） |
 | `state=stopped` 且本地 agent目录里该智能体 `state='needs_login'` | 需登录 |
 | 其他 `state=stopped` | 已停止 |
+
+**档案**
+
+- `GET /api/members/:id/profile` → `{ current, profile, versions:[{version, createdAt, changed}] }`，`versions` 新的在前。
+- `GET /api/members/:id/profile/versions/:n` → `{ version, createdAt, changed, profile }`；版本不存在 404 `version_not_found`。
+- `PUT /api/members/:id/profile` 请求 `{ profile }` → `{ version, changed, restartRequired }`。内容与当前版本相同时不生成新版本（`changed` 为空数组）。`restartRequired` 在 `agent.registryId`、`agent.extraArgs` 或 `mcpServers` 变化且智体正在运行时为 true。
+- `POST /api/members/:id/profile/rollback/:n` → 同 `PUT` 的响应（以 vN 内容生成新版本）；版本不存在 404 `version_not_found`。
+- 校验失败 400 `invalid_member`，`field` 取值如 `agent.role`、`permissions.kinds.execute`、`mcpServers[0].url`、`profile`（体积超限）。
+
+**环境**
+
+- `GET /api/environments` → `{ environments:[EnvironmentView] }`（按创建时间升序）。
+- `EnvironmentView` = `{ id, name, dirs:[{path, primary}], env:[{key, configured:true}], usedBy:[memberId], createdAt, updatedAt }`。共享变量同样只回变量名。
+- `POST /api/environments` 请求 `{ id?, name, dirs }` → 201 `EnvironmentView`；`id` 已存在 409 `env_exists`。
+- `GET /api/environments/:envId` → `EnvironmentView`；不存在 404 `env_not_found`。
+- `PATCH /api/environments/:envId` 请求 `{ name?, dirs? }` → `{ environment, restartRequired:[memberId] }`，`restartRequired` 是引用它且正在运行的智体。
+- `DELETE /api/environments/:envId` → 204；有智体引用时 409 `env_in_use`（`usedBy`）。删除成功时一并删除 `env-<id>` 作用域里的密钥。
 
 **Flow**（§5.4）：`GET/DELETE /api/flows/:id`、`POST /api/flows/:id/recheck`、`POST /api/flows/:id/input`（请求体由各 flow kind 定义）。
 
@@ -384,6 +527,8 @@
 | `flow.updated` | `{flow: Flow}` |
 | `agents.updated` | `{registryId, state}`（T1 发出：探测状态变化） |
 | `member.message` | `{id, chatId?, sessionKey, role, summary}`（T1 可选，用于详情页实时会话） |
+| `run.started` / `run.updated` / `run.ended` | `{id, run: RunSummary}`（T1 发出：运行开始、进度、结束；`run.updated` 每秒最多一条） |
+| `inbox.updated` | `{counts: {approval, attention, uncertain, chain}}`（待办数量变化时发出） |
 
 模块发事件：`ctx.events.emit(type, data)`；data 不得含密钥明文。
 
@@ -409,15 +554,22 @@
 - `GET /api/agents/:registryId` → 单个 `AgentCatalogEntry`，未知 id 404 `not_found`。
 - `POST /api/agents/scan` → 202 `{scanId}`；结果通过 SSE `agents.updated` 与随后的 `GET /api/agents` 获得。
 - `GET /api/agents/:registryId/install-guide` → `{command, url, steps:string[]}`。
-- `GET /api/agents/:registryId/models` → `{models:[{id,name}], default:string|null}`；agent 不提供模型列表时 `models:[]`。
+- `GET /api/agents/:registryId/models` → `{models:[{id,name}], default:string|null, thoughtLevel:{configId, options:[{id,name}], current}|null, mcp:{http:boolean}}`；agent 不提供模型列表时 `models:[]`。`thoughtLevel` 只在智能体上报了 `category:"thought_level"` 的会话配置项时非 null，界面据此决定是否显示思考强度下拉；`mcp.http` 来自握手声明的 MCP 能力，决定档案里能不能加 `http` 类型的 MCP 服务器。
 - `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`。
 - `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount}], nextCursor|null}`。
+- `GET /api/members/:id/runs?limit=30&cursor=…&outcome=…` → `{runs: RunSummary[], nextCursor|null}`，最新在前，`cursor` 不透明（当前实现为偏移量）。`RunSummary`：`{runId, memberId, sessionKey, chatId, chatName, threadRootId, trigger:{type:'user'|'bot'|'schedule'|'manual'|'unknown', name, openId?, appId?, addressed?}, profileVersion, model, thoughtLevel, startedAt, endedAt, steps, tokens:{input, output, cacheRead}|null, outcome, outcomeDetail, delivery:{segments, confirmedAt, uncertain}|null}`。`outcome` 取值 `delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`，运行中为 `null`。存储见 §2 的 `runs/` 与 `usage.json`。
+- `GET /api/members/:id/runs/:runId` → `{run: RunSummary, events:[{at, type:'text'|'thought'|'tool_call'|'tool_update'|'permission'|'plan', …}]}`。运行中的事件取自内存，已结束的取自会话消息上的 `events`；没有 `runId` 的旧消息不给时间线。不存在 404 `not_found`。
+- `POST /api/members/:id/runs/:runId/cancel` → `{ok:true, cancelled:true}`，与飞书 `/stop` 同一个动作；运行已结束 409 `run_not_active`。
+- `GET /api/members/:id/usage?days=7` → `{days:[{date:'yyyy-mm-dd', runs, tokens:{input, output, cacheRead}, outcomes:{<outcome>: n}}]}`，从早到晚，没有运行的天给零。
+- `POST /api/inbox/approvals/:requestId` 请求 `{decision:'allow'|'deny'}` → `{handled:true}`。允许 = 这次申请的「允许一次」，拒绝 = 拒绝选项，没有拒绝选项时按取消。作答后飞书卡片改成「已在管理页处理」。已经作答过或申请已不在 409 `approval_gone`，同一个 `requestId` 不会执行第二次。
 - `GET /api/members/:id/sessions/:key/messages?limit=100&before=…` → `{messages:[{id, role:'user'|'assistant'|'system', text, senderName|null, at, toolSummary|null}], nextBefore|null}`。`:key` 需要 URL 编码。
 
 ### 5.7 T2 端点（身份）
 
-- `POST /api/members/:id/env` 请求 `{key, value}` → 201 `{key, valueRef}`。处理函数把 `value` 写入 `secret://<id>/env.<KEY>`，更新 member.json（经 `ctx.members.update`），返回后 `restartRequired` 由前端按智体状态提示。`PUT .../:key` 请求 `{value}`；`DELETE` 同时删除密钥。保留变量名返回 400 `invalid_member`（`field:'env[i].key'`），重复变量名返回 409 `env_key_exists`，不存在返回 404 `env_not_found`。读盘升级：旧字段 `toolAccounts[{name, envKey, valueRef}]` 换算成 `env[{key: envKey, valueRef}]`，`PATCH` 里不再认。
-- `GET /api/members/:id/identity` → IdentityEnv.describe 的结果（§6.2）。
+- 环境变量分两处：**环境的共享变量**（`/api/environments/:envId/env`）与**智体专属变量**（`/api/members/:id/env`）。同名时专属变量覆盖共享的（注入顺序见 §6.2）。
+- `POST /api/environments/:envId/env` 请求 `{key, value}` → 201 `EnvironmentView`。值写入 `secret://env-<环境 id>/env.<KEY>`。`PUT /api/environments/:envId/env/:key` 请求 `{value}` → `EnvironmentView`；`DELETE` 删除变量与密钥，返回删除后的 `EnvironmentView`。变量名重复 409 `env_key_exists`，不存在 404 `env_not_found`，保留名 400 `invalid_member`（`field:'env[i].key'`）。
+- `POST /api/members/:id/env` 请求 `{key, value}` → 201 `{key, valueRef, restartRequired}`。值写入 `secret://<id>/env.<KEY>`，更新 member.json（经 `ctx.members.update`），返回后 `restartRequired` 由前端按智体状态提示。`PUT .../:key` 请求 `{value}`；`DELETE` 同时删除密钥。错误码同上。读盘升级：旧字段 `toolAccounts[{name, envKey, valueRef}]` 换算成 `env[{key: envKey, valueRef}]`，`PATCH` 里不再认。
+- `GET /api/members/:id/identity` → IdentityEnv.describe 的结果（§6.2）。`env[].source` 取 `feishu`、`github`、`environment`（环境的共享变量）、`env`（智体专属变量）、`sandbox`、`passthrough`；只含变量名，不含值。
 - `POST /api/github/credentials/verify` 请求 `{mode:'pat', token}` 或 `{mode:'app', appId, privateKey, installationId?}` → `{ok:boolean, login?, botLogin?, installations?:[…], error?:{code,message}, stagedRefs:{token?|privateKey?}}`。明文只进入请求体并立即暂存，响应只回引用。
 - `POST /api/github/app-flows`（App Manifest 流程）请求 `{appName, owner:{type:'user'|'org', login?}, memberId?}` → 202 `Flow`（kind `github.app`）。步骤与 `data`：
   1. `awaiting_user` / `step:'open_manifest'`：`data:{openUrl}`，`openUrl` 是本机的 `GET /github/manifest/:flowId`（该页面自动 POST manifest 到 GitHub；manifest 的 `redirect_url` 指向本机 `/github/callback`，`setup_url` 指向 `/github/installed`，均带一次性 `state`）。
@@ -445,7 +597,7 @@
   **创建者 open_id 的来源：扫码流程。** 创建智体时前端把 `result.ownerOpenId` 填进 `feishu.ownerOpenId`，`allowFrom` 缺省即为 `[ownerOpenId]`，默认仅创建者本人能使唤智体。「已有应用」入口拿不到创建者，`ownerOpenId` 为 null；此时智体在 allowFrom 补上人之前没有任何人能使唤它，前端应引导用户启动智体后从「群智体」里勾选（群智体接口不受 allowFrom 限制）。
 - `POST /api/feishu/existing-app/verify` 请求 `{appId, appSecret?, appSecretRef?, domain?}`（`appSecret` 与 `appSecretRef` 二选一，同时给或都不给 400 `invalid_request`；`appSecretRef` 只能是 `_flow-` 暂存引用，别的作用域 403 `forbidden`；明文只在此请求出现，立即暂存）→ 202 `Flow`（kind `feishu.verify`）。step：`credentials`（换取令牌，失败码 `invalid_credentials`/`secret_ref_expired`）→ `permissions`（同上）→ `verify`（同上）→ `done`，`result` 同 setup，`ownerOpenId` 恒为 null。
 - `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`，一次性，直接 `done`），`result:{ok, missingScopes, missingEvents, missingOptionalScopes, indeterminate, copyText, consoleUrl}`。
-- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null}]}`；智体必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。
+- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null, defaultHandoff}]}`；智体必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。`defaultHandoff` 是本群当前的默认接手人（未 @ 时由谁接手，见 §10.7）：`{appId, name, local}|null`，取自群里最新一条发送者是智体的 Pin 消息；`local` 表示这个飞书应用就在本机，`name` 取本机成员的机器人名，别的机器上的智体只用认到的名字，认不到时为空串。没有人 Pin 智体的消息、或读取 Pin 失败时是 null。只读，OCB 不提供设置入口。
 - `GET /api/members/:id/chats/:chatId/members` → `{users:[{openId, name, avatar|null}], bots:[{openId, name, avatar|null, appId}]}`，两个桶来自飞书两个不同接口（`/members` 只返回用户，`/members/bots` 只返回智体）。不在该群 404 `chat_not_found`。智体条目里的 `openId` 是**本应用视角**下的 open_id，`appId` 只有在消息里认出来过才有值；`avatar` 恒为 null。
 - `GET /api/members/:id/bot-candidates` → `{bots:[{appId, name, source, memberId?}]}`，`source` 为 `member`（本机智体，带 `memberId`）或 `external`（从群消息里认到的外部智体）。按 `appId` 去重，本机来源优先。智体未运行时只剩本机来源。
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与智体私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入智体」的链接，`qr` 恒为 null。智体不必在运行。
@@ -472,6 +624,15 @@
 | `agent_unmapped` | 409 | T1 | 智体的 `agent.registryId='unmapped'`（还没有选择本地 agent）：启动返回 409，同时写入 `MemberRuntimeStatus.error.code` |
 | `auth_required` | — | T1 | 智能体要求登录：出现在回合失败卡片与智体状态里 |
 | `teardown_failed` | 500 | T0 | 删除智体前摘除沙盒透传链接失败，已取消删除（避免递归删除进入真实登录目录） |
+| `approval_gone` | 409 | T1 | 这条批准已经处理过，或对应的申请已经不在了；同一个 `requestId` 的第二个请求必得此码，不会重复执行 |
+| `run_not_active` | 409 | T1 | 这次运行已经结束，没有可中止的任务 |
+| `field_moved` | 400 | T0 | `PATCH /api/members/:id` 收到 `agent` / `permissions` / `profile`：`field` 指出该键，改用 `PUT /api/members/:id/profile` |
+| `env_not_found` | 404 | T0 / T2 | 环境或环境变量不存在：T0 是成员引用的环境被删（同时是启动失败码），T2 是共享变量 / 成员变量不存在 |
+| `env_exists` | 409 | T0 | 环境 id 已存在 |
+| `env_in_use` | 409 | T0 | 删除环境时仍有智体引用，`usedBy` 列出 id |
+| `env_key_exists` | 409 | T2 | 变量名已存在（成员专属与共享变量共用这个码） |
+| `version_not_found` | 404 | T0 | 档案版本不存在 |
+| `mcp_env_missing` | — | T1 | 档案里 MCP 的 `{{env.KEY}}` 找不到变量：启动失败码，`key` 指出缺失的变量 |
 
 ## 6. 内部模块接口
 
@@ -503,9 +664,9 @@
 | `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
 | `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult` |
 | `login({methodId, signal, onInteraction})` | 走 ACP `authenticate`；`onInteraction({url?, code?, message?})` 回调给 flow 展示 |
-| `start(member, {env})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd` |
+| `start(member, {env, redactions?, vars?})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd`（环境主目录）。启动时先把档案里 MCP 的 `{{env.KEY}}` 用 `vars` 解析一遍，缺变量抛 `mcp_env_missing` |
 | `stop()` | 终止子进程（经 `platform.process.terminate`） |
-| `prompt({sessionKey, text, cwd?, resume?})` | 一轮对话，resolve 时 `{stopReason}`；忙时按「排队，或取消当前回合后重发」处理（决策 4） |
+| `prompt({sessionKey, text, cwd?, resume?})` | 一轮对话，resolve 时 `{stopReason}`；忙时按「排队，或取消当前回合后重发」处理（决策 4）。每轮开始前把当前档案的 `model` 与 `thoughtLevel` 与该会话上次已知值比较，不同则 `session/set_config_option`（`category:"model"` / `"thought_level"`）；失败只记日志，不中断任务。实际生效的取值经 `model` 事件报给上层（`{model, thoughtLevel}`） |
 | `cancel(sessionKey)` | 取消当前回合 |
 | `answerPermission(permissionRequestId, optionId\|null)` | 回答 `session/request_permission`；`null` 表示取消 |
 
@@ -526,13 +687,13 @@
   },
   "queue":    { "<绑定键>": [ { "qid", "taskId", "text", "sender", "messageId", "chatId", "replyTo", "cardId", "at" } ] }, // 排队卡片与任务接收状态分别保存
   "inflight": { "<桥接会话 id>": { "taskId", "messageId", "chatId", "replyTo", "key", "startedAt" } }, // 新任务不依赖 cardId；旧 cardId 记录仍可恢复
-  "deliveries": { "<taskId>": { "taskId", "ownerId", "memberId", "messageId", "chatId", "replyTo", "key", "phase", "reactionId", "getUnknown", "getCleared", "sourceGone", "reactionBlocked", "status", "startedAt", "endedAt", "meta", "pieces" } },
+  "deliveries": { "<taskId>": { "taskId", "ownerId", "memberId", "messageId", "chatId", "replyTo", "key", "phase", "reactionId", "getUnknown", "getCleared", "sourceGone", "reactionBlocked", "status", "startedAt", "endedAt", "meta", "pieces", "acknowledgedAt?" } },
   "acceptedMessages": [ { "messageId", "ownerId", "memberId" } ], // 最近 2000 条已接收源消息，避免重启后的事件重放
   "sessionSeq": { "day": "20260101", "n": 3 }
 }
 ```
 
-`deliveries.phase` 为 `queued`、`running`、`pending` 或 `cleanup`。`ownerId` 是协作空间的应用身份（飞书为 `app_id`），`memberId` 是本地智体 ID。换绑后不使用新身份操作旧记录。每个 `pieces` 条目含 `{text, uuid, attemptedAt?, messageId?, unknown?, blocked?, error?}`。终态正文、结束时间与片段先原子写入 `state.json`，再执行外部请求；首次 `attemptedAt` 在请求之前保存，后续重试不刷新起点。
+`deliveries.phase` 为 `queued`、`running`、`pending` 或 `cleanup`。`acknowledgedAt` 是管理页对「答复送达不明」点「已知悉」的时间，只用于把这条记录移出待处理，不改变交付与恢复。`ownerId` 是协作空间的应用身份（飞书为 `app_id`），`memberId` 是本地智体 ID。换绑后不使用新身份操作旧记录。每个 `pieces` 条目含 `{text, uuid, attemptedAt?, messageId?, unknown?, blocked?, error?}`。终态正文、结束时间与片段先原子写入 `state.json`，再执行外部请求；首次 `attemptedAt` 在请求之前保存，后续重试不刷新起点。
 
 全部片段取得非空消息 ID 后进入 `cleanup`，清除本智体的 Get 后才添加终态表情。交付失败或表情清理失败的记录独立保留，运行清理与后续队列继续执行。添加 Get 的结果不明且无法查询到自己的表情时，保留清理记录，不叠加终态表情。单个完整 mention 超出消息大小限制时，保留完整正文并停止该答复的自动交付，后续任务继续执行。表情权限不足等永久错误停止自动重试；源消息撤回后停止表情请求。回复目标明确不可用且此前没有结果不明请求时，可以回到同一群聊。
 
@@ -543,7 +704,7 @@
 | 文件 | 内容 |
 |---|---|
 | `index.json` | `{version:1, sessions:{ <桥接会话 id>: {id, title, location:{directory}, model:{providerID,id}\|null, registryId, acpId\|null, messageCount, time:{created,updated}} }}`。桥接会话 id 形如 `acp-xxxxxxxx`；`acpId` 是智能体自己的会话 id，智能体重启后按它 `session/resume`（或 `session/load`）恢复 |
-| `<桥接会话 id>.jsonl` | 每行一条消息 `{id, role:'user'\|'assistant'\|'system', text, senderName\|null, at(ISO), toolSummary\|null}` |
+| `<桥接会话 id>.jsonl` | 每行一条消息 `{id, role:'user'\|'assistant'\|'system', text, senderName\|null, at(ISO), toolSummary\|null, runId?, events?}`。`runId` 是这条消息所属的运行；`events` 只挂在助手消息上，是那次运行的事件时间线，`GET .../messages` 不返回它。旧消息没有这两个字段 |
 
 `GET /api/members/:id/sessions` 的列表项 = `state.json.chats` 里有会话的绑定，按 `updatedAt` 倒序；`cursor` 是不透明字符串（当前实现为偏移量）。`GET .../messages` 的 `before` 同样不透明，`nextBefore` 为 null 表示已到最早。智体停止时这两个端点直接读盘，仍然可用。
 
@@ -557,7 +718,8 @@
 - 智体主动协作使用已安装的飞书 CLI，以本智体的应用身份发送消息、mention 同伴和读取历史；群内协作请求需要 mention 接收者，话题回复使用原话题中的消息 ID。桥接负责 Get/DONE、最终文本答复、队列、权限与交付恢复。ACP `session/new`、`session/load`、`session/resume` 的标准 `mcpServers` 字段传空数组；本地 agent 自己的 MCP 配置与通用协议能力保持不变。
 - `HubHandlers.onMessage(msg)` 可选字段：`chatName`（群名，记入绑定供会话列表展示）、`senderName`（发言人显示名，写入消息历史）。
 - Bridge（`src/handler.js`）不再做任何放行判定：消息闸门（白名单、@ 判定、智体间可见）与卡片回调的点击者校验（`allowFrom`，缺省 `[ownerOpenId]`）都在协作空间（FeishuHub）完成，到达 handler 的消息与回调都已放行。Bridge 只读标准化消息的 `sender`、`mentionedMe`、`workspace`、`memberId`、`chatName`、`isGroup`，出站只依赖 `WorkspaceTransport`（§6.3）：`sendCard` / `patchCard` / `sendText` / `nameOf` / `label` / `cards`；卡片构造器经 `transport.cards` 取得，handler 不 import `src/cards.js`，源码里不出现 open_id、飞书卡片 JSON 等协作空间私有概念（`test/product/handler-boundary.test.mjs` 检查）。`sendCard` / `sendText` 返回消息 id 字符串。
-- `member.permissions.askKinds`（§3.2）由 `AcpBackend` 在每次 `permission_request` 到达时现读。默认空数组；未勾选类别且存在 `allow_once` 时自动允许一次；被勾选的类别与缺少允许一次选项的请求继续发送审批卡片。ACP ToolKind 保持英文名称。
+- 档案里的 `permissions.kinds`（§3.4）由 `AcpBackend` 在每次 `permission_request` 到达时现读：`allow` 且存在 `allow_once` 时自动允许一次；`ask` 发审批卡片；`deny` 选它的拒绝选项，连拒绝选项都没有时按取消回答。ACP ToolKind 保持英文名称。
+- `session/new` 与 `session/load` / `session/resume` 的 `mcpServers` 取档案里的列表（`{{env.KEY}}` 已替换为变量值，只用智体专属变量与所引用环境的共享变量），桥接自己不注入任何工具。
 
 ### 6.2 IdentityEnv（T2）
 
@@ -565,12 +727,12 @@
 
 | 方法 | 说明 |
 |---|---|
-| `buildEnv(member)` → `{env, redactions}` | 返回子进程完整环境。基线只包含最小必要变量（`PATH`、`LANG`、`TERM`、`SHELL` 等白名单），不整体复制守护进程环境。注入：`HOME`/`USERPROFILE` → `members/<id>/home`；`XDG_CONFIG_HOME`、`GH_CONFIG_DIR`、`LARKSUITE_CLI_CONFIG_DIR`；飞书 `FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`；GitHub 四路（`GH_TOKEN`、`GIT_AUTHOR_*/GIT_COMMITTER_*`、`GIT_CONFIG_*` 凭证助手、PATH 前置 gh 包装脚本，沿用 `src/github-identity.js`）；工具账号 `envKey=value`；各智能体登录目录白名单透传（数据文件放 `src/identity/`）。`redactions` 是需要从日志里抹掉的明文值。只在启动子进程前解密，不改守护进程自己的环境 |
+| `buildEnv(member)` → `{env, redactions, warnings, vars}` | 返回子进程完整环境。`vars` 是智体专属变量与环境共享变量（MCP 的 `{{env.KEY}}` 只能引用它们）。基线只包含最小必要变量（`PATH`、`LANG`、`TERM`、`SHELL` 等白名单），不整体复制守护进程环境。注入：`HOME`/`USERPROFILE` → `members/<id>/home`；环境的共享变量与智体专属变量（同名时专属优先，`source` 分别为 `environment` 与 `env`）；`XDG_CONFIG_HOME`、`GH_CONFIG_DIR`、`LARKSUITE_CLI_CONFIG_DIR`；飞书 `FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`；GitHub 四路（`GH_TOKEN`、`GIT_AUTHOR_*/GIT_COMMITTER_*`、`GIT_CONFIG_*` 凭证助手、PATH 前置 gh 包装脚本，沿用 `src/github-identity.js`）；工具账号 `envKey=value`；各智能体登录目录白名单透传（数据文件放 `src/identity/`）。`redactions` 是需要从日志里抹掉的明文值。只在启动子进程前解密，不改守护进程自己的环境 |
 | `prepareSandbox(member)` → `{home, created}` | 幂等地建立沙盒目录、lark-cli 配置、白名单符号链接 |
 | `describe(member)` → object | 供 `GET /api/members/:id/identity`：`{home, env:[{key, source:'feishu'|'github'|'env'|'sandbox'|'passthrough', secret:boolean}], passthrough:[{path}], github:{mode, botLogin}}`，只含变量名与路径，不含值 |
 | `secrets.get/set/delete(ref)` | 薄封装 `platform.secrets` |
 
-CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`。可用的自定义 CLI 所在目录优先于 `<OCB_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。
+CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnvironment`（`ctx.environments.get`）取环境的共享变量；成员引用的环境不存在时抛 `env_not_found`。可用的自定义 CLI 所在目录优先于 `<OCB_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。
 
 约束：`buildEnv` 对任一密钥读取失败时抛出带 `code`（如 `secret_missing`）的错误，由 supervisor 记入状态；不得静默降级为守护进程自身环境。
 

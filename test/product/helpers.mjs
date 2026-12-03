@@ -65,7 +65,8 @@ export async function startTestDaemon(extra = {}) {
 export function memberInput(cwd, over = {}) {
   return {
     name: 'Alice Bot',
-    agent: { registryId: 'claude-acp', cwd },
+    environment: { name: 'Work', dirs: [{ path: cwd, primary: true }] },
+    profile: { agent: { registryId: 'claude-acp' }, permissions: { kinds: {} }, mcpServers: [] },
     feishu: { appId: 'cli_test', appSecretRef: 'secret://_flow-x/feishu.appSecret' },
     ...over,
   }

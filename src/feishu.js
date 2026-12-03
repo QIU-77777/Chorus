@@ -28,6 +28,8 @@ const sdkTimeoutMs = () => Number(process.env.OCB_SDK_TIMEOUT_MS) || 20_000
 function normSenderType(t) {
   return t === 'bot' || t === 'app' ? 'app' : t || ''
 }
+/** 归一后的发送者类型也给飞书层以外的调用方用（同伴发言、接手判定） */
+export { normSenderType }
 async function withTimeout(promise, label) {
   let timer
   try {
@@ -61,6 +63,11 @@ export class FeishuTransport {
    *   gate({m, data, self, mentions, selfMention, userId, isBot, isGroup}) -> boolean | Promise<boolean>
    *       放行闸门，在「@ 我」判定之后、任何回复之前执行。返回 false 直接丢弃该消息。
    *   gateAction({chatId, userId, action, messageId}) -> boolean | Promise<boolean>   卡片回调闸门
+   *   handoff({m, data, mentions, self, isBot, userId}) -> boolean | Promise<boolean>
+   *       没 @ 我时该不该由我接手（docs/product/bot-admin.md §10.7）。判定在飞书层之外做：
+   *       要查同伴、身份缓存、派活范围，还要按 message_id 只算一次。返回 true 表示这一轮由我接手
+   *   onBotSpoke({chatId, threadKey, appId}) -> void
+   *       本机 Bot 自己的发言确认送达。接手判定要知道「本话题最后一次发言的 Bot 是谁」
    *   memberId        写进标准化消息，handler 用它区分成员
    *   client / wsFactory   注入 SDK 客户端与长连接（离线测试用）
    *   patchMinIntervalMs   同一张卡片两次更新的最小间隔，期间的更新合并成最新一份
@@ -68,10 +75,14 @@ export class FeishuTransport {
   constructor(config, {
     onMessage, onCardAction, nameOf, backendType = '', logger = console,
     gate = null, gateAction = null, memberId = '', client = null, wsFactory = null,
-    patchMinIntervalMs = 0, observe = null, onState = null,
+    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null,
   }) {
     /** 每条群/私聊事件在任何闸门之前先过一遍，用来认出同伴机器人（不改变放行结果） */
     this.observe = observe
+    /** 没 @ 我时谁是接手者（判定在飞书层之外，见 hub.js） */
+    this.handoff = handoff
+    /** 本机 Bot 自己的发言：接手判定要算上它 */
+    this.onBotSpoke = onBotSpoke
     /** 长连接状态变化通知（守护进程据此刷新成员状态） */
     this.onState = onState
     this.gate = gate
@@ -334,7 +345,30 @@ export class FeishuTransport {
       ? mentions.find((x) => x?.id?.open_id === self.open_id)
       : mentions[0] // 退化：拿不到自身 open_id 时按「@ 了任何一个人」算
 
-    if (isGroup && this.cfg.requireMention && !selfMention) {
+    // 消息最基础的两个事实，给闸门与接手判定用；后面还会按需重算一次
+    const rawUserId = data?.sender?.sender_id?.open_id || data?.sender?.sender_id?.user_id || ''
+    const rawIsBot = normSenderType(data?.sender?.sender_type) === 'app'
+
+    /**
+     * 没 @ 我的群消息：按群约定判断该不该由我接手（docs/product/bot-admin.md §10.7）。
+     *
+     * 判定必须在下面那个 return 之前——原来没 @ 的轮次到这里就丢了，只留下话题近况。
+     * 规则本身不在这里：谁知道「本话题最后发言的 Bot」「本群的默认接手人」，谁去算
+     * （hub.js 的 HandoffArbiter），这里只认「这一轮由我接手」这一个结论。
+     * 判定出错按不接手处理：接错了比不接更糟——同一条消息被多个 Bot 抢答。
+     */
+    let handoff = false
+    if (isGroup && !selfMention && this.handoff) {
+      try {
+        handoff = Boolean(await this.handoff({
+          m, data, mentions, self, userId: rawUserId, isBot: rawIsBot,
+        }))
+      } catch (err) {
+        this.log.warn(`接手判定失败，按不接手处理 msg=${m.message_id}: ${err?.message || err}`)
+      }
+    }
+
+    if (isGroup && this.cfg.requireMention && !selfMention && !handoff) {
       // 只在「@ 了别人」时记一行。纯聊天不记，否则多人群里每句话都刷日志。
       if (mentions.length > 0) {
         this.log.info(
@@ -347,11 +381,10 @@ export class FeishuTransport {
     // 放行闸门（谁能派活、机器人互通）。放在「暂不支持」提示之前：
     // 不被放行的人发图片，也不该收到机器人的任何回复
     if (this.gate) {
-      const senderId = data?.sender?.sender_id?.open_id || data?.sender?.sender_id?.user_id || ''
       const pass = await this.gate({
         m, data, self, mentions, selfMention, isGroup,
-        userId: senderId,
-        isBot: normSenderType(data?.sender?.sender_type) === 'app',
+        userId: rawUserId,
+        isBot: rawIsBot,
       })
       if (!pass) return
     }
@@ -416,8 +449,13 @@ export class FeishuTransport {
       )
     }
 
-    const userId = data?.sender?.sender_id?.open_id || data?.sender?.sender_id?.user_id || ''
-    const isBot = normSenderType(data?.sender?.sender_type) === 'app'
+    const userId = rawUserId
+    const isBot = rawIsBot
+    /**
+     * 话题里从最后一条用户消息之后连续由 Bot 发起的条数（不含这一条）。
+     * Bot 之间的接力上限用它算（§10.3）：两个 Bot 礼貌互谢就能把额度烧完。
+     */
+    const chainCount = isGroup ? this.consecutiveAppCount(m) : 0
 
     /**
      * 给模型的事实与 id。
@@ -432,7 +470,7 @@ export class FeishuTransport {
     const chatName = isGroup ? await this.resolveChatName(m.chat_id) : ''
     const nick = (await this.resolveSenderName(m.chat_id, userId)) || ''
     if (isGroup && this.topicContextOn()) await this.backfillTopic(m, self).catch(() => {})
-    const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick })
+    const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick, handoff })
 
     await this.onMessage({
       memberId: this.memberId,
@@ -448,6 +486,10 @@ export class FeishuTransport {
       isGroup,
       userId,
       isBot,
+      // 这一轮是因为没 @ 我、按群约定由我接手才进来的，运行记录据此标 trigger.addressed=false
+      handoff,
+      // 接力上限的计数由飞书层算：只有这里看得见话题缓冲
+      chainCount,
       facts,
       text,
       // 命令判定用剥掉开头 @ 的版本。@ 占位符全部还原之后，群里
@@ -512,7 +554,7 @@ export class FeishuTransport {
    * 这里只描述事实，不排版面：哪条落到哪一段、什么时候发，全由
    * prompts.json 的块决定（src/prompt-blocks.js）。
    */
-  buildFacts({ m, self, userId = '', isBot = false, chatName = '', nick = '' }) {
+  buildFacts({ m, self, userId = '', isBot = false, chatName = '', nick = '', handoff = false }) {
     const isGroup = m.chat_type === 'group'
     // 会话 id 是溯源主键：只有真话题消息才带 thread_id。root_id 在任何回复
     // 场景都会返回——主聊天流里一句普通的引用回复也带 root_id（指向被引用的
@@ -542,7 +584,25 @@ export class FeishuTransport {
       topicCount: count,
       // 发送者是同伴时，答复去向那句话才出现（块里用它当整行的开关）
       peerOnly: isBot ? '1' : '',
+      // 没 @ 我、按群约定接手：任务正文里多一行「接手方式」，有 @ 时那一行不出现
+      handoff: Boolean(handoff),
     }
+  }
+
+  /**
+   * 本话题缓冲里从最后一条用户消息之后连续 senderType === 'app' 的条数，
+   * 不含这一条自己（它在缓冲里，但计数要算「这之前的连续轮次」）。
+   * @param {object} m 飞书事件里的 message 对象
+   */
+  consecutiveAppCount(m) {
+    if (!this.topicContextOn()) return 0
+    const items = this.topicLog.snapshot(contextKeyOf(m), { excludeId: m.message_id })
+    let n = 0
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (items[i].senderType !== 'app') break
+      n++
+    }
+    return n
   }
 
   async handleCardAction(data) {
@@ -571,7 +631,21 @@ export class FeishuTransport {
       retry: Boolean(uuid), attemptedAt,
       validate: (r) => !requireMessageId || (typeof r?.data?.message_id === 'string' && Boolean(r.data.message_id.trim())),
     })
-    return res?.data?.message_id
+    const messageId = res?.data?.message_id
+    /**
+     * 本机 Bot 自己的发言确认送达，也是「这个话题最后一次发言的 Bot」的一处来源
+     * （§10.7）。进话题的回复记话题根；主聊天流里新发的一条自己就是新话题的根，
+     * 别人引用回复它时话题里就有 Bot 发过言了。
+     */
+    if (this.onBotSpoke) {
+      const threadKey = replyTo ? `root:${replyTo}` : messageId ? `root:${messageId}` : ''
+      try {
+        if (threadKey) this.onBotSpoke({ chatId, threadKey, appId: this.cfg.appId })
+      } catch {
+        /* 记不上不影响发送 */
+      }
+    }
+    return messageId
   }
 
   /** 请求次数有界；明确拒绝和交付结果不明分别传给持久化交付层。 */
@@ -899,6 +973,32 @@ export class FeishuTransport {
       })
     }
     return out.reverse()
+  }
+
+  /**
+   * 群里的 Pin 列表：[{messageId, createTime}]，按 Pin 的创建时间从新到旧。
+   * 接手判定用它找默认接手人（§10.7）。这里不读发送者：列表接口不返回，要按
+   * 消息 id 再查一次。分页取完，有界 5 页。
+   */
+  async listPins(chatId) {
+    const out = []
+    let pageToken = ''
+    for (let page = 0; page < 5; page++) {
+      const res = await this.api({
+        method: 'GET',
+        url: '/open-apis/im/v1/pins',
+        params: { chat_id: chatId, page_size: 50, ...(pageToken ? { page_token: pageToken } : {}) },
+      })
+      if (res?.code !== 0) {
+        throw Object.assign(new Error(`读取群 Pin 失败 code=${res?.code} msg=${res?.msg}`), { code: 'feishu_api_error', feishuCode: res?.code })
+      }
+      for (const p of res.data?.items || []) {
+        if (p?.message_id) out.push({ messageId: p.message_id, createTime: Number(p.create_time) || 0 })
+      }
+      pageToken = res.data?.page_token || ''
+      if (!res.data?.has_more || !pageToken) break
+    }
+    return out.sort((a, b) => b.createTime - a.createTime)
   }
 
   /**

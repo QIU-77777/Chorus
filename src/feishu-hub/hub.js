@@ -26,17 +26,38 @@
  * @property {(memberId:string) => object[]} botCandidates  黑名单候选：本机智体与已识别的外部智体
  */
 import { join } from 'node:path'
-import { FeishuTransport } from '../feishu.js'
+import { FeishuTransport, normSenderType } from '../feishu.js'
+import { contextKeyOf } from '../topic-context.js'
 import { DEFAULTS } from '../config.js'
 import * as cards from '../cards.js'
 import { ApiError } from '../daemon/api-error.js'
 import { PeerBook } from './peers.js'
 import { BotIdBook } from './bot-ids.js'
 import { ExternalBotBook } from './external-bots.js'
+import { HandoffArbiter } from './handoff.js'
 import { decide } from './gate.js'
 
 /** 卡片更新节流：飞书对单条消息的更新有频率限制 */
 const PATCH_MIN_INTERVAL_MS = 1000
+
+/**
+ * 接手判定要读的飞书数据：群 Pin 列表、每条 Pin 消息的发送者、这个 Bot 还在不在群里。
+ * 缓存与裁决在 HandoffArbiter 那边，这里只负责按本成员的身份取数。
+ */
+function handoffReader(entry) {
+  return {
+    listPins: (chatId) => entry.conn.listPins(chatId),
+    fetchSender: (messageId) => entry.conn.fetchMessageSender(messageId),
+    isBotInChat: async (chatId, appId) => {
+      const bots = await entry.conn.listChatBots(chatId)
+      // 机器人不在群、群已解散：发送者已经不在群里了
+      if (!bots) return false
+      if (bots.some((b) => entry.botIds.appIdOf(b.openId) === appId)) return true
+      // 群机器人列表只给本应用视角的 open_id，还认不出的那些不能判成「已经不在群里」
+      return bots.some((b) => !entry.botIds.appIdOf(b.openId))
+    },
+  }
+}
 
 /**
  * @param {import('../daemon/context.js').DaemonContext} ctx
@@ -44,6 +65,12 @@ const PATCH_MIN_INTERVAL_MS = 1000
  * @returns {FeishuHub & {inspect(memberId:string):object|null}}
  */
 export function createFeishuHub(ctx, deps = {}) {
+  /**
+   * 未 @ 接手的裁决器：全守护进程共用一份。同一个群里本机每个 Bot 都有自己的
+   * 长连接，开了 im:message.group_msg 的会各自收到同一条消息，必须由同一个裁决器
+   * 按 message_id 只算一次，否则一条消息会被几个 Bot 同时抢答（§10.7）。
+   */
+  const arbiter = deps.handoff || new HandoffArbiter({ logger: ctx.logger })
   /** @type {Map<string, {conn:FeishuTransport, peers:PeerBook, externalBots:ExternalBotBook, handlers:HubHandlers|null, logged:Set<string>, connectError:object|null, started:boolean}>} */
   const entries = new Map()
   /** 并发的 ensure 合并成一次，避免同一成员建出两个连接对象 */
@@ -61,6 +88,11 @@ export function createFeishuHub(ctx, deps = {}) {
     const m = ctx.members.get(id)
     if (!m) throw new ApiError(404, 'member_not_found', `成员不存在：${id}`)
     return m
+  }
+
+  /** 本机成员的 app_id：同伴通讯录里只有 memberId，接手判定要按 app_id 记发言者 */
+  function appIdOfPeer(memberId) {
+    return memberId ? ctx.members.get(memberId)?.feishu?.appId || '' : ''
   }
 
   /** 本智体视角下可 @ 的同伴：互通关着就是空表，且只列已认出 open_id 的智体 */
@@ -136,6 +168,8 @@ export function createFeishuHub(ctx, deps = {}) {
             botIds.learn(p.userId, senderAppId)
           }
         }
+        // 认出了 app_id 就是「这个话题最后一次发言的 Bot」的一次记录（§10.7）
+        if (senderAppId) arbiter.noteSpeaker({ chatId: p.m.chat_id, threadKey: contextKeyOf(p.m), appId: senderAppId })
         const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu.appId === senderAppId) : null
         if (other) {
           peers.learn(p.userId, other.id, other.feishu.botName || other.name)
@@ -164,7 +198,15 @@ export function createFeishuHub(ctx, deps = {}) {
       if (!m) return false
       return decide({ feishu: m.feishu, userId, selfOpenId: entry.conn?.self?.open_id || null, isBot: false, isGroup: true, peer: null, senderAppId: '' }).allow
     }
-    const observe = ({ mentions, self }) => {
+    const observe = ({ m, mentions, self, data }) => {
+      // 群里的 Bot 发言一律记一笔：本话题最后一次发言的 Bot 是接手判定的第一顺位（§10.7）
+      if (m?.chat_type === 'group' && normSenderType(data?.sender?.sender_type) === 'app') {
+        const openId = data?.sender?.sender_id?.open_id || ''
+        const appId = openId && openId === self?.open_id
+          ? entry.appId
+          : botIds.appIdOf(openId) || appIdOfPeer(peers.get(openId)?.memberId)
+        if (appId) arbiter.noteSpeaker({ chatId: m.chat_id, threadKey: contextKeyOf(m), appId })
+      }
       // 被 @ 的名字等于某个成员的机器人名，该 mention 的 id 就是它在我视角下的 open_id
       for (const x of mentions) {
         const openId = x?.id?.open_id
@@ -172,6 +214,37 @@ export function createFeishuHub(ctx, deps = {}) {
         const other = ctx.members.list().find((o) => o.id !== id && (o.feishu.botName === x.name || o.name === x.name))
         if (other) peers.learn(openId, other.id, other.feishu.botName || other.name)
       }
+    }
+
+    /** 一条消息里 @ 的是本机认得出的 Bot（同伴、已识别的外部智体）吗；认不出的 @ 按人处理 */
+    const mentionsKnownBot = (mentions, self) => mentions.some((x) => {
+      const openId = x?.id?.open_id
+      if (!openId || openId === self?.open_id) return false
+      if (peers.get(openId) || botIds.get(openId)) return true
+      return ctx.members.list().some((o) => o.id !== id && o.feishu.botOpenId === openId)
+    })
+
+    /**
+     * 没 @ 我时该不该由我接手（§10.7）。四条适用条件逐条判：群消息（调用处保证）、
+     * 发送者是用户、没 @ 任何一个认得出的 Bot、发送者在这个 Bot 的派活范围内。
+     * 都通过之后再问裁决器「这条消息是不是轮到我」，选中别人时这里返回 false。
+     *
+     * 选中但不接的三种情况都不顺延：选中本机另一个成员、选中别的机器上的 Bot、
+     * 选中的 Bot 没开 im:message.group_msg（它压根收不到这条消息，也就不会来问）。
+     */
+    const handoff = async ({ m, data, mentions, self, isBot, userId }) => {
+      const mem = ctx.members.get(id)
+      if (!mem || isBot) return false
+      if (mentionsKnownBot(mentions || [], self)) return false
+      const allowed = decide({
+        feishu: mem.feishu, userId, selfOpenId: self?.open_id || null,
+        isBot: false, isGroup: true, peer: null, senderAppId: '',
+      }).allow
+      if (!allowed) return false
+      const chosen = await arbiter.choose({
+        messageId: m.message_id, chatId: m.chat_id, threadKey: contextKeyOf(m), reader: handoffReader(entry),
+      })
+      return Boolean(chosen.appId) && chosen.appId === mem.feishu.appId
     }
 
     entry.conn = new FeishuTransport(config, {
@@ -189,6 +262,9 @@ export function createFeishuHub(ctx, deps = {}) {
       gate,
       gateAction,
       observe,
+      handoff,
+      // 本机 Bot 自己的发言也是「这个话题最后一次发言的 Bot」的一处来源
+      onBotSpoke: ({ chatId, threadKey, appId }) => arbiter.noteSpeaker({ chatId, threadKey, appId }),
       memberId: id,
       client: deps.clientFactory?.({ appId: feishu.appId, appSecret: secret, domain: feishu.domain }),
       wsFactory: deps.wsFactory,
@@ -305,6 +381,25 @@ export function createFeishuHub(ctx, deps = {}) {
       }
     },
 
+    /**
+     * 群列表加上每个群当前的默认接手人（`GET /api/members/:id/chats` 用）。
+     * 默认接手人取自群 Pin（§10.7），按群缓存 60 秒；读不到按没有处理。
+     */
+    async listChatsWithHandoff(id) {
+      const chats = await hub.listChats(id)
+      const e = await ensure(id)
+      const reader = handoffReader(e)
+      for (const c of chats) {
+        const appId = await arbiter.defaultOf(c.chatId, reader)
+        // 本机就有这个飞书应用 = 本机 Bot；否则是别的机器上的
+        const local = appId ? ctx.members.list().find((m) => m.feishu.appId === appId) : null
+        c.defaultHandoff = appId
+          ? { appId, name: local ? local.feishu.botName || local.name : e.botIds.nameOfApp(appId), local: Boolean(local) }
+          : null
+      }
+      return chats
+    },
+
     async listChatMembers(id, chatId) {
       const e = await ensure(id)
       let users
@@ -347,6 +442,9 @@ export function createFeishuHub(ctx, deps = {}) {
       }
       return [...out.values()]
     },
+
+    /** 未 @ 接手的裁决器：全守护进程共用一份，测试直接读它 */
+    handoff: arbiter,
 
     /** 测试与诊断用：取成员当前的连接对象 */
     inspect(id) {

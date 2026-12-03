@@ -12,12 +12,15 @@ import { acpCapabilities, buildBridgeConfig } from './bridge-config.js'
 import { AgentCatalog } from './catalog.js'
 import { createAcpDriver } from './driver.js'
 import { readGroupRule } from '../group-rules.js'
+import { inboxSnapshot } from '../daemon/handlers-core.js'
+import { createRunStore } from '../runs.js'
 import { RegistryStore } from './registry.js'
 import { routes } from './routes.js'
 import { SessionIndex } from './sessions.js'
+import { UNMAPPED_AGENT } from '../daemon/member-schema.js'
 
 /** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先在成员详情里选 */
-export const UNMAPPED_AGENT = 'unmapped'
+export { UNMAPPED_AGENT }
 
 /**
  * @param {DaemonContext} ctx
@@ -29,8 +32,25 @@ export function createAgentModule(ctx, inject = {}) {
   const catalog = inject.catalog || new AgentCatalog({ registry, platform: ctx.platform, layout: ctx.layout, events: ctx.events, logger: ctx.logger })
   /** 成员 id → 运行中的桥接 {store, sessions, backend, bridge} */
   const lives = new Map()
+  /** 成员 id → 运行表。运行中的成员用桥接自己那份，停止后按需从盘上新建一份只读的 */
+  const runStores = new Map()
 
-  const service = { registry, catalog, liveOf: (id) => lives.get(id) || null }
+  const service = {
+    registry,
+    catalog,
+    liveOf: (id) => lives.get(id) || null,
+    /** 运行表：接口与待办都从这里取，停止的成员也能查运行记录与用量 */
+    runsOf(id) {
+      const live = lives.get(id)
+      if (live?.bridge?.runLog) return live.bridge.runLog
+      let store = runStores.get(id)
+      if (!store) {
+        store = createRunStore({ dir: ctx.layout.memberRunsDir(id), usagePath: ctx.layout.memberUsageJson(id), memberId: id })
+        runStores.set(id, store)
+      }
+      return store
+    },
+  }
 
   return {
     routes,
@@ -60,12 +80,15 @@ export function createAgentModule(ctx, inject = {}) {
       if (member.agent.registryId === UNMAPPED_AGENT) {
         throw new ApiError(409, 'agent_unmapped', '这个成员还没有选择本地智能体，请在成员详情里选择后再启动', { owner: 'T1' })
       }
+      const id = member.id
       return createAcpDriver({
         registryId: member.agent.registryId,
         resolveLaunch: () => catalog.launchOf(member.agent.registryId),
         probeCwd: catalog.probeCwd,
         platform: ctx.platform,
         logger: ctx.logger,
+        // 模型、思考强度、启动参数、MCP 列表都每回合现读档案：改了下一回合生效
+        getProfile: () => ctx.profiles.get(id),
         clientVersion: ctx.version,
       })
     },
@@ -75,6 +98,7 @@ export function createAgentModule(ctx, inject = {}) {
       const id = member.id
       mkdirSync(ctx.layout.memberDir(id), { recursive: true })
       const getMember = () => ctx.members.get(id)
+      const getProfile = () => ctx.profiles.get(id)
       const store = new Store(ctx.layout.memberStateJson(id))
       const sessions = new SessionIndex(ctx.layout.memberSessionsDir(id))
       const entry = registry.get(member.agent.registryId)
@@ -86,12 +110,15 @@ export function createAgentModule(ctx, inject = {}) {
         defaultDirectory: member.agent.cwd,
         registryId: member.agent.registryId,
         label,
-        getModel: () => getMember()?.agent?.model || null,
-        getPermissions: () => getMember()?.permissions || null,
+        getModel: () => getProfile()?.agent?.model || null,
+        getPermissions: () => getProfile()?.permissions || null,
         // 会话续接失败、开了新上下文：这个会话的块哈希作废，下个回合全部重发
         onSessionReset: (sessionId) => store.clearPromptMarks(sessionId),
         logger: log,
       })
+      // 运行中的成员用这一份运行表；停止时丢掉，下次按需从盘上重读
+      runStores.delete(id)
+      const runLog = createRunStore({ dir: ctx.layout.memberRunsDir(id), usagePath: ctx.layout.memberUsageJson(id), memberId: id })
       const bridge = new Bridge({
         oc: backend,
         store,
@@ -99,10 +126,15 @@ export function createAgentModule(ctx, inject = {}) {
           promptsPath: ctx.layout.promptsJson,
           groupRule: (chatId) => readGroupRule(ctx.layout, id, chatId),
           warn: (m) => log.warn(m),
+          defaultDirectory: member.agent.cwd,
+          getProfile,
         }),
         transport,
         capabilities: acpCapabilities(label),
         logger: log,
+        runs: runLog,
+        emit: (type, data) => emitEvent(ctx, type, data),
+        getMember,
       })
       await bridge.start()
       const live = {
@@ -110,11 +142,13 @@ export function createAgentModule(ctx, inject = {}) {
         sessions,
         backend,
         bridge,
+        runLog,
         async stop() {
           bridge.stop()
           store.close()
           await backend.close()
           lives.delete(id)
+          runStores.delete(id)
         },
       }
       lives.set(id, live)
@@ -133,6 +167,21 @@ export function createAgentModule(ctx, inject = {}) {
       return catalog.list()
     },
   }
+}
+
+/**
+ * 桥接推来的 SSE 事件。待办计数要现算，所以 inbox.updated 的载荷在这里补齐：
+ * 桥接只说明「待办变了」，具体几类各几条由守护进程统一算，页面拿到的始终是同一份数字。
+ */
+function emitEvent(ctx, type, data) {
+  if (type !== 'inbox.updated') return ctx.events.emit(type, data)
+  let counts = null
+  try {
+    counts = inboxSnapshot(ctx).counts
+  } catch (err) {
+    ctx.logger.warn(`统计待办失败：${err.message}`)
+  }
+  ctx.events.emit('inbox.updated', { counts })
 }
 
 /** 成员日志：带成员 id 前缀写进守护进程日志 */

@@ -78,7 +78,9 @@ test('扫码建应用：scan(awaiting_user，带链接与用户码) → permissi
     // 引用可以直接用于创建成员，过户到成员作用域
     const cwd = e.h.mkdir('w')
     const c = await e.h.api('POST', '/api/members', {
-      name: 'New Bot', start: false, agent: { registryId: 'claude-acp', cwd },
+      name: 'New Bot', start: false,
+      environment: { name: 'New Bot 的环境', dirs: [{ path: cwd }] },
+      profile: { agent: { registryId: 'claude-acp' } },
       feishu: { appId: done.result.appId, appSecretRef: done.result.appSecretRef, ownerOpenId: done.result.ownerOpenId, botOpenId: done.result.botOpenId, botName: done.result.botName },
     })
     assert.equal(c.status, 201)
