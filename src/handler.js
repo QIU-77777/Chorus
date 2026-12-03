@@ -616,7 +616,7 @@ export class Bridge {
       try {
         session = await this.createAndBind(ctx, directory)
       } catch (err) {
-        this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt })
+        this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
         return

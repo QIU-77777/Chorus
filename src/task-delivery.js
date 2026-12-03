@@ -56,8 +56,7 @@ export class TaskDelivery {
 
   finish(record, state) {
     if (record.phase === 'pending' || record.phase === 'cleanup') return
-    const endedAt = state.endedAt || Date.now()
-    record.endedAt = endedAt
+    record.endedAt = state.endedAt || Date.now()
     record.status = state.status
     record.phase = 'pending'
     // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把 Get 换成 DONE。
@@ -188,7 +187,7 @@ export class TaskDelivery {
       if (record.phase === 'running') {
         // 活跃进程的检查不改变正在执行的任务；启动恢复由 Bridge 传入运行集合。
         if (this.live?.(record.taskId)) continue
-        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '' })
+        this.finish(record, { status: 'aborted', finalText: '' })
       } else if (record.phase === 'queued') {
         await this.cancel(record)
         continue
