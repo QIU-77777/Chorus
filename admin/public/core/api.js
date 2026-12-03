@@ -132,12 +132,4 @@ export const api = {
   memberInvite: (id) => get(`/api/members/${enc(id)}/invite`),
   memberGroupRules: (id) => get(`/api/members/${enc(id)}/group-rules`),
   putGroupRule: (id, chatId, text) => put(`/api/members/${enc(id)}/group-rules/${enc(chatId)}`, { text }),
-
-  // 迁移
-  migrateInstances: () => get('/api/migrate/instances'),
-  migratePreview: (names) => post('/api/migrate/preview', { names }),
-  migrateImport: (names, start = true) => post('/api/migrate/import', { names, start }),
-  migrateImports: () => get('/api/migrate/imports'),
-  uninstallLegacyService: (name) => post(`/api/migrate/instances/${enc(name)}/uninstall-service`),
-  restoreLegacyService: (name) => post(`/api/migrate/instances/${enc(name)}/restore-service`),
 }

@@ -232,11 +232,6 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
   }
   const permissions = { askKinds: [...new Set(kinds)] }
 
-  const imp = input.importedFrom
-  const importedFrom = isPlainObject(imp)
-    ? { name: str(imp.name), configDir: str(imp.configDir), at: str(imp.at) || now }
-    : null
-
   return {
     schemaVersion: MEMBER_SCHEMA_VERSION,
     id: mid,
@@ -249,7 +244,6 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     github,
     env,
     permissions,
-    importedFrom,
   }
 }
 
@@ -288,5 +282,4 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{key:string, valueRef:string}[]} env
  * @property {{askKinds:string[]}} permissions
- * @property {null|{name:string, configDir:string, at:string}} importedFrom
  */

@@ -16,7 +16,7 @@ import { RegistryStore } from './registry.js'
 import { routes } from './routes.js'
 import { SessionIndex } from './sessions.js'
 
-/** 迁移导入时「没有对应本地智能体」的占位 registryId（与 src/migrate/backend-map.json 一致） */
+/** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先在成员详情里选 */
 export const UNMAPPED_AGENT = 'unmapped'
 
 /**
@@ -56,7 +56,7 @@ export function createAgentModule(ctx, inject = {}) {
 
     /** @returns {import('./driver.js').AgentDriver} */
     createDriver(member) {
-      // 迁移导入的成员在旧后端没有对应的 ACP 智能体时以 'unmapped' 占位，必须由用户在页面上选择后才能启动
+      // registryId 仍是 'unmapped' 占位时，必须由用户在页面上选择本地智能体后才能启动
       if (member.agent.registryId === UNMAPPED_AGENT) {
         throw new ApiError(409, 'agent_unmapped', '这个成员还没有选择本地智能体，请在成员详情里选择后再启动', { owner: 'T1' })
       }

@@ -20,15 +20,15 @@
 
 ## 模拟层
 
-打开 `/?mock=1`（有智体）或 `/?mock=empty`（无智体），可加 `&legacy=1`（多一个迁移导入后未选择智能体的智体）、`&delay=毫秒` 控制向导步骤推进速度。`?mock=0` 关闭。`window.__ocbMock` 提供 `setStatus`、`setAgent`、`emit` 等测试入口。正式使用时不会加载模拟层。
+打开 `/?mock=1`（有智体）或 `/?mock=empty`（无智体），可加 `&legacy=1`（多一个还没有选择本地智能体的智体）、`&delay=毫秒` 控制向导步骤推进速度。`?mock=0` 关闭。`window.__ocbMock` 提供 `setStatus`、`setAgent`、`emit` 等测试入口。正式使用时不会加载模拟层。
 
 ## 状态映射
 
-错误码到页面状态的对照表在契约 `contract.md` §5.3「错误码与页面状态」，`core/status.js` 的 `STATUS_BY_CODE` 与它逐行一致（`test/product/status-map.test.mjs` 比对）。表里没有的码显示「出错」。需要用户处理的状态在智体详情头部给出直达按钮：需配置跳到「工作目录」或「身份」标签页，需登录打开登录对话框。迁移导入后 `agent.registryId='unmapped'` 的智体显示「需配置」，按钮为「选择本地 agent」，在「工作目录」页的下拉框里选择后才能保存与启动。
+错误码到页面状态的对照表在契约 `contract.md` §5.3「错误码与页面状态」，`core/status.js` 的 `STATUS_BY_CODE` 与它逐行一致（`test/product/status-map.test.mjs` 比对）。表里没有的码显示「出错」。需要用户处理的状态在智体详情头部给出直达按钮：需配置跳到「工作目录」或「身份」标签页，需登录打开登录对话框。`agent.registryId='unmapped'`（还没有选择本地智能体）的智体显示「需配置」，按钮为「选择本地 agent」，在「工作目录」页的下拉框里选择后才能保存与启动。
 
 ## 设置与常用目录
 
-常用目录保存在守护进程设置 `favoriteDirs` 里；页面启动时若设置为空而浏览器 `localStorage` 的 `ocb.favDirs` 有旧数据，则一次性迁移进设置并删除本地副本。设置页的导入区在结果里按 `startSkipped` 给出下一步提示，卸载过旧服务后出现「恢复旧服务」（`restore-service` 端点）。
+常用目录保存在守护进程设置 `favoriteDirs` 里；页面启动时若设置为空而浏览器 `localStorage` 的 `ocb.favDirs` 有旧数据，则一次性迁移进设置并删除本地副本。设置页只有守护进程信息、开机自启、开放浏览器、日志级别与守护进程日志。
 
 ## 权限模式
 

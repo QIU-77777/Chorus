@@ -5,7 +5,7 @@ import { ROUTES, OWNER_MODULE, compileRoute, matchRoute } from '../../src/daemon
 import { startTestDaemon } from './helpers.mjs'
 
 /** 已有真实实现的任务：它们的端点不再是 501 占位，由各自的测试覆盖 */
-const IMPLEMENTED_OWNERS = new Set(['T1', 'T2', 'T3', 'T5'])
+const IMPLEMENTED_OWNERS = new Set(['T1', 'T2', 'T3'])
 
 const contract = readFileSync(new URL('../../docs/product/contract.md', import.meta.url), 'utf8')
 const table = contract.split('<!-- ENDPOINTS:BEGIN -->')[1].split('<!-- ENDPOINTS:END -->')[0]

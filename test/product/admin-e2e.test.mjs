@@ -364,13 +364,11 @@ test('模拟层：成员详情各区块', skip, async () => {
   await page.locator('.qr svg').waitFor()
   await shot(page, '24-member-chats')
 
-  // 会话：只读历史与消息
+  // 会话：话题与消息
   await page.getByRole('link', { name: '会话' }).click()
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').waitFor()
-  await page.getByTestId('session-list').getByText('只读').waitFor()
   await page.getByTestId('session-list').getByRole('button', { name: /发布协调/ }).click()
   await page.getByTestId('messages').getByText(/深色模式下按钮看不清/).waitFor()
-  await page.getByText('这是从旧版本导入的历史').waitFor()
   await shot(page, '25-member-sessions')
 
   // 日志
@@ -397,20 +395,12 @@ test('模拟层：删除成员后回到成员墙；成员不存在显示空状�
   await page.ctx.close()
 })
 
-test('模拟层：设置页、开机自启、旧版配置导入', skip, async () => {
+test('模拟层：设置页与开机自启', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('1', '#/settings'))
   await page.getByTestId('system-info').getByText('0.1.0').waitFor()
   await page.getByTestId('autostart-switch').check()
   await page.waitForFunction(() => document.querySelector('[data-testid="autostart-switch"]')?.checked && !document.querySelector('[data-testid="autostart-switch"]').disabled)
-  await page.getByTestId('migrate-list').waitFor()
-  await page.getByRole('checkbox', { name: 'opencode-feishu-bridge-lil-k' }).check()
-  await page.getByRole('button', { name: '预览' }).click()
-  await page.getByText('旧会话无法继续，导入后只读').waitFor()
-  await shot(page, '30-migrate-preview')
-  await page.keyboard.press('Escape')
-  await page.getByTestId('migrate-import').click()
-  await page.getByTestId('migrate-done').waitFor()
   await shot(page, '31-settings')
   await assertClean(page)
   await page.ctx.close()
@@ -489,27 +479,6 @@ test('模拟层：常用目录保存在设置里，并把浏览器里旧的常�
   await page.getByRole('button', { name: /收藏当前目录/ }).click()
   await page.waitForFunction(() => window.__ocbMock.settings.favoriteDirs.length === 2)
   assert.match((await page.evaluate(() => window.__ocbMock.settings.favoriteDirs))[0], /web-app/)
-  await page.ctx.close()
-})
-
-test('模拟层：导入结果按 startSkipped 给出下一步提示，卸载后可恢复旧服务', skip, async () => {
-  const page = await newPage()
-  await page.goto(mockUrl('1', '#/settings'))
-  await page.getByTestId('migrate-list').waitFor()
-  await page.getByRole('checkbox', { name: 'opencode-feishu-bridge', exact: true }).check()
-  await page.getByRole('checkbox', { name: 'opencode-feishu-bridge-lil-k' }).check()
-  await page.getByTestId('migrate-import').click()
-  await page.getByTestId('migrate-done').waitFor()
-  assert.match(await page.getByTestId('migrate-hint-main').innerText(), /卸载旧服务/)
-  assert.match(await page.getByTestId('migrate-hint-lil-k').innerText(), /补全配置/)
-  await shot(page, '32-migrate-hints')
-  // 卸载 → 出现「恢复旧服务」→ 恢复
-  await page.getByRole('button', { name: '卸载旧服务' }).first().click()
-  await page.locator('dialog').getByRole('button', { name: '卸载旧服务' }).click()
-  await page.getByTestId('migrate-restore').waitFor()
-  await page.getByTestId('migrate-restore').click()
-  await page.locator('dialog').getByRole('button', { name: '恢复旧服务' }).click()
-  await page.waitForFunction(() => window.__ocbMock.backedUp.size === 0)
   await page.ctx.close()
 })
 
