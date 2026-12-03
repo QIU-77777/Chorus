@@ -400,7 +400,7 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 ```
 
 - `trigger.type`：`user` | `bot` | `schedule`（本期不产生） | `unknown`。Bot 触发由 `senderType:"app"` 判定。
-- `outcome`：`delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`。
+- `outcome`：`delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted` `yielded`（未 @ 接手时让给另一台机器的 Bot，§10.7）。
 - `tokens` 取自 ACP 的 usage 事件，智能体不上报时缺省。
 - 保留 30 天，启动时删除更早的日期文件。用量条从这些文件求和。
 
@@ -491,7 +491,19 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 
 - `defaultMemberId` 指向不存在的 Bot 时按未设置处理，页面上提示重选。
 - 删除 Bot 时一并清掉它作为默认接手人的条目。
-- 只约束本机：两台机器各设了一个默认接手人，同一条消息会被两边各接一次。这条写进界面的提示气泡。
+
+**一个群只有一个接手者，跨机器也成立**：这份设置存在每台机器自己的 `group-routing.json` 里，几台机器上的 OCB 各自管理自己的 Bot，彼此读不到对方的设置。同一个群里，两台机器的管理者各设了一个默认接手人，或者话题跟随在两边各算出一个结果，同一条消息就会有两个 Bot 认为该自己接。守护进程裁决只能保证本机最多一个，跨机器要借飞书本身做仲裁。
+
+做法是用已有的 `Get` 表情当作这条消息的锁。被 @ 的任务本来就会在源消息上加 `Get`；接手判定只发生在没有 @ 任何 Bot 的消息上，所以这条消息上出现别的应用的 `Get`，只可能是另一台机器的 Bot 也在接手：
+
+1. 接手者先加自己的 `Get`，等 2 秒，用表情列表接口（`messageReaction.list`，返回项带 `operator_type` 与应用的 `operator_id`）读这条消息上全部 `Get`。
+2. 只有自己的：开始运行。
+3. 还有其他应用的：`app_id` 字典序最小的一方接手，其余撤掉自己的 `Get`，不运行。用 `app_id` 比较而不是比加表情的先后，因为两台机器的时钟不一致，`app_id` 两边算出来的结果一定相同。
+4. 运行结束、发答复之前再查一次：对方慢于 2 秒才加上 `Get` 时，第一次检查看不到它，这一步兜底。查到 `app_id` 更小的一方，就丢弃本次答复不发，撤掉 `Get`。最坏情况多跑一次，群里仍只出现一条答复。
+
+让出的一方写一条运行记录，`outcome:"yielded"`，并记下对方的 `app_id` 与名字。「协作」页该群的接手设置下显示：`这个群在另一台机器上也有接手人：小M（cli_…），最近一次由它接手`，提示两边的管理者商量只留一个。
+
+代价只有一处：没人 @ 的接手要多等 2 秒才开始运行。有人 @ 的消息不走这一步，响应时间不变。
 
 ### 10.8 `[PASS]` 不区分大小写
 
@@ -598,7 +610,7 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 - 新增 `test/product/profiles.test.mjs`：保存生成新版本、`changed` 计算正确、回退生成新版本、单条 64 KB 上限、`mcpServers` 上限。
 - 新增 `test/product/runs.test.mjs`：运行表写入、30 天清理、启动时把残留行补成 `interrupted`、用量求和、游标分页。
 - 新增 `test/product/chain-guard.test.mjs`：连续 Bot 触发达上限后不受理、发说明、写 `chain_stopped`；用户消息清零。
-- 新增 `test/product/handoff.test.mjs`：四条适用条件逐条反例（Bot 发的、@ 了 Bot 的、不在派活范围的都不接手；@ 了同事的照常判定）；话题跟随与默认接手人的先后；本机两个 Bot 同时收到同一条消息时只有一个接手；最后发言者在别的机器上时本机不接手；没开 `im:message.group_msg` 时收不到也不报错；连续十条未 @ 消息只多跑一次且正文是最后一条；默认接手人被删除后按未设置处理。
+- 新增 `test/product/handoff.test.mjs`：四条适用条件逐条反例（Bot 发的、@ 了 Bot 的、不在派活范围的都不接手；@ 了同事的照常判定）；话题跟随与默认接手人的先后；本机两个 Bot 同时收到同一条消息时只有一个接手；两台机器同时接手时 `app_id` 较大的一方在开始前让出；对方慢于 2 秒才加 `Get` 时，较大的一方在发答复前丢弃答复；让出写 `yielded` 并在协作页提示；最后发言者在别的机器上时本机不接手；没开 `im:message.group_msg` 时收不到也不报错；连续十条未 @ 消息只多跑一次且正文是最后一条；默认接手人被删除后按未设置处理。
 - `test/product/message-delivery.test.mjs` 补三例：`[pass]`、`[Pass]`、` [PASS] ` 都不发文本、表情换成完成。
 - 新增 `test/product/permissions-kinds.test.mjs`：三态生效，`deny` 走 ACP 的拒绝分支；旧 `askKinds` 读盘换算；`PATCH` 旧字段返回 `field_moved`。
 - 迁移测试：v1 成员启动后得到环境与档案 v1，`env.*` 密钥搬走且旧引用删除；中途失败重试幂等。
