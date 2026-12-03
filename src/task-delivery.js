@@ -54,10 +54,9 @@ export class TaskDelivery {
     return record
   }
 
-  finish(record, state, meta) {
+  finish(record, state) {
     if (record.phase === 'pending' || record.phase === 'cleanup') return
-    const endedAt = state.endedAt || Date.now()
-    record.endedAt = endedAt
+    record.endedAt = state.endedAt || Date.now()
     record.status = state.status
     record.phase = 'pending'
     // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把 Get 换成 DONE。
@@ -67,17 +66,14 @@ export class TaskDelivery {
       this.store.saveDelivery(record)
       return
     }
-    const elapsed = Number.isFinite(state.startedAt) ? `${Math.max(0, (endedAt - state.startedAt) / 1000).toFixed(1)}s` : '未知'
-    const footer = `目录：${meta.directory || '未知'} · 模型：${meta.model || '未知'} · 耗时：${elapsed} · 步数：${Number.isFinite(state.steps) ? state.steps : '未知'}`
     const body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
       : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
       : '执行已中止。'
-    const full = `${body}\n\n${footer}`
     let texts
     try {
-      texts = this.t.splitText?.(full) || [full]
+      texts = this.t.splitText?.(body) || [body]
     } catch (err) {
-      texts = [full]
+      texts = [body]
       record.deliveryError = err.message
       this.log.warn?.(`任务答复分片失败 ${record.taskId}: ${err.message}`)
     }
@@ -191,7 +187,7 @@ export class TaskDelivery {
       if (record.phase === 'running') {
         // 活跃进程的检查不改变正在执行的任务；启动恢复由 Bridge 传入运行集合。
         if (this.live?.(record.taskId)) continue
-        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '', steps: null }, record.meta || {})
+        this.finish(record, { status: 'aborted', finalText: '' })
       } else if (record.phase === 'queued') {
         await this.cancel(record)
         continue

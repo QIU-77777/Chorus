@@ -83,13 +83,13 @@ async function stack({ migrate } = {}) {
       if (x.method === 'POST' && (x.path === '/open-apis/im/v1/messages' || /\/reply$/.test(x.path))) {
         const id = `om_${++n}`
         const content = JSON.parse(x.body.content)
-        sent.push({ id, type: x.body.msg_type, chatId: x.body.receive_id || x.query.chat_id || null, replyTo: /\/messages\/([^/]+)\/reply$/.exec(x.path)?.[1] || null, card: x.body.msg_type === 'interactive' ? content : null, text: content.text ?? null })
+        sent.push({ id, type: x.body.msg_type, chatId: x.body.receive_id || x.query.chat_id || null, replyTo: /\/messages\/([^/]+)\/reply$/.exec(x.path)?.[1] || null, card: x.body.msg_type === 'interactive' ? content : null, text: content.text ?? null, final: Boolean(x.body.uuid) })
       } else if (x.method === 'PATCH' && (m = /\/messages\/([^/]+)$/.exec(x.path))) {
         patches.push({ id: m[1], card: JSON.parse(x.body.content) })
       }
     }
     const latest = (id) => patches.filter((p) => p.id === id).at(-1)?.card || sent.find((s) => s.id === id)?.card
-    const replies = () => sent.filter((x) => x.type === 'text' && x.text?.includes('\n\n目录：'))
+    const replies = () => sent.filter((x) => x.type === 'text' && x.final)
     return { sent, patches, latest, replies }
   }
 

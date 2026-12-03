@@ -64,7 +64,7 @@ test('M01 M02 M03 M04 M10 M16: accepted source, silent execution, final segment,
   assert.equal(sent[0].body.msg_type, 'text')
   assert.equal(sent[0].path, '/open-apis/im/v1/messages/root/reply')
   const text = JSON.parse(sent[0].body.content).text
-  assert.match(text, /^最终\n```js\nconst a = 1\n```\nhttps:\/\/example.com\n\n目录：\/tmp · 模型：real-model · 耗时：\d+(\.\d+)?s · 步数：2$/)
+  assert.equal(text, '最终\n```js\nconst a = 1\n```\nhttps://example.com')
   assert.doesNotMatch(text, /先检查|工具结果|推理|迟到|<at/)
   const del = h.mock.log.findIndex((x) => x.method === 'DELETE' && x.path.includes('/q1/reactions/'))
   const done = h.mock.log.findIndex((x) => x.body?.reaction_type?.emoji_type === 'DONE')
@@ -156,7 +156,7 @@ test('M12 M14: missing message ID retains pending delivery; restart reuses uuid 
   assert.equal(additions(h).at(-1).body.reaction_type.emoji_type, 'DONE')
 })
 
-test('M13: serialized-size splitting preserves Unicode and active mention, footer only last', async (t) => {
+test('M13: serialized-size splitting preserves Unicode and active mention', async (t) => {
   const h = await env(t); await h.query()
   const text = ('中文😀\\"\n'.repeat(26000)) + '<at user_id="ou_bot_b">同伴</at>' + '尾部'
   h.emit('text', { delta: text }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
@@ -164,9 +164,8 @@ test('M13: serialized-size splitting preserves Unicode and active mention, foote
   assert.ok(sent.length > 1)
   assert.equal(new Set(sent.map((x) => x.body.uuid)).size, sent.length)
   const parts = sent.map((x) => JSON.parse(x.body.content).text)
-  assert.equal(parts.join('').split('\n\n目录：')[0], text)
+  assert.equal(parts.join(''), text)
   assert.ok(sent.every((x) => Buffer.byteLength(JSON.stringify(x.body)) <= 150 * 1024))
-  assert.equal(parts.filter((x) => x.includes('目录：')).length, 1)
   assert.ok(parts.some((x) => x.includes('<at user_id="ou_bot_b">同伴</at>')))
   assert.ok(parts.every((x) => !/[\uD800-\uDBFF]$|^[\uDC00-\uDFFF]/.test(x)))
 })
@@ -250,8 +249,7 @@ test('M03: ACP without message IDs separates final answer at actual tool boundar
   const state = h.bridge.runs.get('s0').state
   assert.match(state.text, /执行前叙述[\s\S]*第二段过程[\s\S]*最终段/)
   h.emit('done', { stopReason: 'end_turn' }); await h.settle()
-  assert.equal(JSON.parse(replies(h)[0].body.content).text.split('\n\n目录：')[0], '最终段第一行\n最终段第二行')
-  assert.match(JSON.parse(replies(h)[0].body.content).text, /步数：0$/)
+  assert.equal(JSON.parse(replies(h)[0].body.content).text, '最终段第一行\n最终段第二行')
 })
 
 test('M14: already delivered cleanup is recovered without repeating text', async (t) => {

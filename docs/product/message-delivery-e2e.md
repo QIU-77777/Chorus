@@ -24,13 +24,10 @@
 | --- | --- | --- |
 | 源 query 出现本应用的 Get | 通过 | 通过 |
 | 最终答复为 text | 通过 | 通过 |
-| 固定答复与目录、模型、耗时、步数齐全 | 通过 | 通过 |
 | 每个智体只有一条最终答复 | 通过 | 通过 |
 | 答复留在原话题 | 通过 | 通过 |
 | Get 清除后出现本应用的 DONE | 通过 | 通过 |
 | 答复没有自动 mention | 通过 | 通过 |
-
-实际耗时：Lil_P `14.2s`，Lil_K `2.0s`。步数均为 `0`，沿用当前 ACP 适配器的步数事件统计。
 
 证据：`/tmp/ocb-live-e2e/phase1-OCB-E2E-8683319f.json`。
 
@@ -49,8 +46,6 @@
 
 ```text
 OCB-CLI-8deb3e92 CONTEXT=OCB-E2E-8683319f
-
-目录：/Users/jyxc-dz-0101032/qiguang · 模型：stepgo/claude-opus-5-5-working · 耗时：14.6s · 步数：1
 ```
 
 | 检查 | 结果 |
