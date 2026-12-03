@@ -4,26 +4,23 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createDaemon } from '../../src/daemon/index.js'
 import { createPlatform } from '../../src/platform/index.js'
 import { createAgentModule } from '../../src/agent/index.js'
 import { createIdentityModule } from '../../src/identity/index.js'
 import { createFeishuHubModule } from '../../src/feishu-hub/index.js'
-import { createMigrateModule } from '../../src/migrate/index.js'
 import { memorySecrets, tempHome } from './helpers.mjs'
 import { startFeishuMock, fakeWs, groupMsg } from './feishu-mock.mjs'
 import { startMockGithub } from './github-mock.mjs'
 import { FAKE_AGENT, FAKE_ENTRY, fakeRegistry, fakeCatalog, waitFor, titleOf } from './agent-helpers.mjs'
-import { makeLegacyHome, mockExec, hashDir } from './migrate-helpers.mjs'
 
-const PI_ENTRY = { ...FAKE_ENTRY, id: 'pi-acp', name: 'pi', distribution: { npx: { package: 'fake-pi-acp@1.0.0', args: [] } } }
 const ME = { alice: 'ou_bot_a', bob: 'ou_bot_b' }
 const NAME = { alice: 'Alice Bot', bob: 'Bob Bot' }
 
 /** 搭建整套环境。boot() 可重复调用，用同一数据目录与密钥存储模拟「守护进程被杀后重启」 */
-async function stack({ migrate } = {}) {
+async function stack() {
   const t = tempHome('ocb-e2e-')
   const mock = await startFeishuMock()
   mock.state.apps.cli_fixture_p = 'FIXTURE-SECRET-P'
@@ -36,12 +33,6 @@ async function stack({ migrate } = {}) {
   const home = join(t.dir, 'ocb-home')
   const base = createPlatform({ homeDir: join(t.dir, 'user-home'), env: { OCB_HOME: home }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
   const platform = { ...base, secrets }
-  let legacy = null
-  let legacyExec = null
-  if (migrate) {
-    legacy = makeLegacyHome()
-    legacyExec = mockExec()
-  }
   const daemons = []
   const agentPids = new Set()
 
@@ -50,13 +41,12 @@ async function stack({ migrate } = {}) {
       home, port: 0, platform, publicDir: null,
       modules: {
         agent: (ctx) => {
-          const registry = fakeRegistry(ctx.layout, [FAKE_ENTRY, PI_ENTRY])
-          const catalog = fakeCatalog(ctx, registry, { bins: { 'fake-acp-agent': FAKE_AGENT, 'fake-pi-acp': FAKE_AGENT } })
+          const registry = fakeRegistry(ctx.layout, [FAKE_ENTRY])
+          const catalog = fakeCatalog(ctx, registry, { bins: { 'fake-acp-agent': FAKE_AGENT } })
           return createAgentModule(ctx, { registry, catalog })
         },
         identity: (ctx) => createIdentityModule(ctx, { githubApiBase: gh.base }),
         feishuHub: (ctx) => createFeishuHubModule(ctx, { ...mock.deps, wsFactory: ws, patchMinIntervalMs: 0 }),
-        ...(migrate ? { migrate: (ctx) => createMigrateModule(ctx, { homeDir: legacy.home, platformId: 'darwin', launchAgentsDir: legacy.launchAgentsDir, uid: 501, exec: legacyExec.exec }) } : {}),
       },
     })
     await d.start()
@@ -106,10 +96,9 @@ async function stack({ migrate } = {}) {
       const alive = await waitFor(() => { try { process.kill(pid, 0); return false } catch { return true } }, { timeout: 3000, what: `智能体进程 ${pid} 退出` }).then(() => false, () => true)
       assert.equal(alive, false, `智能体进程 ${pid} 仍在运行`)
     }
-    legacy?.cleanup()
     t.cleanup()
   }
-  return { t, home, mock, gh, ws, secrets, boot, outbound, wsOf, say, close, agentPids, legacy, legacyExec }
+  return { t, home, mock, gh, ws, secrets, boot, outbound, wsOf, say, close, agentPids }
 }
 
 /** 通过页面 API 创建成员：PAT 先校验暂存，环境变量与飞书密钥都走暂存引用 */
@@ -336,53 +325,5 @@ test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续
     s.agentPids.add(whoami(again.text).pid)
     const after = (await api('GET', '/api/members/alice/sessions')).json.sessions
     assert.equal(after.length, before.length, '没有因为重启多出会话')
-  } finally { await s.close() }
-})
-
-test('迁移：用旧实例 fixture 导入 → 成员出现在成员墙 → 配置完整的启动，未映射的需配置；旧目录不变', async () => {
-  const s = await stack({ migrate: true })
-  try {
-    const { api } = await s.boot()
-    const before = hashDir(s.legacy.configRoot)
-    const inst = (await api('GET', '/api/migrate/instances')).json.instances
-    const p = inst.find((i) => i.name === 'lil-p')
-    assert.equal(p.running, false, 'mock 判定 lil-p 旧服务未运行')
-    assert.equal(p.agentRegistryId, 'pi-acp')
-
-    const f = await api('POST', '/api/migrate/import', { names: ['lil-p', 'lil-x'], start: true })
-    assert.equal(f.status, 202)
-    const flow = await waitFor(async () => { const x = (await api('GET', `/api/flows/${f.json.id}`)).json; return ['done', 'failed'].includes(x.state) ? x : null }, { timeout: 15_000, what: '导入完成' })
-    assert.equal(flow.state, 'done', JSON.stringify(flow.error))
-    const byId = Object.fromEntries(flow.result.members.map((m) => [m.id, m]))
-    assert.equal(byId['lil-p'].started, true)
-    assert.equal(byId['lil-x'].startSkipped, 'needs_config')
-
-    // 成员墙数据：两个成员都在；lil-p 运行并连上飞书；lil-x 已停止且智能体未映射
-    const members = (await api('GET', '/api/members')).json.members
-    assert.deepEqual(members.map((m) => m.id).sort(), ['lil-p', 'lil-x'])
-    await waitFor(async () => (await api('GET', '/api/members/lil-p/status')).json.state === 'running', { timeout: 15_000, what: 'lil-p 运行' })
-    const lp = (await api('GET', '/api/members/lil-p')).json
-    assert.equal(lp.agent.registryId, 'pi-acp')
-    assert.equal(lp.github.mode, 'pat')
-    assert.deepEqual(lp.feishu.access, { mode: 'custom', allowFrom: ['ou_owner_p'] })
-    assert.equal((await api('GET', '/api/members/lil-p/status')).json.feishu.connected, true)
-
-    const x = await api('POST', '/api/members/lil-x/start', {})
-    assert.equal(x.status, 409)
-    assert.equal(x.json.error, 'agent_unmapped')
-    assert.equal((await api('GET', '/api/members/lil-x/status')).json.error.code, 'agent_unmapped')
-
-    // 旧目录与旧服务毫发无损
-    assert.equal(hashDir(s.legacy.configRoot), before)
-    assert.deepEqual(s.legacyExec.mutating(), [])
-
-    // 导入的成员收到消息能回复（lil-p 的创建者 ou_owner_p）
-    await s.ws.emitMessage(groupMsg({ id: 'om_m1', from: 'ou_owner_p', text: 'whoami', mentions: [{ openId: 'ou_bot_p', name: 'Lil_P' }], chat: 'oc_1' }), s.wsOf('cli_fixture_p'))
-    const c = await waitFor(() => s.outbound().replies()[0], { timeout: 15_000, what: '导入成员最终文字' })
-    const w = whoami(c.text)
-    s.agentPids.add(w.pid)
-    assert.equal(w.env.HOME, join(s.home, 'members', 'lil-p', 'home'))
-    assert.equal(w.env.GH_TOKEN, 'FIXTURE-PAT-P')
-    assert.ok(readdirSync(join(s.home, 'members', 'lil-p')).includes('state.json'))
   } finally { await s.close() }
 })

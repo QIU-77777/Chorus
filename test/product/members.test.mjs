@@ -27,6 +27,23 @@ test('读盘升级：旧字段 toolAccounts 换算成 env', () => {
   assert.equal('toolAccounts' in m, false)
 })
 
+test('读盘：member.json 里多出来的旧字段被忽略，不报错', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    r.create(input())
+    // 旧版本写进 member.json 的字段（已经不在当前模型里）：读盘静默丢弃，不影响加载与保存
+    const disk = JSON.parse(readFileSync(r.layout.memberJson('alice'), 'utf8'))
+    writeFileSync(r.layout.memberJson('alice'), JSON.stringify({ ...disk, legacySource: { name: 'old', at: '2024-01-01T00:00:00.000Z' } }))
+    const r2 = reg(t)
+    const m = r2.get('alice')
+    assert.equal(m.id, 'alice')
+    assert.equal('legacySource' in m, false)
+    assert.equal('legacySource' in r2.update('alice', { name: 'Alice2' }), false)
+    assert.equal('legacySource' in JSON.parse(readFileSync(r.layout.memberJson('alice'), 'utf8')), false, '写回时不再保留旧字段')
+  } finally { t.cleanup() }
+})
+
 test('创建成员：落盘 member.json、建沙盒目录与会话目录，默认值正确', () => {
   const t = tempHome()
   try {

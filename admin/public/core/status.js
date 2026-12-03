@@ -36,7 +36,7 @@ export const STATUS_BY_CODE = Object.freeze({
   internal_error: ['error', null],
 })
 
-/** 迁移导入后尚未选择本地智能体的占位 registryId（与 src/migrate/backend-map.json 一致） */
+/** 还没有选择本地智能体时的占位 registryId（与 src/agent/index.js 的 UNMAPPED_AGENT 一致） */
 export const UNMAPPED_AGENT = 'unmapped'
 
 const classify = (err) => {
@@ -56,7 +56,7 @@ export function deriveStatus(member, status, agent) {
     if (f && f.connected === false) return { key: 'starting', pulse: true }
     return { key: 'running' }
   }
-  // 已停止：迁移导入后还没有选择本地智能体，或本地智能体未登录，都提示先处理
+  // 已停止：还没有选择本地智能体，或本地智能体未登录，都提示先处理
   if (member?.agent?.registryId === UNMAPPED_AGENT) {
     return { key: 'needsConfig', error: { code: 'agent_unmapped', message: '' }, fix: 'directory' }
   }

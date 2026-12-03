@@ -38,7 +38,7 @@ export class Store {
       this.data = { version: VERSION, chats: {} }
     }
     this.knownKeys = new Set(Object.keys(this.data.chats))
-    this.migrateLegacy()
+    this.dropDeprecatedFields()
   }
 
   /**
@@ -108,7 +108,7 @@ export class Store {
    * 攒得越多越像一份查不到重点的档案。名字现在只有一个来源——配置里的
    * feishu.names，人手声明。这里负责把存量数据清掉，不留半套字段。
    */
-  migrateLegacy() {
+  dropDeprecatedFields() {
     let changed = false
     if (this.data.names && typeof this.data.names === 'object') {
       delete this.data.names

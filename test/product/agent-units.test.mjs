@@ -83,7 +83,7 @@ test('会话索引：创建、追加消息、重新加载、删除', () => {
   } finally { t.cleanup() }
 })
 
-test('会话视图：成员停止时从磁盘读绑定；迁移而来的记录只读、带 imported 标记', () => {
+test('会话视图：成员停止时从磁盘读绑定，话题与私聊分别呈现', () => {
   const t = tempHome()
   try {
     const layout = createLayout(join(t.dir, 'home'))
@@ -92,24 +92,20 @@ test('会话视图：成员停止时从磁盘读绑定；迁移而来的记录�
     const idx = new SessionIndex(layout.memberSessionsDir(id))
     const s = idx.create({ title: '现役会话', directory: '/tmp' })
     idx.appendMessage(s.id, { role: 'user', text: '你好' })
+    const p2p = idx.create({ title: '私聊会话', directory: '/tmp' })
     const store = new Store(layout.memberStateJson(id))
     store.set('root:om_1', { sessionId: s.id, chatId: 'oc_g', replyTo: 'om_1', chatName: '开发群' })
+    store.set('oc_p2p', { sessionId: p2p.id, chatId: 'oc_p2p' })
     store.flush()
-    mkdirSync(join(layout.memberSessionsDir(id), 'imported'), { recursive: true })
-    writeFileSync(
-      join(layout.memberSessionsDir(id), 'imported', 'old-1.json'),
-      JSON.stringify({ key: 'root:om_0', kind: 'thread', chatId: 'oc_g', chatName: '开发群', threadId: 'om_0', title: '旧会话', updatedAt: '2020-01-01T00:00:00.000Z', messages: [{ role: 'user', text: '旧问题', at: '2020-01-01T00:00:00.000Z' }, { role: 'assistant', text: '旧回答', senderName: 'Bot' }] }),
-    )
     const out = listSessions({ layout, live: null }, id)
     assert.equal(out.sessions.length, 2)
-    const [cur, old] = out.sessions
-    assert.deepEqual([cur.key, cur.kind, cur.threadId, cur.chatName, cur.readonly, cur.imported, cur.messageCount], ['root:om_1', 'thread', 'om_1', '开发群', false, false, 1])
-    assert.deepEqual([old.key, old.readonly, old.imported, old.title, old.messageCount], ['imported/old-1', true, true, '旧会话', 2])
+    const cur = out.sessions.find((x) => x.key === 'root:om_1')
+    assert.deepEqual([cur.kind, cur.threadId, cur.chatName, cur.messageCount], ['thread', 'om_1', '开发群', 1])
+    const chat = out.sessions.find((x) => x.key === 'oc_p2p')
+    assert.deepEqual([chat.kind, chat.threadId, chat.title, chat.messageCount], ['chat', null, '私聊会话', 0])
     assert.equal(out.nextCursor, null)
     assert.equal(listSessions({ layout, live: null }, id, { limit: 1 }).nextCursor, '1')
-    assert.equal(listMessages({ layout, live: null }, id, 'imported/old-1').messages[1].text, '旧回答')
     assert.equal(listMessages({ layout, live: null }, id, 'root:om_1').messages[0].text, '你好')
-    assert.equal(listMessages({ layout, live: null }, id, 'imported/none'), null)
     assert.equal(listMessages({ layout, live: null }, id, 'root:zzz'), null)
     store.watcher?.close()
   } finally { t.cleanup() }

@@ -97,12 +97,12 @@ admin/public/
 4. **表格与列表**：`kv`、`list`、`chips`、`section`、`card` 等 class 不变。
 5. **空状态与错误块**：`stateBlock` / `errorBlock` 的文案与 class 不变。
 6. **深色模式**：只依赖 `styles.css` 的变量与 `data-theme`，不新增内联颜色。
-7. **深链接**：`#/m/:id/:tab`、`#/settings`、`#/migrate`、`#/wizard`、`#/welcome` 保持可用，刷新后落在同一页。
+7. **深链接**：`#/m/:id/:tab`、`#/settings`、`#/wizard`、`#/welcome` 保持可用，刷新后落在同一页。
 
 ## 7. 测试契约
 
-必须保留的 `data-testid`（共 49 个，现状全量）：
-`access-section agent-select autostart-switch bots-enabled bots-section chat-list custom-empty daemon-log dir-choose dir-path dir-pick dir-save dir-value env-add env-row ext-bots feishu-permissions feishu-ready feishu-scan github-install github-manifest github-ready github-verified log-box member-delete member-error member-fix member-toggle messages migrate-done migrate-import migrate-list migrate-restore owner-bind owner-block owner-change owner-empty owner-name people people-add permission-section persona-identity persona-instructions persona-role persona-save persona-section pick-agent pp-chat pp-ok replace-feishu replace-github session-list system-info wizard-create wizard-next`
+必须保留的 `data-testid`（共 51 个，现状全量）：
+`access-section agent-select autostart-switch bots-enabled bots-section chat-list custom-empty daemon-log dir-choose dir-path dir-pick dir-save dir-value env-add env-row ext-bots feishu-permissions feishu-ready feishu-scan github-install github-manifest github-ready github-verified log-box member-delete member-error member-fix member-toggle messages owner-bind owner-block owner-change owner-empty owner-name people people-add permission-section persona-identity persona-instructions persona-role persona-save persona-section pick-agent pp-chat pp-ok replace-feishu replace-github session-list system-info wizard-create wizard-next`
 
 允许的测试改动，只有这四处与两条断言：
 

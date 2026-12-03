@@ -1,5 +1,5 @@
 /**
- * 守护进程 HTTP 层统一的错误与响应封装。各模块（agent / identity / feishu-hub / migrate）
+ * 守护进程 HTTP 层统一的错误与响应封装。各模块（agent / identity / feishu-hub）
  * 的路由处理函数只需要抛 ApiError 或返回 reply()/redirect()/html()，不接触 node:http。
  */
 

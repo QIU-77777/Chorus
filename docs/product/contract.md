@@ -21,7 +21,6 @@
 | T2 | `src/identity/` | 身份层、GitHub App 流程、环境变量 |
 | T3 | `src/feishu-hub/` | 飞书层 |
 | T4 | `admin/public/` | 前端，零构建 |
-| T5 | `src/migrate/` | 迁移 |
 
 每个模块的路由处理函数放在自己目录的 `routes.js`，导出对象 `routes`，键是 `METHOD /path/:param`，与 §5 完全一致。键缺失时守护进程回 501。T0 里的占位实现已把全部键登记好，各任务把占位替换成真实处理函数即可，不新增、不删除键。
 
@@ -42,7 +41,6 @@
 │   ├── registry.json           ACP 注册表缓存（T1 拥有内容）
 │   └── probe.json              本地 agent探测结果缓存（T1 拥有内容）
 ├── flows/secrets.json          { version:1, refs:[...] } 向导暂存密钥引用清单，崩溃后启动时据此清扫
-├── imports/                    迁移记录（T5 拥有内容）：imports/<旧实例名>.json
 ├── secrets/<scope>/<key>.dpapi 仅 Windows：内部作用域（_flow-*）的 DPAPI 密文
 └── members/<id>/
     ├── member.json             §3 Member
@@ -119,8 +117,7 @@
   ],
   "permissions": {                     // 本地 agent 申请操作权限时桥接如何处理（见下文「权限请求」）
     "askKinds": []                     // 默认全部放行；勾中的类别发卡片等人点，取值即 ACP 的 ToolKind
-  },
-  "importedFrom": null                 // 迁移来源：{ name, configDir, at }
+  }
 }
 ```
 
@@ -236,12 +233,6 @@
 | GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群智体（用户与智体分桶） |
 | GET | `/api/members/:id/bot-candidates` | T3 | session | 黑名单候选：本机智体与已识别的外部智体 |
 | GET | `/api/members/:id/invite` | T3 | session | 把智体拉进新群的指引 |
-| GET | `/api/migrate/instances` | T5 | session | 探测旧实例 |
-| POST | `/api/migrate/preview` | T5 | session | 导入预览 |
-| POST | `/api/migrate/import` | T5 | session | 导入 |
-| GET | `/api/migrate/imports` | T5 | session | 已导入的记录 |
-| POST | `/api/migrate/instances/:name/uninstall-service` | T5 | session | 用户点击后备份并卸载旧 launchd 服务 |
-| POST | `/api/migrate/instances/:name/restore-service` | T5 | session | 用户点击后把已备份的旧服务放回原位并重新加载 |
 <!-- ENDPOINTS:END -->
 
 **静态资源**（不经路由表，由 HTTP 服务直接处理）：
@@ -295,7 +286,7 @@
 ```
 
 - `GET /api/members` → `{members: MemberView[]}`（按创建时间升序）。
-- `POST /api/members`：请求体是 Member 去掉 `schemaVersion/createdAt/updatedAt/importedFrom` 的创建载荷，外加 `start?:boolean`（默认 true）。`id` 缺省时由 `name` 生成（非 ASCII 名字生成 `member-xxxx`）。`feishu.appSecretRef`、`github.*Ref`、`toolAccounts[].valueRef` 可以是 `_flow-` 暂存引用，创建时由守护进程过户到 `secret://<id>/<同名 key>`。先校验后过户，校验失败不会产生孤儿密钥。返回 201 `MemberView`；智体启动是异步的，状态通过 SSE `member.status` 与 `GET /status` 得到。
+- `POST /api/members`：请求体是 Member 去掉 `schemaVersion/createdAt/updatedAt` 的创建载荷，外加 `start?:boolean`（默认 true）。`id` 缺省时由 `name` 生成（非 ASCII 名字生成 `member-xxxx`）。`feishu.appSecretRef`、`github.*Ref`、`toolAccounts[].valueRef` 可以是 `_flow-` 暂存引用，创建时由守护进程过户到 `secret://<id>/<同名 key>`。先校验后过户，校验失败不会产生孤儿密钥。返回 201 `MemberView`；智体启动是异步的，状态通过 SSE `member.status` 与 `GET /status` 得到。
 - `PATCH /api/members/:id`：JSON Merge Patch，返回 `MemberView & {restartRequired:boolean}`。可含暂存引用，同样会过户。
 - `DELETE /api/members/:id`：先停止，再删除智体目录与名下全部密钥。→ `{ok:true}`。
 - `POST .../start`：写 `enabled:true` 后启动；失败时返回对应错误并把状态置为 `error`，`MemberRuntimeStatus.error.code` 与响应的 `error` 一致。装配链上抛出的带业务错误码（小写蛇形）的异常保留其码（如 `secret_missing`），Node 系统错误码（`ENOENT` 等）和未知异常记为 `start_failed`。`.../stop`：写 `enabled:false` 后停止。`.../restart`。三者都返回 `MemberRuntimeStatus`。
@@ -343,7 +334,7 @@
 | `state=running` 且 `feishu.state='error'` | 用 `feishu.error.code` 查上表，表里没有则「出错」 |
 | `state=running` 且 `feishu.connected=false`（连接中） | 启动中 |
 | `state=running` | 运行中 |
-| `state=stopped` 且 `agent.registryId='unmapped'` | 需配置（迁移导入后尚未选择本地 agent；去处 directory，按钮「选择本地 agent」） |
+| `state=stopped` 且 `agent.registryId='unmapped'` | 需配置（尚未选择本地 agent；去处 directory，按钮「选择本地 agent」） |
 | `state=stopped` 且本地 agent目录里该智能体 `state='needs_login'` | 需登录 |
 | 其他 `state=stopped` | 已停止 |
 
@@ -351,7 +342,7 @@
 
 ### 5.4 向导类长流程：flow 模式
 
-所有向导类长流程（扫码建应用、GitHub App 创建、智能体登录、已有应用校验、权限检测、迁移导入）使用同一模式：
+所有向导类长流程（扫码建应用、GitHub App 创建、智能体登录、已有应用校验、权限检测）使用同一模式：
 
 1. `POST` 某个创建端点 → **202** + `Flow`。
 2. 前端轮询 `GET /api/flows/:id`（建议 1.5 秒）或订阅 SSE `flow.updated`。
@@ -420,7 +411,7 @@
 - `GET /api/agents/:registryId/install-guide` → `{command, url, steps:string[]}`。
 - `GET /api/agents/:registryId/models` → `{models:[{id,name}], default:string|null}`；agent 不提供模型列表时 `models:[]`。
 - `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`。
-- `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount, readonly:boolean, imported:boolean}], nextCursor|null}`。迁移而来、无法在 ACP 下恢复的旧会话 `readonly:true, imported:true`。
+- `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount}], nextCursor|null}`。
 - `GET /api/members/:id/sessions/:key/messages?limit=100&before=…` → `{messages:[{id, role:'user'|'assistant'|'system', text, senderName|null, at, toolSummary|null}], nextBefore|null}`。`:key` 需要 URL 编码。
 
 ### 5.7 T2 端点（身份）
@@ -459,16 +450,6 @@
 - `GET /api/members/:id/bot-candidates` → `{bots:[{appId, name, source, memberId?}]}`，`source` 为 `member`（本机智体，带 `memberId`）或 `external`（从群消息里认到的外部智体）。按 `appId` 去重，本机来源优先。智体未运行时只剩本机来源。
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与智体私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入智体」的链接，`qr` 恒为 null。智体不必在运行。
 
-### 5.9 T5 端点（迁移）
-
-- `GET /api/migrate/instances` → `{instances:[{name, configDir, hasFeishu, hasGithub, allowlistCount, sessionCount, service:{label, loaded:boolean, running:boolean}|null, imported:boolean}]}`。只读旧目录（`~/.config/opencode-feishu-bridge`、`-lil-k`、`-lil-o`、`-lil-p`）。
-- `POST /api/migrate/preview` 请求 `{names:string[]}` → `{items:[{name, member:{…预览智体载荷，密钥以「将导入」标记，不含明文}, warnings:string[], sessions:{chats:number, threads:number}}]}`。
-- `POST /api/migrate/import` 请求 `{names:string[], start?:boolean}` → 202 `Flow`（kind `migrate.import`），`result:{members:[{id, name}], skipped:[{name, reason}]}`。导入过程只读旧目录，不停止、不修改旧进程。
-- `GET /api/migrate/imports` → `{imports:[{name, memberId, at}]}`。
-- `POST /api/migrate/instances/:name/uninstall-service` → `{ok, removed, backup:{dir, restorable}}`。该旧实例名下的全部服务先备份到 `OCB_HOME/imports/backup/<名>/` 再停止并移除；任一服务停止失败时整体中止。只在用户点击后调用；开发与测试期间不执行。
-- `POST /api/migrate/instances/:name/restore-service` → `{ok, restored}`。把备份放回原位并按原状态重新加载。只在用户点击后调用。没有备份 404 `no_backup`。
-- 导入 flow 的 `result.members[]` 含 `startSkipped?: 'legacy_running' | 'needs_config'`：`legacy_running` 表示旧服务还在运行（同一个飞书应用会出现两条长连接，消息被随机分给两边），页面提示「卸载旧服务后手动启动」；`needs_config` 表示缺少智能体或工作目录（`registryId='unmapped'`、`enabled=false`），页面提示「补全配置后启动」并引导选择本地 agent。`result.skipped[].reason` 取值：`already_imported`、`not_found`、`config_invalid`、`no_feishu_credentials`、`import_in_progress`、`import_failed`。
-
 ### 5.10 各模块错误码登记
 
 各任务在这里追加自己新增的错误码（含 HTTP 状态与含义）。T0 预置：
@@ -488,15 +469,9 @@
 | `agent_not_installed` | 409 | T1 | 智能体未安装：登录请求返回 409；智体启动失败时写入 `MemberRuntimeStatus.error.code` |
 | `agent_start_failed` | 500 | T1 | 智能体进程启动或握手失败，`message` 带 stderr 尾部 |
 | `flow_no_recheck` / `flow_no_input` | 400 | T0 | flow 不支持该操作 |
-| `agent_unmapped` | 409 | T1 | 迁移导入的智体还没有选择本地 agent（`registryId='unmapped'`）：启动返回 409，同时写入 `MemberRuntimeStatus.error.code` |
+| `agent_unmapped` | 409 | T1 | 智体的 `agent.registryId='unmapped'`（还没有选择本地 agent）：启动返回 409，同时写入 `MemberRuntimeStatus.error.code` |
 | `auth_required` | — | T1 | 智能体要求登录：出现在回合失败卡片与智体状态里 |
 | `teardown_failed` | 500 | T0 | 删除智体前摘除沙盒透传链接失败，已取消删除（避免递归删除进入真实登录目录） |
-| `service_not_found` | 404 | T5 | 该旧实例名下没有旧版开机自启服务 |
-| `no_backup` | 404 | T5 | 没有可恢复的旧服务备份 |
-| `uninstall_failed` | 500 | T5 | 停止或移除旧服务失败（整体中止，不删除 plist） |
-| `backup_failed` | 500 | T5 | 卸载前备份旧服务失败 |
-| `restore_failed` | 500 | T5 | 恢复或重新加载旧服务失败 |
-| `already_imported` / `not_found` / `config_invalid` / `no_feishu_credentials` / `import_in_progress` / `import_failed` | — | T5 | 导入 flow 里 `skipped[].reason` 的取值，不是 HTTP 错误码 |
 
 ## 6. 内部模块接口
 
@@ -569,9 +544,8 @@
 |---|---|
 | `index.json` | `{version:1, sessions:{ <桥接会话 id>: {id, title, location:{directory}, model:{providerID,id}\|null, registryId, acpId\|null, messageCount, time:{created,updated}} }}`。桥接会话 id 形如 `acp-xxxxxxxx`；`acpId` 是智能体自己的会话 id，智能体重启后按它 `session/resume`（或 `session/load`）恢复 |
 | `<桥接会话 id>.jsonl` | 每行一条消息 `{id, role:'user'\|'assistant'\|'system', text, senderName\|null, at(ISO), toolSummary\|null}` |
-| `imported/<名字>.json` | **T5 写入、T1 只读**：迁移而来、ACP 下无法恢复的旧会话。`{key, kind:'chat'\|'thread', chatId, chatName\|null, threadId\|null, title\|null, updatedAt(ISO), messages:[{id?, role, text, senderName?, at?, toolSummary?}]}`。`<名字>` 由 T5 取，在智体内唯一，仅含 `[A-Za-z0-9._-]`；API 里的会话 key 为 `imported/<名字>`，恒为 `readonly:true, imported:true` |
 
-`GET /api/members/:id/sessions` 的列表项 = `state.json.chats` 里有会话的绑定 ∪ `imported/` 全部记录，按 `updatedAt` 倒序；`cursor` 是不透明字符串（当前实现为偏移量）。`GET .../messages` 的 `before` 同样不透明，`nextBefore` 为 null 表示已到最早。智体停止时这两个端点直接读盘，仍然可用。
+`GET /api/members/:id/sessions` 的列表项 = `state.json.chats` 里有会话的绑定，按 `updatedAt` 倒序；`cursor` 是不透明字符串（当前实现为偏移量）。`GET .../messages` 的 `before` 同样不透明，`nextBefore` 为 null 表示已到最早。智体停止时这两个端点直接读盘，仍然可用。
 
 #### 6.1.2 其他约定
 

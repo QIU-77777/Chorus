@@ -24,7 +24,6 @@
  * }} AgentModule
  * @typedef {ModuleBase & {identity: import('../identity/identity-env.js').IdentityEnv}} IdentityModule
  * @typedef {ModuleBase & {hub: import('../feishu-hub/hub.js').FeishuHub}} FeishuHubModule
- * @typedef {ModuleBase} MigrateModule
  *
  * @typedef {object} DaemonContext
  * @property {string} version
@@ -41,6 +40,6 @@
  * @property {import('./members.js').MemberRegistry} members
  * @property {import('./supervisor.js').MemberSupervisor} supervisor
  * @property {ReturnType<typeof import('./logger.js').createLogger>} logger
- * @property {{agent:AgentModule, identity:IdentityModule, feishuHub:FeishuHubModule, migrate:MigrateModule}} modules
+ * @property {{agent:AgentModule, identity:IdentityModule, feishuHub:FeishuHubModule}} modules
  */
 export {}

@@ -36,7 +36,7 @@ test('端到端：最终文字答复 → 会话与完整消息历史可查', asy
     assert.equal(list.status, 200)
     assert.equal(list.json.sessions.length, 1)
     const row = list.json.sessions[0]
-    assert.equal(row.key, 'oc_p2p'); assert.equal(row.kind, 'chat'); assert.equal(row.messageCount, 2); assert.equal(row.readonly, false)
+    assert.equal(row.key, 'oc_p2p'); assert.equal(row.kind, 'chat'); assert.equal(row.messageCount, 2)
     const msgs = await s.d.api('GET', '/api/members/fakebot/sessions/oc_p2p/messages')
     assert.deepEqual(msgs.json.messages.map((m) => [m.role, m.text]), [['user', '你好 ACP'], ['assistant', 'echo: 你好 ACP']])
     assert.equal(msgs.json.nextBefore, null)

@@ -835,16 +835,10 @@ export function SessionsPanel({ memberId }) {
   }, [])
 
   const messagesView = () => {
-    const s = sessions.find((x) => x.key === sel)
     if (!sel) return html`<${StateBlock} kind="empty" text=${t.sessions.pick} />`
     if (msgError) return html`<${ErrorBlock} error=${msgError} onRetry=${() => open(sel)} />`
     if (!msgs) return html`<${StateBlock} kind="loading" />`
     return html`<div>
-      ${s?.readonly
-        ? html`<div class="banner" style="margin:14px 18px 0">
-            <span class="tag">${t.sessions.readonly}</span><span>${t.sessions.readonlyHint}</span>
-          </div>`
-        : null}
       <div class="messages" data-testid="messages">
         ${nextBefore ? html`<button class="btn btn-sm" onClick=${() => open(sel, true)}>${t.sessions.older}</button>` : null}
         ${msgs.length
@@ -871,9 +865,7 @@ export function SessionsPanel({ memberId }) {
       ${sessions.map(
         (s) => html`<button class="session-item" key=${s.key} onClick=${() => open(s.key)} aria-current=${sel === s.key ? 'true' : undefined}>
           <span class="row"
-            ><strong class="grow ellipsis">${s.title || s.chatName || t.sessions.untitled}</strong>${s.readonly
-              ? html`<span class="tag" title=${t.sessions.readonlyHint}>${t.sessions.readonly}</span>`
-              : null}</span
+            ><strong class="grow ellipsis">${s.title || s.chatName || t.sessions.untitled}</strong></span
           >
           <span class="muted ellipsis"
             >${s.chatName || ''}${s.kind === 'thread' ? ` · ${t.sessions.thread}` : ''} · ${s.messageCount} ${t.sessions.messages} ·

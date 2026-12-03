@@ -21,7 +21,6 @@ import { MemberSupervisor } from './supervisor.js'
 import { createAgentModule } from '../agent/index.js'
 import { createIdentityModule } from '../identity/index.js'
 import { createFeishuHubModule } from '../feishu-hub/index.js'
-import { createMigrateModule } from '../migrate/index.js'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 /** package.json 随包发布，缺失或损坏说明安装已损坏，回退到 0.0.0 让守护进程仍能给出诊断页面 */
@@ -83,7 +82,6 @@ export async function createDaemon(opts) {
     agent: createAgentModule,
     identity: createIdentityModule,
     feishuHub: createFeishuHubModule,
-    migrate: createMigrateModule,
     ...(opts.modules || {}),
   }
   ctx.modules = Object.fromEntries(Object.entries(factories).map(([k, f]) => [k, f(ctx)]))

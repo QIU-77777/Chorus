@@ -75,18 +75,11 @@ export const ROUTES = Object.freeze(
     ['GET', '/api/members/:id/chats/:chatId/members', 'T3'],
     ['GET', '/api/members/:id/bot-candidates', 'T3'],
     ['GET', '/api/members/:id/invite', 'T3'],
-    // —— 迁移 ——
-    ['GET', '/api/migrate/instances', 'T5'],
-    ['POST', '/api/migrate/preview', 'T5'],
-    ['POST', '/api/migrate/import', 'T5'],
-    ['GET', '/api/migrate/imports', 'T5'],
-    ['POST', '/api/migrate/instances/:name/uninstall-service', 'T5'],
-    ['POST', '/api/migrate/instances/:name/restore-service', 'T5'],
   ].map(([method, path, owner, auth = 'session']) => Object.freeze({ method, path, owner, auth, key: `${method} ${path}` })),
 )
 
 /** 每个 owner 对应的模块键（ctx.modules 上的属性名） */
-export const OWNER_MODULE = Object.freeze({ T1: 'agent', T2: 'identity', T3: 'feishuHub', T5: 'migrate' })
+export const OWNER_MODULE = Object.freeze({ T1: 'agent', T2: 'identity', T3: 'feishuHub' })
 
 /** 把 `/api/members/:id/logs` 编译成匹配器 */
 export function compileRoute(route) {

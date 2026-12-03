@@ -65,7 +65,6 @@
     "test:product": "node scripts/test-product.mjs",
     "test:product:admin": "node --test test/product/admin-e2e.test.mjs test/product/admin-copy.test.mjs",
     "test:product:platform": "node --test test/product/platform.test.mjs",
-    "test:migrate": "node --test test/product/migrate.test.mjs",
     "test:agent": "node scripts/test-product.mjs agent-",
     "test:session-seq": "node scripts/test-session-seq.mjs",
     "test:cards": "node scripts/test-cards.mjs",

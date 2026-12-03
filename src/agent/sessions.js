@@ -3,12 +3,11 @@
  *
  * index.json  { version:1, sessions:{ <桥接会话 id>: SessionEntry } }
  * <id>.jsonl  每行一条消息 {id, role, text, senderName, at, toolSummary}
- * imported/<name>.json  迁移而来的只读历史（由 T5 写入，这里只读取）
  *
  * 桥接会话 id 是桥接自己的稳定标识；ACP 会话 id（acpId）可能因智能体重启而无法恢复，
  * 所以两者分开存。
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { atomicWriteJson } from '../platform/common.js'
@@ -132,22 +131,5 @@ export class SessionIndex {
     } catch {
       return []
     }
-  }
-
-  /** 迁移而来的只读历史记录 */
-  importedList() {
-    const dir = join(this.dir, 'imported')
-    if (!existsSync(dir)) return []
-    const out = []
-    for (const f of readdirSync(dir)) {
-      if (!f.endsWith('.json')) continue
-      try {
-        const raw = JSON.parse(readFileSync(join(dir, f), 'utf8'))
-        out.push({ ...raw, importId: f.slice(0, -'.json'.length) })
-      } catch {
-        /* 跳过损坏文件 */
-      }
-    }
-    return out
   }
 }

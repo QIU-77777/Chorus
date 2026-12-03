@@ -42,8 +42,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const settings = { port: null, autostart: false, openBrowserOnStart: true, logLevel: 'info', registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json', larkCliPath: null, favoriteDirs: [] }
   const system = { name: 'ocb', command: 'ocb', version: '0.1.0', platform: 'darwin', node: 'v22.11.0', pid: 40213, startedAt: iso(-3 * 3600e3), port: 18733, home: '/Users/demo/.ocb', autostart: { installed: false, loaded: false, path: '/Users/demo/Library/LaunchAgents/ai.ocb.daemon.plist' } }
 
-  /** 已卸载（已备份）的旧服务，可恢复 */
-  const backedUp = new Set()
   const members = new Map()
   const statuses = new Map()
   function addMember(m, state = 'stopped', error = null) {
@@ -54,7 +52,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       enabled: state === 'running',
       env: [],
       permissions: { askKinds: [] },
-      importedFrom: null,
       ...m,
     }
     members.set(full.id, full)
@@ -95,7 +92,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     })
   }
 
-  // ?legacy=1：迁移导入后还没有选择本地智能体的成员（registryId 为 unmapped、已停止）
+  // ?legacy=1：还没有选择本地智能体的成员（registryId 为 unmapped、已停止）——需配置状态的演示数据
   if (scenario !== 'empty' && params.get('legacy') === '1') {
     addMember({
       id: 'legacy',
@@ -125,9 +122,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   /** memberId -> { chatId: text }：群规则，与真实接口同形状（见 src/group-rules.js） */
   const groupRules = new Map()
   const sessions = [
-    { key: 'chat:oc_1', kind: 'chat', chatId: 'oc_1', chatName: '前端小组', threadId: null, title: '修复登录页的样式回归', updatedAt: iso(-900e3), messageCount: 14, readonly: false, imported: false },
-    { key: 'thread:oc_1:t9', kind: 'thread', chatId: 'oc_1', chatName: '前端小组', threadId: 't9', title: '性能优化讨论', updatedAt: iso(-7200e3), messageCount: 6, readonly: false, imported: false },
-    { key: 'chat:oc_2', kind: 'chat', chatId: 'oc_2', chatName: '发布协调', threadId: null, title: null, updatedAt: iso(-86400e3 * 9), messageCount: 22, readonly: true, imported: true },
+    { key: 'chat:oc_1', kind: 'chat', chatId: 'oc_1', chatName: '前端小组', threadId: null, title: '修复登录页的样式回归', updatedAt: iso(-900e3), messageCount: 14 },
+    { key: 'thread:oc_1:t9', kind: 'thread', chatId: 'oc_1', chatName: '前端小组', threadId: 't9', title: '性能优化讨论', updatedAt: iso(-7200e3), messageCount: 6 },
+    { key: 'chat:oc_2', kind: 'chat', chatId: 'oc_2', chatName: '发布协调', threadId: null, title: null, updatedAt: iso(-86400e3 * 9), messageCount: 22 },
   ]
   const messages = (key) => [
     { id: 'm1', role: 'user', text: '登录页在深色模式下按钮看不清，能看看吗？', senderName: '陈琳', at: iso(-3600e3), toolSummary: null },
@@ -460,28 +457,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       return ok({ ok: true, botLogin: 'my-app[bot]', installations: [{ id: '7002', account: 'demo-org' }], stagedRefs: { privateKey: stagedFor('github.privateKey') } })
     }
 
-    if (path === '/api/migrate/instances') {
-      return ok({ instances: scenario === 'empty' ? [] : [
-        { name: 'opencode-feishu-bridge', configDir: '~/.config/opencode-feishu-bridge', hasFeishu: true, hasGithub: true, allowlistCount: 2, sessionCount: 31, service: backedUp.has('opencode-feishu-bridge') ? { label: null, loaded: false, running: false, backup: { restorable: true } } : { label: 'ai.qiguang.ocbridge.main', loaded: true, running: true, backup: null }, imported: false },
-        { name: 'opencode-feishu-bridge-lil-k', configDir: '~/.config/opencode-feishu-bridge-lil-k', hasFeishu: true, hasGithub: false, allowlistCount: 1, sessionCount: 4, service: null, imported: false },
-      ] })
-    }
-    if (path === '/api/migrate/preview') return ok({ items: (body.names || []).map((name) => ({ name, member: { name, agent: { registryId: 'claude-acp' }, feishu: { appId: 'cli_legacy', appSecretRef: '将导入' } }, warnings: ['旧会话无法继续，导入后只读'], sessions: { chats: 3, threads: 7 } })) })
-    if (path === '/api/migrate/import') {
-      const f = newFlow('migrate.import', 'import')
-      play(f, [[0.5, { state: 'running', step: 'import' }], [1.5, () => ({ state: 'done', step: 'done', result: { members: (body.names || []).map((n, i) => ({ id: n.replace(/^opencode-feishu-bridge-?/, '') || 'main', name: n, started: false, ...(i === 0 ? { startSkipped: 'legacy_running' } : { startSkipped: 'needs_config' }) })), skipped: [] } })]])
-      return ok(f, 202)
-    }
-    if (path === '/api/migrate/imports') return ok({ imports: [] })
-    if ((m = path.match(/^\/api\/migrate\/instances\/([^/]+)\/uninstall-service$/))) {
-      backedUp.add(m[1])
-      return ok({ ok: true, removed: [`~/Library/LaunchAgents/${m[1]}.plist`], backup: { dir: '~/.ocb/imports/backup', restorable: true } })
-    }
-    if ((m = path.match(/^\/api\/migrate\/instances\/([^/]+)\/restore-service$/))) {
-      if (!backedUp.delete(m[1])) return err(404, 'no_backup', '没有可恢复的旧服务备份')
-      return ok({ ok: true, restored: [`~/Library/LaunchAgents/${m[1]}.plist`] })
-    }
-
     return err(404, 'not_found', '接口不存在')
   }
 
@@ -501,7 +476,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     delay,
     emit,
     settings,
-    backedUp,
     members,
     statuses,
     agents,
