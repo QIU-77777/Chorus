@@ -33,16 +33,17 @@
 
 ## 3. 对照下来缺的东西
 
-按「没补就做不成 Bot 产品」排序。前四条进本方案，后三条登记在 §12 并说明为什么不进。
+按「没补就做不成 Bot 产品」排序。前六条进本方案，后两条登记在 §12 并说明为什么不进。
 
 | 缺的 | 后果 | 本方案怎么补 |
 |---|---|---|
 | 待处理没有集中入口 | 批准与登录过期只在飞书里，本机管理者不知情；卡片没人点，任务挂着 | 新增待处理页与左栏角标；权限申请加待办登记，管理页可批准/拒绝，并同步更新飞书卡片 |
 | 没有运行记录 | 活动页只能复述聊天；用量、失败原因、耗时都查不到 | 新增运行表：触发者、档案版本、模型、起止、步数、token、答复交付结果 |
 | Bot 之间没有接力上限 | 互 @ 可以无限接力，烧额度且无人止血 | 同一话题内连续由 Bot 触发的运行达到上限即停，发一条不带 @ 的说明 |
+| 没人 @ 时群里的话没人接 | 用户在话题里接着说一句，必须重新 @ 才有回应 | 群级接手规则：话题里最后一个发言的 Bot，或默认接手人（§10.7） |
 | 环境不能复用 | 同一个项目上多个 Bot 的目录与密钥要各填一遍 | 新增环境对象：目录与共享变量；Bot 引用环境，自己的变量覆盖同名共享变量 |
 | 档案没有版本 | 不能回滚，说不清哪次运行用了哪版要求 | 每次保存生成一个不可变版本；运行记录记版本号，可查看与回退 |
-| 没有例行任务（定时/触发） | Bot 只能被人叫醒 | 见 §12：需要投递去向与「谁批准的」定义，单独出方案 |
+| 没有例行任务（定时/触发） | Bot 只能被人叫醒 | 见 §12：单独成文 `docs/product/routines.md` |
 | 没有每个 Bot 的技能与 MCP 管理 | 能力只能靠 harness 自己的配置 | 见 §12：MCP 进本方案；技能受 harness 隔离方式限制，单独处理 |
 
 ## 4. 概念模型
@@ -221,11 +222,22 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 
 | 区 | 内容 |
 |---|---|
-| 群 | 所在群列表、每群规则按钮、邀请指引（沿用现有 `chats` 与 `invite` 端点与二维码） |
+| 群 | 所在群列表、每群规则按钮、每群的「未 @ 时由谁接手」（§10.7）、邀请指引（沿用现有 `chats` 与 `invite` 端点与二维码） |
 | 谁能派活 | 用户四档（仅创建者 / 名单 / 群内所有人 / 所有人）、创建者绑定，沿用现有逻辑 |
 | 与其它 Bot | 同群互通总开关、黑名单、新增「同一话题内连续 Bot 接力的上限」（默认 5，范围 1-20） |
 
 上限的含义见 §10.3。每个受影响的群规则按钮旁显示该群规则是否已写。
+
+「未 @ 时由谁接手」是群级设置，在任何一个所在群的行上点开都编辑同一份：
+
+```text
+工程群 · 未 @ 时由谁接手
+  [✓] 话题里最后一个发言的 Bot 接手
+  默认接手人   [ 小K ▾ ]        （话题里还没有 Bot 发言过、或在主聊天流时由它接手）
+```
+
+- 默认接手人只能选本机、且在这个群里的 Bot；下拉里不在群里的 Bot 置灰。
+- 某个 Bot 的飞书应用没开 `im:message.group_msg` 时，它收不到未 @ 的消息：下拉里它置灰，鼠标悬停说明原因，并给出现有权限检测流程的入口。
 
 ### 6.7 账号（原「身份」）
 
@@ -434,6 +446,57 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 
 `POST /api/members/:id/runs/:runId/cancel` 调用现有驱动层的 `cancel`，与飞书 `/stop` 同一个动作。
 
+### 10.7 未 @ 时由谁接手
+
+现在群里没有 @ 本 Bot 的消息在 `src/feishu.js` 的 `requireMention` 判断处直接返回，只把原文记进话题近况。本节在这个返回之前加一条「接手判定」。
+
+**适用条件**，四条同时满足才进入判定：
+
+1. 群消息（私聊本来就不需要 @）。
+2. 发送者是用户：`sender_type` 为 `app` 的一律不接手，Bot 之间只能靠真实 @ 协作，接力上限（§10.3）照旧生效。
+3. 消息没有 @ 任何 Bot。判定依据是本 Bot 视角下已认出的 Bot：本机同伴（`src/feishu-hub/peers.js`）与已识别的外部应用（`src/feishu-hub/bot-ids.js`）。认不出的 @ 按「人」处理。@ 了同事、没有 @ Bot 的消息，也满足这一条。
+4. 发送者在本 Bot 的「谁能派活」范围内，判定沿用 `gate.js`。
+
+**接手顺序**，本机最多一个 Bot 接手：
+
+| 位置 | 规则 |
+|---|---|
+| 话题内，且本群开了「话题里最后一个发言的 Bot 接手」 | 在本话题里最后一次发言的 Bot 接手。最后发言者是别的机器上的 Bot 时，本机都不接手 |
+| 话题内但还没有 Bot 发言过，或本群没开话题跟随 | 默认接手人接手 |
+| 主聊天流 | 默认接手人接手 |
+| 本群没设默认接手人、也没开话题跟随 | 都不接手，与现状一致 |
+
+**由守护进程统一裁决**：同一个群里本机的每个 Bot 都有自己的长连接，开了 `im:message.group_msg` 的都会各自收到同一条消息。如果每个 Bot 自己判断，就可能两个都认为该由自己接。所以判定交给守护进程级的裁决器，按 `message_id` 只算一次：
+
+- 第一个收到这条消息的 Bot 把它交给裁决器，裁决器算出接手者并记下结果（保留 10 分钟，按 `message_id` 去重），之后收到同一条消息的 Bot 直接查结果。
+- 「最后发言者」的比较：本机 Bot 用各自交付记录里最后一次确认送达的时间；别的机器上的 Bot 用话题近况里该应用最后一条消息的时间。取最晚的一个。
+- 只有本身也收到了这条消息的 Bot 才能接手。被选中的 Bot 没开 `im:message.group_msg`（收不到），退到默认接手人；默认接手人也收不到，则都不接手。
+
+**进入运行时**：
+
+- 运行的触发者记为 `user`，另带 `addressed:false`，运行记录与活动页显示「未 @，按群规则接手」。
+- 任务正文多一行事实：`**接手方式**：这条消息没有 @ 你，按本群规则由你接手`。由 `system.task` 块的新变量 `{{handoff}}` 承载，有人 @ 时为空，整行消失。
+- `team.silent` 已经要求「这条消息不是给你的，最终答复只写 [PASS]」，接手判定不另加规则。
+
+**连续消息合并**：同一话题里接手的 Bot 正在运行时，后续未 @ 的用户消息不各自排队，只进话题近况；本次运行结束后，若期间有新的未 @ 用户消息，再跑一次，正文是最后一条，前面几条在近况里。这样十条连发只多跑一次，也不丢消息。有人 @ 的消息仍按现有队列规则。
+
+**前提权限**：飞书只把 @ 机器人的群消息推给应用。要收到未 @ 的消息，应用必须开 `im:message.group_msg`。现在它在 `src/feishu-hub/requirements.js` 里是可选项，用途写的是补充话题近况；本方案把用途改为「补充话题近况、未 @ 时接手」，仍为可选，但在接手设置里作为前提检测（§6.6）。
+
+**存储**：群级设置跨 Bot 共享，放在守护进程级的 `<OCB_HOME>/group-routing.json`，单一写入者是守护进程：
+
+```jsonc
+{ "version": 1,
+  "chats": { "oc_xxx": { "followTopic": true, "defaultMemberId": "alice", "updatedAt": "…" } } }
+```
+
+- `defaultMemberId` 指向不存在的 Bot 时按未设置处理，页面上提示重选。
+- 删除 Bot 时一并清掉它作为默认接手人的条目。
+- 只约束本机：两台机器各设了一个默认接手人，同一条消息会被两边各接一次。这条写进界面的提示气泡。
+
+### 10.8 `[PASS]` 不区分大小写
+
+`src/task-delivery.js` 现在按 `trim() === '[PASS]'` 判定。改为去空白后与 `[pass]` 不区分大小写比较：`[PASS]`、`[pass]`、`[Pass]` 都算静默。提示词仍只写 `[PASS]`，放宽的是桥接一侧的识别，不改模型收到的约定。
+
 ## 11. 接口
 
 新增与删除的端点必须同时改动 `src/daemon/routes.js`、`docs/product/contract.md` §5.2 的端点表（`ENDPOINTS` 标记之间），否则 `routes.test.mjs` 失败。
@@ -458,6 +521,8 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 | GET | `/api/inbox` | T0 | 四类待办 |
 | POST | `/api/inbox/approvals/:requestId` | T1 | `{decision:'allow'|'deny'}`，返回是否已处理 |
 | POST | `/api/inbox/ack` | T0 | `{itemId}`（送达不明 / 接力上限） |
+| GET | `/api/group-routing` | T0 | 全部群的接手设置 |
+| PUT | `/api/group-routing/:chatId` | T0 | `{followTopic, defaultMemberId}`；`defaultMemberId` 不存在返回 400 `invalid_request` |
 
 删除：
 
@@ -474,7 +539,7 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 
 | 不做 | 原因 |
 |---|---|
-| 例行任务（定时、webhook 触发） | 需要先定义「没人发起的运行，权限卡片给谁点」与「结果发到哪个群」，是一个独立的投递与授权模型，不是管理页能决定的 |
+| 例行任务（定时、本机触发） | 独立的投递与授权模型，见 `docs/product/routines.md` |
 | 每个 Bot 的技能库 | `claude-acp` 的隔离方式是把真实 `~/.claude` 整个软链进沙箱（`src/identity/passthrough.json`），在 Bot 里放技能等于写进用户真实的技能目录，影响所有 Bot。要么改成按目录白名单，要么只支持声明式技能，单独出方案 |
 | 在管理页里直接和 Bot 对话测试 | 飞书就是协作空间，第二个聊天入口会让答复走两条路，权限申请与表情状态要维护两套 |
 | 网络出口白名单 | 本地进程无法强制。同类的托管产品靠容器实现，我们的 Bot 跑在用户自己的机器上，写一个强制不了的白名单比不写更糟 |
@@ -482,6 +547,8 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 | 成员记忆（跨话题） | 需要定义写入时机、审阅与遗忘，以及与环境变量的边界，单独出方案 |
 | Bot 之间按角色委派、自动组队 | 现在靠飞书真实 @ 加 skill 手册，已经能用；自动组队需要拓扑与预算模型 |
 | 由某个 Bot 通过对话创建新 Bot | 新 Bot 必须有一个新飞书应用，创建应用要人扫码，无法全自动 |
+| 未 @ 时「所有 Bot」都响应 | 一条消息唤醒 N 个 Bot，成本与噪音都是 N 倍；需要多个视角时 @ 多个 Bot 已经能做到 |
+| 收回 Bot 主动发消息的能力 | 最终答复由桥接发布，这一点不变；但执行中途向同伴派活、向人追问依赖 Bot 自己用飞书 CLI 发消息（`team.mention`、skill `bridge-collaboration`），收回去等于要求跑完一整轮才能求助 |
 | 把接口与磁盘字段一起改叫 bot | 界面称谓改成「Bot」，`/api/members`、`member.json`、`schemaVersion` 一并改名会同时牵动契约、迁移、错误码与全部测试，收益只是命名一致。本方案只改界面文案，实现时按 `copy.zh.js` 逐条替换（43 处），并同步改测试断言与截图 |
 
 ## 13. 迁移
@@ -508,9 +575,13 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 | `src/agent/driver.js`、`src/agent/probe.js` | 每次运行同步模型与思考强度；`optionsFromConfig`；MCP 列表 |
 | `src/agent/backend.js`、`src/agent/index.js` | 把档案交给驱动层；运行记录写入 |
 | 新增 `src/runs.js` | 运行表读写、保留 30 天、用量求和 |
-| `src/handler.js` | 待批准登记、中止、运行记录、接力上限拦截、`field_moved` |
+| `src/handler.js` | 待批准登记、中止、运行记录、接力上限拦截、`field_moved`、未 @ 接手的连续消息合并 |
 | `src/feishu-hub/gate.js` | 接力上限判定所需的发送者类型透传 |
-| `src/feishu.js` | 只改接力上限与登记相关的最少几行（该文件当前有未提交改动，动手前先 rebase） |
+| `src/feishu.js` | 接力上限、待批准登记、未 @ 接手判定（在 `requireMention` 返回之前）的最少改动（该文件当前有未提交改动，动手前先 rebase） |
+| 新增 `src/daemon/group-routing.js` | `group-routing.json` 读写、删除 Bot 时清理、按 `message_id` 只算一次的接手裁决器 |
+| `src/feishu-hub/requirements.js` | `im:message.group_msg` 的用途文案改为「补充话题近况、未 @ 时接手」 |
+| `src/task-delivery.js` | `[PASS]` 不区分大小写 |
+| `prompts.json`、`docs/product/prompts.md` | `system.task` 增加 `{{handoff}}` 一行 |
 | `admin/public/components/` | 新增 `shell.js` `inbox.js` `bot-activity.js` `bot-profile.js` `bot-environment.js` `bot-collaborate.js` `bot-account.js` `run-detail.js` `envs.js`；`wall.js` 改为列表；`member.js` 改为 Bot 页外壳；`member-panels.js` 拆分归位；`wizard.js` 五步重排 |
 | `admin/public/core/router.js`、`core/status.js`、`core/store.js`、`core/hooks.js` | 新路由；两个新错误码；活动与待办状态 |
 | `admin/public/copy.zh.js` | 新增文案；全文 43 处「智体」改为「Bot」，旧键位尽量复用 |
@@ -527,6 +598,8 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 - 新增 `test/product/profiles.test.mjs`：保存生成新版本、`changed` 计算正确、回退生成新版本、单条 64 KB 上限、`mcpServers` 上限。
 - 新增 `test/product/runs.test.mjs`：运行表写入、30 天清理、启动时把残留行补成 `interrupted`、用量求和、游标分页。
 - 新增 `test/product/chain-guard.test.mjs`：连续 Bot 触发达上限后不受理、发说明、写 `chain_stopped`；用户消息清零。
+- 新增 `test/product/handoff.test.mjs`：四条适用条件逐条反例（Bot 发的、@ 了 Bot 的、不在派活范围的都不接手；@ 了同事的照常判定）；话题跟随与默认接手人的先后；本机两个 Bot 同时收到同一条消息时只有一个接手；最后发言者在别的机器上时本机不接手；没开 `im:message.group_msg` 时收不到也不报错；连续十条未 @ 消息只多跑一次且正文是最后一条；默认接手人被删除后按未设置处理。
+- `test/product/message-delivery.test.mjs` 补三例：`[pass]`、`[Pass]`、` [PASS] ` 都不发文本、表情换成完成。
 - 新增 `test/product/permissions-kinds.test.mjs`：三态生效，`deny` 走 ACP 的拒绝分支；旧 `askKinds` 读盘换算；`PATCH` 旧字段返回 `field_moved`。
 - 迁移测试：v1 成员启动后得到环境与档案 v1，`env.*` 密钥搬走且旧引用删除；中途失败重试幂等。
 
@@ -553,5 +626,5 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 
 1. 环境与档案（`src/daemon/`、`src/identity/`、契约与迁移）。
 2. 运行记录与中止（`src/agent/`、`src/runs.js`、`src/handler.js`）。
-3. 待批准登记与接力上限（`src/handler.js`、`src/feishu-hub/`）。
+3. 待批准登记、接力上限、未 @ 接手与 `[PASS]` 放宽（`src/handler.js`、`src/feishu.js`、`src/feishu-hub/`、`src/daemon/group-routing.js`、`src/task-delivery.js`）。
 4. 管理页重排（`admin/public/`，依赖前三个的端点）。
