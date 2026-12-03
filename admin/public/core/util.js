@@ -1,33 +1,9 @@
 /**
- * 小工具：HTML 模板转义、时间格式、复制、防抖。
- * 为什么自己写模板函数：零构建、无框架，插值默认转义，避免成员名等外部字符串注入标签。
+ * 小工具：转义、时间格式、复制、防抖。
+ * 模板渲染交给 ui/html.js 的 htm 绑定；这里的 esc 只留给需要手写字符串的场合。
  */
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c])
-
-class Raw {
-  constructor(s) {
-    this.s = s
-  }
-  toString() {
-    return this.s
-  }
-}
-/** 标记一段已经安全的 HTML，不再转义 */
-export const raw = (s) => new Raw(String(s ?? ''))
-
-function part(v) {
-  if (v == null || v === false || v === true) return ''
-  if (v instanceof Raw) return v.s
-  if (Array.isArray(v)) return v.map(part).join('')
-  return esc(v)
-}
-/** 标签模板：html`<b>${name}</b>`；返回 Raw，数组自动拼接，null/false 为空 */
-export function html(strings, ...vals) {
-  let out = strings[0]
-  for (let i = 0; i < vals.length; i++) out += part(vals[i]) + strings[i + 1]
-  return new Raw(out)
-}
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
@@ -107,12 +83,3 @@ export function shortId(id) {
 }
 
 export const pathBase = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
-
-/**
- * 把模板输出安装到元素里。用 DOMParser 解析而不直接赋 innerHTML：
- * 解析出的脚本保持惰性，且所有插值已经由 html`` 转义。
- */
-export function setHtml(el, tpl) {
-  const doc = new DOMParser().parseFromString(`<body>${tpl == null ? '' : String(tpl)}</body>`, 'text/html')
-  el.replaceChildren(...doc.body.childNodes)
-}

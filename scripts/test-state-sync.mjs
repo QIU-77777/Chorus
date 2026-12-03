@@ -111,8 +111,22 @@ try {
     writeState(path, { version: 1, chats: baseChats() })
     const st3 = new Store(path)
     ok(Object.keys(st3.data.chats).length === 2, '新 Store 读到两个绑定')
+    // macOS 的 FSEvents 在 fs.watch 刚建立的几十毫秒里会漏掉事件（CI 运行器上实测 3 秒都等不到），
+    // 所以先留出监听就绪的时间，并且在等待期间每 400ms 重写一次同样的内容再触发一轮事件。
+    // 断言不变：只在没有显式调用 syncExternalDeletes 的前提下，内存必须自己跟上磁盘
+    await new Promise((r) => setTimeout(r, 300))
     writeState(path, withoutB)
-    ok(await waitFor(() => !('root:om_thread_b' in st3.data.chats)), '监听触发后内存同步删除')
+    let lastWrite = Date.now()
+    ok(
+      await waitFor(() => {
+        if (Date.now() - lastWrite > 400) {
+          writeState(path, withoutB)
+          lastWrite = Date.now()
+        }
+        return !('root:om_thread_b' in st3.data.chats)
+      }, 8000),
+      '监听触发后内存同步删除',
+    )
     ok('oc_chat_a' in st3.data.chats, '监听同步不误删其余绑定')
 
     rmSync(dir, { recursive: true, force: true })
