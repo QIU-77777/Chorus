@@ -70,12 +70,11 @@ export class TaskDelivery {
     const body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
       : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
       : '执行已中止。'
-    const full = body
     let texts
     try {
-      texts = this.t.splitText?.(full) || [full]
+      texts = this.t.splitText?.(body) || [body]
     } catch (err) {
-      texts = [full]
+      texts = [body]
       record.deliveryError = err.message
       this.log.warn?.(`任务答复分片失败 ${record.taskId}: ${err.message}`)
     }
@@ -189,7 +188,7 @@ export class TaskDelivery {
       if (record.phase === 'running') {
         // 活跃进程的检查不改变正在执行的任务；启动恢复由 Bridge 传入运行集合。
         if (this.live?.(record.taskId)) continue
-        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '', steps: null })
+        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '' })
       } else if (record.phase === 'queued') {
         await this.cancel(record)
         continue

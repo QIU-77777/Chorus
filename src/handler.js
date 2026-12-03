@@ -616,7 +616,7 @@ export class Bridge {
       try {
         session = await this.createAndBind(ctx, directory)
       } catch (err) {
-        this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt, steps: null })
+        this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
         return
@@ -663,6 +663,7 @@ export class Bridge {
     this.runs.set(session.id, run)
     task.sessionId = session.id
     task.startedAt = state.startedAt
+    // meta 保留为交付记录的审计字段，finish() 不再消费
     task.meta = meta
     this.store.saveDelivery(task)
     this.store.setInflight?.(session.id, {
