@@ -54,7 +54,7 @@ export class TaskDelivery {
     return record
   }
 
-  finish(record, state, meta) {
+  finish(record, state) {
     if (record.phase === 'pending' || record.phase === 'cleanup') return
     const endedAt = state.endedAt || Date.now()
     record.endedAt = endedAt
@@ -67,12 +67,10 @@ export class TaskDelivery {
       this.store.saveDelivery(record)
       return
     }
-    const elapsed = Number.isFinite(state.startedAt) ? `${Math.max(0, (endedAt - state.startedAt) / 1000).toFixed(1)}s` : '未知'
-    const footer = `目录：${meta.directory || '未知'} · 模型：${meta.model || '未知'} · 耗时：${elapsed} · 步数：${Number.isFinite(state.steps) ? state.steps : '未知'}`
     const body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
       : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
       : '执行已中止。'
-    const full = `${body}\n\n${footer}`
+    const full = body
     let texts
     try {
       texts = this.t.splitText?.(full) || [full]
@@ -191,7 +189,7 @@ export class TaskDelivery {
       if (record.phase === 'running') {
         // 活跃进程的检查不改变正在执行的任务；启动恢复由 Bridge 传入运行集合。
         if (this.live?.(record.taskId)) continue
-        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '', steps: null }, record.meta || {})
+        this.finish(record, { status: 'aborted', startedAt: record.startedAt, finalText: '', steps: null })
       } else if (record.phase === 'queued') {
         await this.cancel(record)
         continue

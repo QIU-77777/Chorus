@@ -306,7 +306,7 @@ export class Bridge {
       if (run.state.status === 'running') return
       if (run.deliveryPromise) return run.deliveryPromise
       run.state.endedAt ??= run.terminalAt || Date.now()
-      this.delivery.finish(run.task, run.state, run.meta)
+      this.delivery.finish(run.task, run.state)
       run.deliveryPromise = this.delivery.deliver(run.task).finally(() => this._finalizeRun(sid, run))
       return run.deliveryPromise
     }
@@ -616,7 +616,7 @@ export class Bridge {
       try {
         session = await this.createAndBind(ctx, directory)
       } catch (err) {
-        this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt, steps: null }, { directory })
+        this.delivery.finish(task, { status: 'failed', error: { message: err.message }, startedAt: task.startedAt, steps: null })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
         return

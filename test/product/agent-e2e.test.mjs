@@ -16,7 +16,7 @@ async function setup(fakeEnv = {}, memberOver = {}) {
   const h = d.connections.get('fakebot')
   let n = 0
   const say = (text, o = {}) => h.onMessage({ chatId: 'oc_p2p', isGroup: false, sender: { id: 'ou_1', name: '', isBot: false }, text, messageId: `m${++n}`, ...o })
-  const replies = () => d.out.texts.filter((x) => x.text.includes('\n\n目录：'))
+  const replies = () => d.out.texts.filter((x) => x.final)
   const nextReply = (after = null) => waitFor(() => { const c = replies().at(-1); return c && c.id !== after?.id ? c : null }, { what: '最终文字答复' })
   const latestCard = (id) => d.out.patches.filter((p) => p.id === id).at(-1)?.card || d.out.cards.find((c) => c.id === id)?.card
   return { d, h, say, cwd, replies, nextReply, latestCard }
@@ -27,8 +27,7 @@ test('端到端：最终文字答复 → 会话与完整消息历史可查', asy
   try {
     await s.say('你好 ACP')
     const reply = await s.nextReply()
-    assert.match(reply.text, /^echo: 你好 ACP\n\n目录：/)
-    assert.match(reply.text, /模型：fake-small · 耗时：\d+\.\ds · 步数：1/)
+    assert.equal(reply.text, 'echo: 你好 ACP')
     assert.equal(reply.chatId, 'oc_p2p')
     assert.equal(s.d.out.cards.length, 0)
     assert.equal(s.d.out.patches.length, 0)
@@ -60,7 +59,6 @@ test('端到端：忙时消息排队，/stop 中止后排队消息自动交付',
     assert.ok(s.d.out.texts.some((t) => /已发送中止请求/.test(t.text)))
     await waitFor(() => s.replies().some((x) => x.text.startsWith('执行已中止。')))
     const second = await waitFor(() => s.replies().find((x) => x.text.startsWith('echo: 第二条')))
-    assert.match(second.text, /目录：/)
     assert.equal(s.replies().length, 2)
   } finally { await s.d.close() }
 })
@@ -132,7 +130,7 @@ test('端到端：登录等待期间普通消息进入任务，取消只作用�
     await waitFor(() => s.d.out.cards.some((c) => c.replyTo === 'om_login' && titleOf(c.card).includes('登录')))
     await s.say('选 A', { chatId: 'oc_group', isGroup: true, rootId: 'om_login' })
     const reply = await s.nextReply()
-    assert.match(reply.text, /^echo: 选 A\n\n目录：/)
+    assert.equal(reply.text, 'echo: 选 A')
     assert.equal(reply.replyTo, 'om_login')
     await s.say('/cancel', { chatId: 'oc_group', isGroup: true, rootId: 'om_other' })
     assert.equal(aborted, false)
@@ -199,16 +197,16 @@ test('端到端：创建与恢复 ACP 会话使用空 mcpServers，普通文字�
     try {
       await s.say('mcp')
       const first = await s.nextReply()
-      assert.equal(first.text.split('\n\n目录：')[0], '[]')
+      assert.equal(first.text, '[]')
       const before = (await s.d.api('GET', '/api/members/fakebot/sessions')).json.sessions[0]
       assert.equal((await s.d.api('POST', '/api/members/fakebot/restart')).status, 200)
       await waitFor(() => s.d.connections.has('fakebot'))
       await s.d.connections.get('fakebot').onMessage({ chatId: 'oc_p2p', isGroup: false, sender: { id: 'ou_1' }, text: 'mcp', messageId: 'm-restored' })
       const restored = await s.nextReply(first)
-      assert.equal(restored.text.split('\n\n目录：')[0], '[]')
+      assert.equal(restored.text, '[]')
       assert.doesNotMatch(restored.text, /REPLAYED/)
       await s.d.connections.get('fakebot').onMessage({ chatId: 'oc_p2p', isGroup: false, sender: { id: 'ou_1' }, text: '选 A', messageId: 'm-answer' })
-      assert.match((await s.nextReply(restored)).text, /^echo: 选 A\n\n目录：/)
+      assert.equal((await s.nextReply(restored)).text, 'echo: 选 A')
       const after = (await s.d.api('GET', '/api/members/fakebot/sessions')).json.sessions
       assert.equal(after.length, 1)
       assert.equal(after[0].messageCount, before.messageCount + 4)

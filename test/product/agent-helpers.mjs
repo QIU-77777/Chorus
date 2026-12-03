@@ -69,7 +69,7 @@ export function fakeHub() {
     },
     sendText: async (chatId, text, o = {}) => {
       const id = `text-${++out.seq}`
-      out.texts.push({ id, chatId, text, replyTo: o.replyTo || null })
+      out.texts.push({ id, chatId, text, replyTo: o.replyTo || null, final: Boolean(o.requireMessageId) })
       return id
     },
   }
