@@ -9,19 +9,6 @@ OCB 在你的电脑上运行一个常驻的守护进程，并提供一个只在�
 
 ---
 
-## 它长什么样
-
-飞书里 @ 智体并发送任务，原消息的表情表示任务状态。最终答复以普通文本发送，末尾显示目录、模型、耗时与步数。用 `/cd` 更换目录后，`/sessions` 列出会话，点击「切换」即可回到历史会话。
-
-<table>
-<tr>
-<td valign="top"><img src="docs/images/request-and-reply.png" alt="发起请求与接收回复" height="520"></td>
-<td valign="top"><img src="docs/images/session-switch.png" alt="多会话管理" height="520"></td>
-</tr>
-</table>
-
----
-
 ## 安装
 
 **macOS**（在终端里执行）：
