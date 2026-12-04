@@ -1,0 +1,8 @@
+[
+  { "preset": "cat-blue", "label": "蓝猫", "glyph": "🐱", "background": "#DCEBFF" },
+  { "preset": "fox-orange", "label": "橙狐", "glyph": "🦊", "background": "#FFE3CC" },
+  { "preset": "panda-green", "label": "青竹熊猫", "glyph": "🐼", "background": "#DDF3E4" },
+  { "preset": "rabbit-purple", "label": "紫兔", "glyph": "🐰", "background": "#EDE3FF" },
+  { "preset": "bear-yellow", "label": "黄熊", "glyph": "🐻", "background": "#FFF1C7" },
+  { "preset": "robot-gray", "label": "灰机器人", "glyph": "🤖", "background": "#E5E9EF" }
+]

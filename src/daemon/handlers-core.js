@@ -51,7 +51,7 @@ function linesParam(q) {
 }
 
 /**
- * 成员对外视图：member.json 的 v2 内容 + 运行状态 + 档案与环境的摘要。
+ * 成员对外视图：member.json 的 v3 内容 + 运行状态 + 频道、档案与环境的摘要。
  *
  * 变量只回变量名与「已配置」，不回引用：值只写不读，引用属于实现细节。
  * agent 是只读便利副本（左栏与状态判断要用），档案本身从 GET /profile 取。
@@ -62,6 +62,8 @@ export function memberView(ctx, m) {
   const environment = m.environmentId ? ctx.environments.get(m.environmentId) : null
   return {
     ...m,
+    avatar: m.avatar,
+    channels: { admin: true, feishu: m.feishu !== null },
     env: m.env.map((v) => ({ key: v.key, configured: true })),
     environmentName: environment?.name || null,
     agent: {
@@ -308,9 +310,9 @@ function needsRestart(before, after) {
     before.environmentId !== after.environmentId ||
     j(before.github) !== j(after.github) ||
     j(before.env) !== j(after.env) ||
-    before.feishu.appId !== after.feishu.appId ||
-    before.feishu.domain !== after.feishu.domain ||
-    before.feishu.appSecretRef !== after.feishu.appSecretRef
+    before.feishu?.appId !== after.feishu?.appId ||
+    before.feishu?.domain !== after.feishu?.domain ||
+    before.feishu?.appSecretRef !== after.feishu?.appSecretRef
   )
 }
 
@@ -463,7 +465,7 @@ export const coreHandlers = {
   'PATCH /api/members/:id': async (req, ctx) => {
     need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
     const before = ctx.members.require(req.params.id)
-    // 本地智能体、模型、权限策略、MCP 都进了档案：改它们要生成新版本，不走合并补丁
+    // 本地智能体、模型、权限策略、MCP 都进了档案：改它们走档案接口
     for (const field of ['agent', 'permissions', 'profile']) {
       if (field in req.body) {
         throw new ApiError(400, 'field_moved', '改用 PUT /api/members/:id/profile', { field })
@@ -557,26 +559,13 @@ export const coreHandlers = {
     ctx.events.emit('inbox.updated', { counts: inboxSnapshot(ctx).counts })
     return { ok: true }
   },
-  // —— 档案：版本只增不改，回退 = 以旧版本内容生成新版本 ——
+  // —— 档案：只保存当前内容 ——
   'GET /api/members/:id/profile': (req, ctx) => {
     const m = ctx.members.require(req.params.id)
-    return {
-      current: ctx.profiles.currentVersion(m.id),
-      profile: ctx.profiles.get(m.id),
-      versions: ctx.profiles.versions(m.id),
-    }
+    return { profile: ctx.profiles.get(m.id), updatedAt: ctx.profiles.updatedAt(m.id) }
   },
 
-  'GET /api/members/:id/profile/versions/:n': (req, ctx) => {
-    const m = ctx.members.require(req.params.id)
-    const v = ctx.profiles.version(m.id, Number(req.params.n))
-    if (!v) throw new ApiError(404, 'version_not_found', `档案版本不存在：${req.params.n}`)
-    return v
-  },
-
-  'PUT /api/members/:id/profile': (req, ctx) => saveProfile(req, ctx, null),
-
-  'POST /api/members/:id/profile/rollback/:n': (req, ctx) => saveProfile(req, ctx, Number(req.params.n)),
+  'PUT /api/members/:id/profile': (req, ctx) => saveProfile(req, ctx),
 
   // —— 环境：目录与共享变量，可被多个成员共用 ——
   'GET /api/environments': (_req, ctx) => ({ environments: ctx.environments.list().map((e) => environmentView(ctx, e)) }),
@@ -608,23 +597,12 @@ export const coreHandlers = {
   },
 }
 
-/**
- * 保存档案：PUT 写请求体里的档案，rollback 写某个历史版本的内容。
- * 内容与当前版本相同时不生成新版本（changed 为空），前端据此不刷新版本号。
- */
-function saveProfile(req, ctx, rollbackVersion) {
+/** 保存当前档案；内容相同时保留 updatedAt，changed 为空数组。 */
+function saveProfile(req, ctx) {
   const m = ctx.members.require(req.params.id)
-  let saved
-  if (rollbackVersion === null) {
-    saved = ctx.profiles.save(m.id, req.body?.profile)
-  } else {
-    saved = ctx.profiles.rollback(m.id, rollbackVersion)
-    if (!saved) throw new ApiError(404, 'version_not_found', `档案版本不存在：${rollbackVersion}`)
-  }
-  // 成员记下当前版本号：运行记录要能回答「那次按哪一版跑」
-  if (saved.version !== m.profileVersion) ctx.members.update(m.id, { profileVersion: saved.version })
+  const saved = ctx.profiles.save(m.id, req.body?.profile)
   return {
-    version: saved.version,
+    updatedAt: saved.updatedAt,
     changed: saved.changed,
     restartRequired: ctx.supervisor.isRunning(m.id) && needsRestartForPaths(saved.changed),
   }

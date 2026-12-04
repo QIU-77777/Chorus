@@ -34,6 +34,7 @@ export function triggerText(run) {
 /** 来源：群名 / 话题，或私聊 */
 export function sourceText(run) {
   const tr = run?.trigger || {}
+  if (run?.channel === 'admin') return t.connection.adminOnly
   if (tr.type === 'bot' || tr.type === 'user') {
     if (!run?.chatName) return tr.type ? t.run.dm : t.common.unknown
   }

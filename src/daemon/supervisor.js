@@ -3,8 +3,8 @@
  * 装配顺序固定（契约 §6.5）：
  *   1. identity.prepareSandbox → identity.buildEnv
  *   2. agent.createDriver → driver.start(member, {env})
- *   3. agent.createBridge({member, driver, transport: hub.transport(id)}) → handlers
- *   4. hub.connect(member, handlers)
+ *   3. agent.createBridge({member, driver, transport}) → handlers；未连接飞书时 transport 为空
+ *   4. 连接了飞书时调用 hub.connect(member, handlers)
  * 停止按相反顺序。任一步失败：回收已完成的步骤，状态记为 error，错误向调用方抛出。
  */
 import { ApiError } from './api-error.js'
@@ -42,7 +42,7 @@ export class MemberSupervisor {
   status(id) {
     const r = this.#rec(id)
     let feishu = null
-    if (r.state === 'running') {
+    if (r.state === 'running' && this.ctx().members.get(id)?.feishu) {
       try {
         feishu = this.ctx().modules.feishuHub.hub.status(id)
       } catch {
@@ -78,8 +78,12 @@ export class MemberSupervisor {
         const { env, redactions, vars } = await modules.identity.identity.buildEnv(member)
         r.driver = await modules.agent.createDriver(member)
         await r.driver.start(member, { env, redactions, vars })
-        r.bridge = await modules.agent.createBridge({ member, driver: r.driver, transport: modules.feishuHub.hub.transport(id) })
-        await modules.feishuHub.hub.connect(member, r.bridge.handlers)
+        r.bridge = await modules.agent.createBridge({
+          member,
+          driver: r.driver,
+          transport: member.feishu ? modules.feishuHub.hub.transport(id) : null,
+        })
+        if (member.feishu) await modules.feishuHub.hub.connect(member, r.bridge.handlers)
       } catch (err) {
         await this.#teardown(id)
         // 只认小写蛇形的业务错误码（secret_missing、bot_identity_unknown…）；ENOENT 这类系统错误码归入 start_failed，
@@ -124,7 +128,7 @@ export class MemberSupervisor {
         if (err?.code !== 'not_implemented') logger.warn(`成员 ${id} 回收 ${label} 失败: ${err.message}`)
       }
     }
-    await quiet('飞书连接', () => modules.feishuHub.hub.disconnect(id))
+    if (this.ctx().members.get(id)?.feishu) await quiet('飞书连接', () => modules.feishuHub.hub.disconnect(id))
     if (r.bridge) await quiet('桥接', () => r.bridge.stop())
     if (r.driver) await quiet('本地智能体', () => r.driver.stop())
     r.bridge = null

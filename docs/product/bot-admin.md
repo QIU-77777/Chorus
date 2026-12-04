@@ -15,7 +15,7 @@
 | 会话标签页是落盘历史的只读列表 | 没有「这次运行怎么结束的」：触发者、耗时、步数、token、答复是否送达 |
 | 权限卡片只发到飞书 | 本机的管理者不经飞书看不到有人正等一个批准；卡片没被点，任务一直挂着 |
 | 环境变量只能每个 Bot 单独配一遍 | 同一台机器上五个 Bot 指向同一个项目，密钥要填五遍 |
-| 档案改了就改了 | 无法回滚，也说不清「昨天它还按旧要求跑」是哪一次运行 |
+| 档案改了就改了 | 无法确认某次运行使用的档案内容 |
 | Bot 之间互相 @ 没有次数上限 | 两个 Bot 礼貌互谢就能把额度烧掉，人不在场时无人止血 |
 | Bot @ 同伴时看不到「同伴能不能被叫」 | 同伴开关与黑名单在另一个标签页，配置与后果分离 |
 
@@ -27,8 +27,8 @@
 2. **环境是一个「在哪」。** 工作目录、能碰的文件、注入的凭证，可以配一次给多个 Bot 用。同一个项目上五个 Bot 共用一份工作环境，符合直觉。
 3. **默认视图是活动，不是配置。** 打开一个 Bot 先看到它在跑什么、最近做完什么、有什么在等人；配置收进二级页面。Grok Bot 的说明里干脆没有 Bot 设置页，改行为靠对话。
 4. **待处理必须有一处集中入口。** 所有产品的核心页面都有一份「需要你」：批准、登录过期、任务卡住、答复没送达。这是人从「操作员」变成「管理者」的关键：一天看一眼，而不是盯着每个群。
-5. **运行记录是所有其它功能的地基。** 用量、额度、失败原因、回滚判断、复盘，全都从一次一次运行记录里长出来。没有运行记录，活动页只能是聊天记录的另一种排版。
-6. **档案要能回滚。** 改了要求，行为变了，要能回答「上一版是什么」并一键退回去。会话不必钉死在某个版本：群里的话题会话是长期对话，让下一条消息用上新要求才符合直觉。
+5. **运行记录是所有其它功能的地基。** 用量、额度、失败原因、复盘，全都从一次一次运行记录里长出来。没有运行记录，活动页只能是聊天记录的另一种排版。
+6. **运行要能确认使用的档案。** 档案只保存当前内容；运行记录保存内容哈希与更新时间，用来确认那次运行使用的档案。
 7. **共享环境与每个 Bot 自己的账号要分开。** 项目目录、密钥可以共享；飞书身份、GitHub 身份必须每个 Bot 独立，否则提交归属和发言身份就乱了。
 
 ## 3. 对照下来缺的东西
@@ -38,11 +38,11 @@
 | 缺的 | 后果 | 本方案怎么补 |
 |---|---|---|
 | 待处理没有集中入口 | 批准与登录过期只在飞书里，本机管理者不知情；卡片没人点，任务挂着 | 新增待处理页与左栏角标；权限申请加待办登记，管理页可批准/拒绝，并同步更新飞书卡片 |
-| 没有运行记录 | 活动页只能复述聊天；用量、失败原因、耗时都查不到 | 新增运行表：触发者、档案版本、模型、起止、步数、token、答复交付结果 |
+| 没有运行记录 | 活动页只能复述聊天；用量、失败原因、耗时都查不到 | 新增运行表：触发者、档案哈希与更新时间、模型、起止、步数、token、答复交付结果 |
 | Bot 之间没有接力上限 | 互 @ 可以无限接力，烧额度且无人止血 | 同一话题内连续由 Bot 触发的运行达到上限即停，发一条不带 @ 的说明 |
 | 没人 @ 时群里的话没人接 | 用户在话题里接着说一句，必须重新 @ 才有回应 | 所有 Bot 共同遵守的接手约定：话题里最后发言的 Bot 接手，否则由群里 Pin 指定的默认接手人接手（§10.7） |
 | 环境不能复用 | 同一个项目上多个 Bot 的目录与密钥要各填一遍 | 新增环境对象：目录与共享变量；Bot 引用环境，自己的变量覆盖同名共享变量 |
-| 档案没有版本 | 不能回滚，说不清哪次运行用了哪版要求 | 每次保存生成一个不可变版本；运行记录记版本号，可查看与回退 |
+| 档案没有运行标识 | 说不清哪次运行用了什么要求 | 档案只保存当前内容；运行记录保存内容哈希与更新时间 |
 | 没有例行任务（定时/触发） | Bot 只能被人叫醒 | 见 §12：单独成文 `docs/product/routines.md` |
 | 没有每个 Bot 的技能与 MCP 管理 | 能力只能靠 harness 自己的配置 | 见 §12：MCP 进本方案；技能受 harness 隔离方式限制，单独处理 |
 
@@ -52,9 +52,9 @@
 
 ```text
 Bot
-├── 身份（谁）      名称、头像                                     不改版本
+├── 身份（谁）      名称、头像
 ├── 档案（会什么）  本地智能体、模型、思考强度、角色与要求、
-│                   权限策略、MCP 服务器                         每次保存生成新版本
+│                   权限策略、MCP 服务器                         只保存当前内容
 ├── 环境（在哪）    工作目录列表 + 共享变量                       可被多个 Bot 共用
 ├── 连接（在哪出现）飞书应用、GitHub 身份                         可选，换绑要重新授权
 └── 会话与运行      admin 本地会话、飞书话题会话；每次唤醒一次运行
@@ -66,7 +66,7 @@ Bot
 2. **环境是共享对象。** 改一个环境，用它的所有 Bot 都受影响；保存时列出受影响的 Bot，并要求重启。
 3. **连接不可版本化。** 飞书应用与 GitHub App 由外部系统签发，换绑是重新授权，不是保存一个版本。未配置飞书连接的 Bot 仍可在 admin 本地频道运行。
 4. **admin 与飞书共用执行核心。** 两个频道使用同一套档案、环境、队列、权限与运行记录；会话与来源按频道隔离。
-5. **运行记下当时用的档案版本、环境与来源频道。** 事后能回答「那次它为什么那么做」。
+5. **运行记下当时用的档案哈希、档案更新时间、环境与来源频道。** 事后能回答「那次它为什么那么做」。
 
 `agent.extraArgs`（启动参数）保留在档案里，归入「高级」，不单独成一个概念。
 
@@ -195,7 +195,7 @@ Bot 页的「对话」标签是 admin 本地频道。用户可以在配置好 ha
 ← 返回小K
 修 500 报错                                    完成 · 已送达
 触发：小L（Bot）在 工程群 / 话题「支付回调报错」
-档案：v7 · Claude Code · opus-5.5 · 思考强度 高
+档案：a1b2c3d4e5f6 · 更新于 14:20 · Claude Code · opus-5.5 · 思考强度 高
 时间：14:22:03 – 14:25:15（3 分 12 秒）· 24 步 · 128k token（输入 96k / 输出 22k / 缓存读取 10k）
 交付：文本 2 段，14:25:12 与 14:25:14，飞书已确认
 ```
@@ -204,7 +204,7 @@ Bot 页的「对话」标签是 admin 本地频道。用户可以在配置好 ha
 
 ### 6.5 档案
 
-分四组，右上角一个版本下拉：`v7（当前）`，展开可看历史、比较、回退。
+分四组，保存后显示当前档案的更新时间。
 
 | 组 | 字段 | 生效方式 |
 |---|---|---|
@@ -216,13 +216,6 @@ Bot 页的「对话」标签是 admin 本地频道。用户可以在配置好 ha
 思考强度：只有在智能体上报了 `category:"thought_level"` 的会话配置项时出现下拉，否则整行不显示，不显示一个假的「默认」。
 
 MCP 服务器：一行一个，`stdio` 填命令与参数，`http` 填地址与请求头。值可以写成 `{{env.KEY}}`，运行时从环境变量替换；密钥本身不进档案文件，只进环境的变量。智能体在初始化握手时声明了 http 能力才显示 http 类型。
-
-版本历史：
-
-- 每次保存生成一个不可变版本，字段与当前档案相同，另存 `version`、`createdAt`、`changed`（本次改了哪些字段）。
-- 版本列表显示时间、改了哪些字段、操作人留空（本机单用户）。
-- 「比较」显示与上一版或任选一版的字段差异，文本用行级差异。
-- 「回退到 vN」把 vN 的内容保存为一个新版本（例如 v9），历史线性增长，不回写旧文件。
 
 ### 6.6 环境
 
@@ -330,7 +323,6 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
   "avatar": { "preset": "cat-blue", "background": "#DCEBFF" },
   "createdAt": "…", "updatedAt": "…",
   "enabled": true,
-  "profileVersion": 1,                       // 当前使用的档案版本；内容见 profile.json
   "environmentId": "pay",                    // 环境 id；不存在时 PATCH 返回 invalid_member
   "feishu": null,                            // null = 未连接；配置后与 v2 结构相同
   "github": { … },                           // 保持可选
@@ -346,16 +338,13 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 - `permissions` 属于档案，结构仍是 `permissions.kinds` 三态表，见 §9.2。
 - `PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`environmentId`、`env`、`feishu`、`github`；`agent` 与 `permissions` 仍返回 `field_moved`。
 
-### 9.2 档案版本（`members/<id>/profile.json`）
+### 9.2 当前档案（`members/<id>/profile.json`）
 
 ```jsonc
 {
-  "version": 2,
-  "current": 7,
-  "versions": {
-    "6": { "version": 6, "createdAt": "…", "changed": ["agent.instructions"], "profile": { … } },
-    "7": { "version": 7, "createdAt": "…", "changed": ["agent.model", "permissions.kinds"], "profile": { … } }
-  }
+  "version": 1,
+  "updatedAt": "…",
+  "profile": { … }
 }
 ```
 
@@ -383,10 +372,11 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 
 规则：
 
-- 版本只增不改。回退 = 以旧版本内容生成新版本。
-- `changed` 是相对上一版的字段路径列表，前端直接显示。
+- 文件只保存当前档案。内容变化时更新 `updatedAt`；内容相同时保留原时间，`changed` 为空数组。
+- `changed` 是相对保存前的字段路径列表，取值 `agent.<字段>`、`permissions.kinds`、`mcpServers`。
+- 运行记录保存 `profileHash` 与 `profileUpdatedAt`。`profileHash` 为规范化档案 JSON 的 SHA-256 前 12 位；旧运行记录继续读取 `profileVersion`。
 - 单条档案体积上限 64 KB；`mcpServers` 最多 12 个；`{{env.KEY}}` 只能引用本 Bot 的专属变量或所引用环境的变量，引用不存在时保存成功，启动时失败（§10.4 `mcp_env_missing`），因为变量可以先没有后补。
-- 名字、`enabled`、`feishu`、`github`、`environmentId`、`env` 不进档案，改它们不算新版本。
+- 名字、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env` 不进档案。
 
 ### 9.3 环境（`environments/<id>/environment.json`）
 
@@ -419,7 +409,7 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 ```jsonc
 {"runId":"r_7f3a","channel":"feishu","sessionKey":"…","chatId":"oc_…","chatName":"工程群","threadRootId":"om_…",
  "trigger":{"type":"bot","name":"小L","openId":"ou_…","appId":"cli_…"},
- "profileVersion":7,"model":"claude-opus-5-5","thoughtLevel":"high",
+ "profileHash":"a1b2c3d4e5f6","profileUpdatedAt":"…","model":"claude-opus-5-5","thoughtLevel":"high",
  "startedAt":"…","endedAt":"…","steps":24,
  "tokens":{"input":96000,"output":22000,"cacheRead":10000},
  "outcome":"delivered","outcomeDetail":null,
@@ -428,6 +418,7 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 ```
 
 - `channel`：`admin` | `feishu`。admin 会话的 `chatId` 为 `admin:<memberId>`，`chatName` 为「管理页」，`threadRootId` 为 `null`；旧记录缺省为 `feishu`。
+- `profileHash` 是规范化档案 JSON 的 SHA-256 前 12 位，`profileUpdatedAt` 是本次运行开始时的档案更新时间。旧记录里的 `profileVersion` 继续返回。
 - `trigger.type`：`user` | `bot` | `schedule`（本期不产生） | `unknown`。Bot 触发由 `senderType:"app"` 判定。
 - `outcome`：`delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`。
 - `tokens` 取自 ACP 的 usage 事件，智能体不上报时缺省。
@@ -565,10 +556,8 @@ admin 频道复用现有 Bridge，不创建第二套执行器。实现分三层�
 | POST | `/api/environments/:envId/env` | T2 | 添加共享变量 |
 | PUT | `/api/environments/:envId/env/:key` | T2 | 替换共享变量的值 |
 | DELETE | `/api/environments/:envId/env/:key` | T2 | 删除共享变量 |
-| GET | `/api/members/:id/profile` | T0 | 当前档案、当前版本号、所有版本摘要 |
-| GET | `/api/members/:id/profile/versions/:n` | T0 | 某个版本的完整内容 |
-| PUT | `/api/members/:id/profile` | T0 | 保存档案，生成新版本；返回 `{version, restartRequired}` |
-| POST | `/api/members/:id/profile/rollback/:n` | T0 | 以 vN 内容生成新版本 |
+| GET | `/api/members/:id/profile` | T0 | 当前档案与更新时间 |
+| PUT | `/api/members/:id/profile` | T0 | 保存当前档案；返回 `{updatedAt, changed, restartRequired}` |
 | GET | `/api/members/:id/runs` | T1 | 运行列表，游标分页 |
 | GET | `/api/members/:id/runs/:runId` | T1 | 一次运行的事实与事件时间线 |
 | POST | `/api/members/:id/runs/:runId/cancel` | T1 | 中止正在运行的任务 |
@@ -587,7 +576,7 @@ admin 频道复用现有 Bridge，不创建第二套执行器。实现分三层�
 
 `GET /api/members/:id/chats` 的每一项增加 `defaultHandoff:{appId, name, local:boolean}|null`（§10.7，取自群 Pin）。未配置飞书连接时返回空列表。
 
-`GET /api/members` 与 `GET /api/members/:id` 的返回增加字段：`avatar`、`channels:{admin:true, feishu:boolean}`、`activeRuns`、`queuedRuns`、`pendingApprovals`、`lastRun`（时间与结果）、`profileVersion`、`environmentId`、`environmentName`。`MemberView` 不再返回 `agent.cwd` 与档案字段，档案从 `GET /profile` 取。
+`GET /api/members` 与 `GET /api/members/:id` 的返回增加字段：`avatar`、`channels:{admin:true, feishu:boolean}`、`activeRuns`、`queuedRuns`、`pendingApprovals`、`lastRun`（时间与结果）、`environmentId`、`environmentName`。`MemberView` 不再返回 `agent.cwd` 与档案字段，档案从 `GET /profile` 取。
 
 `POST /api/members` 的 `feishu` 可以是对象或 `null`；`avatar` 可选。`PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env`；`agent.*` 与 `permissions` 改为 400 `field_moved`，`field` 指出应改用 `PUT /profile`。
 
@@ -616,15 +605,15 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 **v1 → v2**
 
 1. 读到 `schemaVersion: 1` 的成员，为它生成一个环境（名称取 `<name> 的环境`）。环境 id 优先直接使用成员 id；成员 id 超过 27 位或以 `env-` 开头时，必须复用 `src/daemon/members.js` 的 `migratedEnvironmentId` 生成确定性短 id。`dirs` 取旧的 `agent.cwd`，`env` 逐个复制到 `secret://env-<环境 id>/env.<KEY>`。一个成员一个环境，不做按目录合并。
-2. 用旧字段生成档案 v1（模型、`extraArgs`、`role`、`instructions`、`askKinds` 换算成 `kinds`、`mcpServers` 为空），写入 `profile.json`。
+2. 用旧字段生成当前档案（模型、`extraArgs`、`role`、`instructions`、`askKinds` 换算成 `kinds`、`mcpServers` 为空），写入 `profile.json`。
 3. 写 `member.json` 的 v2；成功后删除成员作用域里的 `env.*` 密钥。
 4. 任一步失败：环境与档案都是新增文件，成员文件仍是 v1，重试幂等。删除成员密钥放在最后，只有成员文件写成 v2 之后才执行。
 
 **v2 → v3**
 
 1. 读到 `schemaVersion: 2` 的成员，补 `avatar:null`，保留现有 `feishu`、`github`、环境与档案引用。
-2. 写 `member.json` 的 v3。没有飞书连接的旧成员不在此列；v2 的 `feishu` 仍必填。
-3. v3 允许 `feishu:null`。旧版本读不了这种成员，因此降级前必须先为它配置飞书，或手工把 `feishu` 恢复成对象。
+2. 把 `profile.json` 的版本表转换成 `{version:1, updatedAt, profile}`，只保留 `current` 指向的当前档案；`updatedAt` 取该版本的 `createdAt`。
+3. 写 `member.json` 的 v3，删除 `profileVersion`，保留 `feishu`、`github`、环境与档案引用。v3 允许 `feishu:null`；降级前必须先为它配置飞书，或手工把 `feishu` 恢复成对象。
 
 不提供一键回退。README 的升级说明必须写明：v1 → v2 回退要同时恢复成员配置与环境变量值；v2 → v3 回退要处理 `feishu:null` 的成员。
 
@@ -632,10 +621,10 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 
 | 文件 | 改动 |
 |---|---|
-| `src/daemon/member-schema.js` | v3 校验、`avatar`、可空 `feishu`、`environmentId`、`profileVersion` |
-| `src/daemon/members.js` | 写 `member.json` v3；创建时建档案 v1；v2 → v3 迁移 |
+| `src/daemon/member-schema.js` | v3 校验、`avatar`、可空 `feishu`、`environmentId` |
+| `src/daemon/members.js` | 写 `member.json` v3；创建时建当前档案；v2 → v3 迁移 |
 | 新增 `src/daemon/environments.js` | 环境存储、引用检查、密钥作用域 |
-| 新增 `src/daemon/profiles.js` | 档案版本读写、差异、回退 |
+| 新增 `src/daemon/profiles.js` | 当前档案读写、差异、内容哈希 |
 | `src/daemon/routes.js`、`docs/product/contract.md` | §11 的端点与字段 |
 | `src/identity/identity-env.js`、`src/identity/env-vars.js` | 变量来源改为「环境 + Bot 专属」；`feishu:null` 时跳过飞书变量与 lark-cli 配置文件写入；注入顺序与保留名不变 |
 | `src/identity/routes.js` | Bot 专属变量保留在成员作用域，共享变量放在环境作用域 |
@@ -664,13 +653,13 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 
 - `npm run test:product` 与 `npm run test:bridge` 全绿；`routes.test.mjs` 与契约端点表一致；`status-map.test.mjs` 含两个新错误码；`admin-copy.test.mjs` 无缺失键、无旧术语。
 - 新增 `test/product/environments.test.mjs`：环境 CRUD、引用检查、409、密钥作用域隔离（环境 A 的变量不能被引用环境 B 的 Bot 使用）。
-- 新增 `test/product/profiles.test.mjs`：保存生成新版本、`changed` 计算正确、回退生成新版本、单条 64 KB 上限、`mcpServers` 上限。
+- 新增 `test/product/profiles.test.mjs`：保存当前档案、`changed` 计算正确、相同内容保留 `updatedAt`、内容哈希、单条 64 KB 上限、`mcpServers` 上限。
 - 新增 `test/product/runs.test.mjs`：运行表写入、30 天清理、启动时把残留行补成 `interrupted`、用量求和、游标分页。
 - 新增 `test/product/chain-guard.test.mjs`：连续 Bot 触发达上限后不受理、发说明、写 `chain_stopped`；用户消息清零。
 - 新增 `test/product/handoff.test.mjs`：四条适用条件逐条反例（Bot 发的、@ 了 Bot 的、不在派活范围的都不接手；@ 了同事的照常判定）；话题里最后发言的 Bot 优先于默认接手人；默认接手人取最新一条 Bot 发的 Pin、人发的 Pin 跳过、没有 Pin 时谁也不接；Pin 读取失败按没有默认接手人处理；本机两个 Bot 同时收到同一条消息时只有一个接手；接手者在别的机器上时本机不接手；规则选中的 Bot 收不到消息时不顺延；连续十条未 @ 消息只多跑一次且正文是最后一条。
 - `test/product/message-delivery.test.mjs` 补三例：`[pass]`、`[Pass]`、` [PASS] ` 都不发文本、表情换成完成。
 - 新增 `test/product/permissions-kinds.test.mjs`：三态生效，`deny` 走 ACP 的拒绝分支；旧 `askKinds` 读盘换算；`PATCH` 旧字段返回 `field_moved`。
-- 迁移测试：v1 成员启动后得到环境与档案 v1，`env.*` 密钥搬走且旧引用删除；中途失败重试幂等；v2 成员补 `avatar:null` 并保留飞书连接。
+- 迁移测试：v1 成员启动后得到环境与当前档案，`env.*` 密钥搬走且旧引用删除；中途失败重试幂等；v2 成员补 `avatar:null`、保留飞书连接、删除 `profileVersion`，档案版本表转成当前档案。
 - 新增 `test/product/admin-chat.test.mjs`：无飞书身份的 Bot 可启动并在 admin 对话；会话键为 `admin:<memberId>`；运行记录 `channel:"admin"`；不调用飞书接口；权限卡片在 admin 中允许与拒绝；刷新后会话历史保留。
 - 新增 `test/product/channel-routing.test.mjs`：admin 与飞书消息按 `chatId` 前缀路由到不同 transport；两个频道可并行；同一 `requestId` 在任一频道回答后另一频道显示已处理。
 
@@ -680,7 +669,7 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 - 新建向导第 1 步只填名字与头像；第 4 步跳过飞书后仍创建并启动 Bot。
 - admin「对话」页可发送消息、看到流式运行状态、回答权限卡片；刷新后历史保留。
 - 活动页四块按 §6.3 渲染；运行详情显示来源频道、事实头与时间线。
-- 档案保存后版本号 +1，历史里出现新条目，回退后版本号再 +1。
+- 档案保存后显示新的更新时间；相同内容再次保存时更新时间保持不变。
 - 环境页改动目录后提示受影响的 Bot；删除被引用的环境报错并列出 Bot。
 - 待处理四类各有一条，批准可在页面完成；完成后飞书卡片显示「已在管理页处理」（真实群里验证）。
 - 刷新任意深链接落在同一页；页面无缺失文案键（`⟦`）、无标签源码、无 `[object Object]`。

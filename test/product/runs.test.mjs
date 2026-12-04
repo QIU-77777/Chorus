@@ -37,12 +37,14 @@ function setup({ start = BASE, memberId = 'alice' } = {}) {
 }
 
 const run = (over = {}) => ({
+  channel: 'feishu',
   sessionKey: 'root:om_1',
   chatId: 'oc_1',
   chatName: '工程群',
   threadRootId: 'om_1',
   trigger: { type: 'bot', name: '小L', appId: 'cli_b' },
-  profileVersion: 7,
+  profileHash: '0123456789ab',
+  profileUpdatedAt: '2026-03-15T00:00:00.000Z',
   model: 'claude-opus-5-5',
   thoughtLevel: 'high',
   ...over,
@@ -58,6 +60,9 @@ test('运行表：开一次运行、写进度、写终态，摘要是固定的�
     assert.equal(started.endedAt, null)
     assert.equal(started.startedAt, new Date(BASE).toISOString())
     assert.equal(started.day, dayOf(BASE))
+    assert.equal(started.channel, 'feishu', '来源频道写入首行')
+    assert.equal(started.profileHash, '0123456789ab', '档案哈希写入首行')
+    assert.equal(started.profileUpdatedAt, '2026-03-15T00:00:00.000Z', '档案更新时间写入首行')
 
     h.tick()
     h.store.update(runId, { steps: 24, tokens: { input: 96000, output: 22000, cacheRead: 10000 } })
@@ -72,8 +77,8 @@ test('运行表：开一次运行、写进度、写终态，摘要是固定的�
 
     // 摘要只给列表、详情与 SSE 用的字段，不带日期文件这类内部字段
     assert.deepEqual(Object.keys(h.store.summary(runId)).sort(), [
-      'chatId', 'chatName', 'delivery', 'endedAt', 'memberId', 'model', 'outcome', 'outcomeDetail',
-      'profileVersion', 'runId', 'sessionKey', 'startedAt', 'steps', 'thoughtLevel', 'threadRootId',
+      'channel', 'chatId', 'chatName', 'delivery', 'endedAt', 'memberId', 'model', 'outcome', 'outcomeDetail',
+      'profileHash', 'profileUpdatedAt', 'runId', 'sessionKey', 'startedAt', 'steps', 'thoughtLevel', 'threadRootId',
       'tokens', 'trigger',
     ])
     assert.equal(h.store.summary(runId).memberId, 'alice')
@@ -86,6 +91,24 @@ test('运行表：开一次运行、写进度、写终态，摘要是固定的�
   } finally {
     h.cleanup()
   }
+})
+
+test('运行表：旧记录保留 profileVersion，新记录不写版本号', () => {
+  const h = setup()
+  try {
+    const file = join(h.dir, `${dayOf(BASE)}.jsonl`)
+    mkdirSync(h.dir, { recursive: true })
+    writeFileSync(file, JSON.stringify({ runId: 'r_legacy', memberId: 'alice', profileVersion: 6, startedAt: new Date(BASE).toISOString(), day: dayOf(BASE) }) + '\n')
+    const again = h.reopen()
+    const legacy = again.summary('r_legacy')
+    assert.equal(legacy.profileVersion, 6)
+    assert.equal(legacy.profileHash, null)
+    const current = again.start(run())
+    assert.equal('profileVersion' in again.get(current), false)
+    assert.equal(again.summary(current).profileHash, '0123456789ab')
+    assert.equal(again.summary(current).profileUpdatedAt, '2026-03-15T00:00:00.000Z')
+    assert.equal('profileVersion' in again.summary(current), false)
+  } finally { h.cleanup() }
 })
 
 test('运行表：重启时把没有终态的行补成 interrupted，已有终态的不动', () => {
@@ -218,6 +241,9 @@ test('运行表：没有生命周期的记录只写一行，确认时间可补�
   const h = setup()
   try {
     const runId = h.store.append({
+      channel: 'admin',
+      profileHash: '0123456789ab',
+      profileUpdatedAt: '2026-03-15T00:00:00.000Z',
       outcome: 'chain_stopped',
       chatId: 'oc_1',
       chatName: '工程群',
@@ -226,6 +252,9 @@ test('运行表：没有生命周期的记录只写一行，确认时间可补�
     })
     const rec = h.store.get(runId)
     assert.equal(rec.outcome, 'chain_stopped')
+    assert.equal(rec.channel, 'admin')
+    assert.equal(rec.profileHash, '0123456789ab')
+    assert.equal(rec.profileUpdatedAt, '2026-03-15T00:00:00.000Z')
     assert.equal(rec.endedAt, rec.startedAt)
     assert.equal(rec.acknowledgedAt, undefined)
 
@@ -307,7 +336,7 @@ async function bridgeEnv(t) {
   return { bridge, runLog, mock, emit, settle, query, emitted }
 }
 
-test('桥接：送达、[PASS]、失败、中止分别写成对应结果，档案版本与触发者一并记下', async (t) => {
+test('桥接：送达、[PASS]、失败、中止分别写成对应结果，模型与触发者一并记下', async (t) => {
   const h = await bridgeEnv(t)
   const cases = [
     ['q1', [['text', { delta: '答复' }], ['done', { stopReason: 'end_turn' }]], 'delivered'],
@@ -329,7 +358,7 @@ test('桥接：送达、[PASS]、失败、中止分别写成对应结果，档�
   assert.deepEqual(passed.delivery, { segments: 0, confirmedAt: null, uncertain: false })
   assert.equal(failed.error, '模型挂了')
   assert.equal(cancelled.outcome, 'cancelled')
-  assert.equal(delivered.profileVersion, 3)
+  assert.equal('profileVersion' in delivered, false, '新运行不写档案版本号')
   assert.equal(delivered.model, 'opus')
   assert.equal(delivered.chatName, '研发群')
   assert.equal(delivered.threadRootId, 'q1')

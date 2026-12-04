@@ -51,15 +51,17 @@ export function triggerOf(msg, label = '') {
 /** 运行摘要：列表、详情与 SSE 载荷共用一组固定字段，不把内部字段（日期文件、去重位）漏出去 */
 export function summaryOf(rec, memberId = null) {
   if (!rec) return null
-  return {
+  const summary = {
     runId: rec.runId,
     memberId: rec.memberId || memberId || null,
+    channel: rec.channel ?? null,
     sessionKey: rec.sessionKey ?? null,
     chatId: rec.chatId ?? null,
     chatName: rec.chatName ?? null,
     threadRootId: rec.threadRootId ?? null,
     trigger: rec.trigger || { type: 'unknown', name: '' },
-    profileVersion: rec.profileVersion ?? null,
+    profileHash: rec.profileHash ?? null,
+    profileUpdatedAt: rec.profileUpdatedAt ?? null,
     model: rec.model ?? null,
     thoughtLevel: rec.thoughtLevel ?? null,
     startedAt: rec.startedAt ?? null,
@@ -70,6 +72,8 @@ export function summaryOf(rec, memberId = null) {
     outcomeDetail: rec.outcomeDetail ?? null,
     delivery: rec.delivery ?? null,
   }
+  if (rec.profileVersion != null) summary.profileVersion = rec.profileVersion
+  return summary
 }
 
 function blankDay() {
@@ -218,6 +222,7 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
       const rec = {
         runId,
         memberId: run.memberId || memberId,
+        channel: run.channel ?? null,
         sessionKey: run.sessionKey ?? null,
         chatId: run.chatId ?? null,
         chatName: run.chatName ?? null,
@@ -225,7 +230,8 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
         // 只给本地用：按 sessionId 找运行详情的事件，不写进 RunSummary
         sessionId: run.sessionId ?? null,
         trigger: run.trigger || { type: 'unknown', name: '' },
-        profileVersion: run.profileVersion ?? null,
+        profileHash: run.profileHash ?? null,
+        profileUpdatedAt: run.profileUpdatedAt ?? null,
         model: run.model ?? null,
         thoughtLevel: run.thoughtLevel ?? null,
         startedAt: iso(at),
@@ -288,13 +294,15 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
       const rec = {
         runId,
         memberId: record.memberId || memberId,
+        channel: record.channel ?? null,
         sessionKey: record.sessionKey ?? null,
         chatId: record.chatId ?? null,
         chatName: record.chatName ?? null,
         threadRootId: record.threadRootId ?? null,
         sessionId: record.sessionId ?? null,
         trigger: record.trigger || { type: 'unknown', name: '' },
-        profileVersion: record.profileVersion ?? null,
+        profileHash: record.profileHash ?? null,
+        profileUpdatedAt: record.profileUpdatedAt ?? null,
         model: record.model ?? null,
         thoughtLevel: record.thoughtLevel ?? null,
         startedAt: record.startedAt || iso(at),

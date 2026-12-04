@@ -162,14 +162,16 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       }
     }
 
-    // 飞书
-    lit('FEISHU_APP_ID', 'feishu', member.feishu.appId)
-    lit('FEISHU_DOMAIN', 'feishu', member.feishu.domain)
-    add('FEISHU_APP_SECRET', 'feishu', true, async () => {
-      const v = await secrets.get(member.feishu.appSecretRef)
-      if (!v) throw secretMissing(member.feishu.appSecretRef)
-      return v
-    })
+    // 飞书：未连接时不注入飞书变量
+    if (member.feishu) {
+      lit('FEISHU_APP_ID', 'feishu', member.feishu.appId)
+      lit('FEISHU_DOMAIN', 'feishu', member.feishu.domain)
+      add('FEISHU_APP_SECRET', 'feishu', true, async () => {
+        const v = await secrets.get(member.feishu.appSecretRef)
+        if (!v) throw secretMissing(member.feishu.appSecretRef)
+        return v
+      })
+    }
 
     // GitHub 四路：GH_TOKEN / 提交署名 / git 凭证助手 / gh 包装脚本
     const g = member.github
@@ -251,7 +253,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
 
   async function prepareSandbox(member) {
     const r = prepareSandboxDirs({ home: layout.memberHome(member.id), platformId, realHome, links: linksFor(member), protectedDir: ocbHome, fs })
-    await writeLarkConfig(member)
+    if (member.feishu) await writeLarkConfig(member)
     installGhShim(member)
     return r
   }

@@ -120,7 +120,7 @@ export function RunPage({ route }) {
     .replace('{chat}', where)
   const rid = m?.agent?.registryId
   const profileLine = [
-    run.profileVersion ? `v${run.profileVersion}` : null,
+    run.profileHash ? `${t.run.profileHash} ${String(run.profileHash).slice(0, 8)}` : null,
     agent?.name || null,
     modelName(rid, run.model),
     run.thoughtLevel ? `${t.profile.thoughtLevel} ${thoughtName(rid, run.thoughtLevel)}` : null,

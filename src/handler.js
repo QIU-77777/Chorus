@@ -30,7 +30,7 @@ export class Bridge {
    * @param {(type:string, data:object) => void} [opts.emit] 推送 SSE 事件的出口
    * @param {() => object|null} [opts.getMember] 现读成员，取档案版本与模型
    */
-  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, emit = null, getMember = null }) {
+  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, emit = null, getMember = null, getProfileMeta = null }) {
     // oc 是历史变量名：现在是 ACP 后端（src/agent/backend.js），
     // 事件形状沿用 RunState 消费的 session.* 一族。
     this.oc = oc
@@ -46,6 +46,7 @@ export class Bridge {
     this.runLog = runs
     this.emitEvent = emit || (() => {})
     this.getMember = getMember || (() => null)
+    this.getProfileMeta = getProfileMeta || (() => ({ hash: null, updatedAt: null }))
     /**
      * 待批准登记（规格 §10.5）：requestId → 记录。只在本进程内有效——
      * 守护进程重启后挂起的授权申请随智能体进程一起消失，登记项自然清空，不落盘。
@@ -683,6 +684,8 @@ export class Bridge {
           // 保存入队时的事实：出队时按原消息的视角渲染，不按那时的群名
           facts: msg.facts,
           isGroup: msg.isGroup,
+          channel: this.channelOf(msg),
+          workspace: this.channelOf(msg),
           chatId: ctx.chatId,
           replyTo: ctx.replyTo,
         }
@@ -742,7 +745,7 @@ export class Bridge {
         session = await this.createAndBind(ctx, directory)
       } catch (err) {
         // 会话没建起来也是一次运行：失败原因要在运行记录里查得到
-        this.runLog?.append({
+        const failedRunId = this.runLog?.append({
           memberId: this.memberId(),
           sessionKey: ctx.key,
           chatId: ctx.chatId,
@@ -753,6 +756,7 @@ export class Bridge {
           outcomeDetail: '会话创建失败',
           error: err.message,
         })
+        if (failedRunId) this.runLog.update(failedRunId, { channel: this.channelOf(msg) })
         this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
@@ -835,24 +839,34 @@ export class Bridge {
     return this.t.taskIdentity?.()?.memberId || null
   }
 
+  channelOf(msg) {
+    if (msg?.workspace === 'admin' || msg?.channel === 'admin' || String(msg?.chatId).startsWith('admin:')) return 'admin'
+    return msg?.channel || msg?.workspace || this.t.workspace || 'admin'
+  }
+
   /** 开一次运行：先落一行记录，再推 run.started */
   _startRunRecord(run, { msg, ctx, sessionId, chatName }) {
+    run.channel = this.channelOf(msg)
     if (!this.runLog) return
     const member = this.getMember?.() || {}
+    const profile = this.cfg.getProfile?.() || (member.agent ? { agent: member.agent } : {})
+    const profileMeta = this.getProfileMeta()
     const runId = this.runLog.start({
       memberId: this.memberId(),
+      channel: run.channel,
       sessionId,
       sessionKey: ctx.key,
       chatId: ctx.chatId,
       chatName: chatName || null,
       threadRootId: ctx.replyTo || null,
       trigger: triggerOf(msg, this.senderLabel(msg.sender)),
-      profileVersion: member.profileVersion ?? null,
-      model: member.agent?.model ?? null,
-      thoughtLevel: member.agent?.thoughtLevel ?? null,
+      profileHash: profileMeta.hash,
+      profileUpdatedAt: profileMeta.updatedAt,
+      model: profile.agent?.model ?? null,
+      thoughtLevel: profile.agent?.thoughtLevel ?? null,
     })
     run.runId = runId
-    this.emitEvent('run.started', { id: this.memberId(), run: this.runLog.summary(runId) })
+    this.emitEvent('run.started', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(runId) })
   }
 
   /**
@@ -865,7 +879,7 @@ export class Bridge {
     if (now - (run.progressAt || 0) < 1000) return
     run.progressAt = now
     const rec = this.runLog.update(run.runId, this._runPatch(run))
-    if (rec) this.emitEvent('run.updated', { id: this.memberId(), run: this.runLog.summary(run.runId) })
+    if (rec) this.emitEvent('run.updated', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(run.runId) })
   }
 
   /** 运行记录里的进度字段：步数、token（只留用量需要的三项）、实际使用的模型 */
@@ -889,7 +903,7 @@ export class Bridge {
     if (forced) {
       this.runLog.update(run.runId, this._runPatch(run))
       this.runLog.end(run.runId, forced)
-      this.emitEvent('run.ended', { id: this.memberId(), run: this.runLog.summary(run.runId) })
+      this.emitEvent('run.ended', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(run.runId) })
       return
     }
     const st = run.state
@@ -917,7 +931,7 @@ export class Bridge {
       delivery: run.task ? { segments: pieces.length, confirmedAt, uncertain } : null,
     })
     this._dropApprovalsOfSession(st.sessionId)
-    this.emitEvent('run.ended', { id: this.memberId(), run: this.runLog.summary(run.runId) })
+    this.emitEvent('run.ended', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(run.runId) })
     if (outcome === 'uncertain') this._notifyInbox()
   }
 

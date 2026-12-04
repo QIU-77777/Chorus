@@ -2,7 +2,7 @@
  * 管理页端到端冒烟（Playwright + 真实守护进程静态托管）。
  *
  * 真实后端部分：令牌登录、空状态欢迎页，以及创建 Bot（档案 + 新环境）后的左栏、Bot 页与待处理。
- * 模拟层部分（?mock=1 / ?mock=busy / ?mock=empty）：左栏与列表、活动、运行详情、档案版本、
+ * 模拟层部分（?mock=1 / ?mock=busy / ?mock=chat / ?mock=empty）：左栏与列表、活动、本地对话、运行详情、当前档案、
  * 环境、协作、账号、待处理、向导五步、设置、深链接与深色模式。
  * 截图写入 docs/product/screenshots/。
  */
@@ -94,11 +94,10 @@ test('真实后端：创建 Bot 后左栏与 Bot 页按新形态显示，启动�
   await page.goto(h.daemon.loginUrl())
   await page.waitForURL(/#\/welcome/)
 
-  const staged = await h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 's3cret' })
-  assert.equal(staged.status, 200, staged.text)
   const created = await h.api('POST', '/api/members', {
     name: 'Echo',
-    feishu: { appId: 'cli_e2e', appSecretRef: staged.json.ref },
+    avatar: { preset: 'cat-blue', background: '#DCEBFF' },
+    feishu: null,
     environment: { name: 'E2E 环境', dirs: [{ path: h.mkdir('work'), primary: true }] },
     profile: { agent: { registryId: 'claude-acp', model: null, thoughtLevel: null, role: '冒烟', instructions: '' }, permissions: { kinds: {} }, mcpServers: [] },
     start: false,
@@ -118,7 +117,7 @@ test('真实后端：创建 Bot 后左栏与 Bot 页按新形态显示，启动�
   await page.waitForFunction(() => /需配置|出错|需登录/.test(document.querySelector('.bot-head .pill')?.textContent || ''))
   await shot(page, '03-real-bot')
   // 各标签页在真实后端上都能加载
-  for (const tab of ['profile', 'environment', 'collaborate', 'account', 'activity']) {
+  for (const tab of ['profile', 'environment', 'collaborate', 'account', 'activity', 'chat']) {
     await page.locator(`nav.tabs a[data-tab="${tab}"]`).click()
     await page.waitForFunction(() => !document.querySelector('#view .state-loading'))
   }
@@ -181,38 +180,24 @@ test('模拟层：欢迎页三态分组、登录、未安装的安装指引', sk
   await page.ctx.close()
 })
 
-test('模拟层：新建向导五步——身份、大脑、环境、GitHub、确认', skip, async () => {
+test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接、确认', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('empty'))
   await page.waitForURL(/#\/welcome/)
   await page.locator('.agent-card', { hasText: 'Claude Code' }).getByRole('button', { name: '添加' }).click()
   await page.waitForURL(/#\/new\?agent=claude-acp/)
 
-  // 第一步：扫码创建飞书应用 → 权限补配 → 就绪
-  await page.getByTestId('feishu-scan').waitFor()
-  try {
-    await page.locator('.qr svg').waitFor({ timeout: 30_000 })
-  } catch (err) {
-    const dump = await page.evaluate(() => ({
-      qr: document.querySelector('.qr')?.outerHTML || null,
-      pane: document.querySelector('[data-pane="feishu"]')?.innerText?.slice(0, 800) || null,
-    }))
-    throw new Error(`二维码没有出现：${JSON.stringify(dump)}；原始错误 ${err.message}`)
-  }
-  await shot(page, '11-wizard-feishu-scan')
-  await page.getByTestId('feishu-permissions').waitFor()
-  await shot(page, '12-wizard-feishu-permissions')
-  await page.getByRole('button', { name: '重新检测' }).click()
-  await page.getByTestId('feishu-ready').waitFor()
-  await shot(page, '13-wizard-feishu-ready')
+  // 第一步：名称与预设头像
+  await page.getByTestId('wizard-name').fill('Echo')
+  await page.getByTestId('avatar-fox-orange').click()
+  await shot(page, '10-wizard-identity')
   await page.getByTestId('wizard-next').click()
 
-  // 第二步：本地智能体、模型、思考强度、角色与分工
+  // 第二步：本地智能体、模型、思考强度、角色与要求
   await page.locator('#as-model').waitFor()
   assert.equal(await page.locator('.stepper li[data-step="brain"]').count(), 1)
   await page.getByTestId('wizard-role').fill('前端审查员')
   await page.getByTestId('wizard-instructions').fill('只评审前端改动，指出问题但不动手改代码。')
-  // 智能体上报了 thought_level，才出现思考强度下拉
   await page.getByTestId('wizard-thought').waitFor()
   await page.getByTestId('wizard-thought').selectOption('high')
   await shot(page, '14-wizard-brain')
@@ -241,8 +226,21 @@ test('模拟层：新建向导五步——身份、大脑、环境、GitHub、�
   await shot(page, '16-wizard-environment')
   await page.getByTestId('wizard-next').click()
 
-  // 第四步：GitHub App 一键创建
-  await page.getByRole('heading', { name: 'GitHub' }).first().waitFor()
+  // 第四步：飞书与 GitHub 都可以配置，也都可以跳过
+  await page.getByTestId('feishu-start').click()
+  try {
+    await page.locator('.qr svg').waitFor({ timeout: 30_000 })
+  } catch (err) {
+    const dump = await page.evaluate(() => ({ qr: document.querySelector('.qr')?.outerHTML || null, pane: document.querySelector('[data-pane="connections"]')?.innerText?.slice(0, 800) || null }))
+    throw new Error(`二维码没有出现：${JSON.stringify(dump)}；原始错误 ${err.message}`)
+  }
+  await shot(page, '11-wizard-feishu-scan')
+  await page.getByTestId('feishu-permissions').waitFor()
+  await shot(page, '12-wizard-feishu-permissions')
+  await page.getByRole('button', { name: '重新检测' }).click()
+  await page.getByTestId('feishu-ready').waitFor()
+  await shot(page, '13-wizard-feishu-ready')
+
   await page.getByRole('button', { name: /一键创建 GitHub App/ }).click()
   await page.locator('#gh-name').fill('echo-bot')
   await page.getByRole('button', { name: '创建', exact: true }).click()
@@ -252,27 +250,67 @@ test('模拟层：新建向导五步——身份、大脑、环境、GitHub、�
   await page.getByTestId('github-ready').waitFor()
   await page.getByTestId('wizard-next').click()
 
-  // 第五步：名称、摘要、创建
-  assert.equal(await page.inputValue('#wz-name'), '新 Bot')
+  // 第五步：摘要与创建
+  assert.match(await page.getByTestId('wizard-create').innerText(), /创建并启动/)
   await shot(page, '18-wizard-confirm')
-  await page.fill('#wz-name', 'Echo')
   await page.getByTestId('wizard-create').click()
   await page.waitForURL(/#\/m\/echo\/?$/)
   await page.locator('.bot-head h1', { hasText: 'Echo' }).waitFor()
   await page.getByTestId('activity-status').waitFor()
-  // 摘要里的环境、思考强度进入创建载荷
   const made = await page.evaluate(() => window.__ocbMock.members.get('echo'))
-  assert.ok(made.environmentId, '新建环境应当与 Bot 一起创建并引用')
-  assert.equal(await page.evaluate(() => window.__ocbMock.profiles.get('echo').versions.get(1).profile.agent.role), '前端审查员')
+  assert.deepEqual(made.avatar, { preset: 'fox-orange', background: '#FFE3CC' })
+  assert.equal(made.feishu.appId, 'cli_new123')
+  assert.equal(made.channels.feishu, true)
+  assert.equal(await page.evaluate(() => window.__ocbMock.profiles.get('echo').profile.agent.role), '前端审查员')
   await shot(page, '19-after-create')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：跳过飞书与 GitHub 创建 Bot，本地对话可用', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/new?agent=claude-acp'))
+  await page.getByTestId('wizard-name').fill('Local')
+  await page.getByTestId('avatar-cat-blue').click()
+  await page.getByTestId('wizard-next').click()
+  await page.locator('#as-model').waitFor()
+  await page.getByTestId('wizard-next').click()
+  await page.getByTestId('wizard-env').selectOption('pay')
+  await page.getByTestId('wizard-next').click()
+  await page.getByTestId('skip-feishu').click()
+  await page.getByTestId('skip-github').click()
+  await page.getByTestId('wizard-next').click()
+  await page.getByTestId('wizard-create').click()
+  await page.waitForURL(/#\/m\/local\/?$/)
+  await page.locator('.bot-head h1', { hasText: 'Local' }).waitFor()
+  const made = await page.evaluate(() => window.__ocbMock.members.get('local'))
+  assert.equal(made.feishu, null)
+  assert.deepEqual(made.channels, { admin: true, feishu: false })
+  assert.equal(made.enabled, true)
+  await page.locator('nav.tabs a[data-tab="chat"]').click()
+  await page.getByTestId('chat-input').waitFor()
+  await page.getByTestId('chat-input').fill('你好')
+  await page.getByTestId('chat-send').click()
+  await page.getByTestId('chat-messages').getByText('你好', { exact: true }).waitFor()
+  await page.getByTestId('chat-messages').getByText('收到：你好', { exact: true }).waitFor()
+  await page.locator('nav.tabs a[data-tab="collaborate"]').click()
+  await page.getByTestId('collaborate-connection').getByText('这个 Bot 还没有连接飞书').waitFor()
+  await page.locator('nav.tabs a[data-tab="account"]').click()
+  await page.getByTestId('feishu-connection-off').waitFor()
   await assertClean(page)
   await page.ctx.close()
 })
 
 test('模拟层：向导的已有应用入口与验证失败', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('empty', '#/new?agent=claude-acp'))
-  await page.getByTestId('feishu-scan').waitFor()
+  await page.goto(mockUrl('1', '#/new?agent=claude-acp'))
+  await page.getByTestId('wizard-name').fill('Existing')
+  await page.getByTestId('wizard-next').click()
+  await page.locator('#as-model').waitFor()
+  await page.getByTestId('wizard-next').click()
+  await page.getByTestId('wizard-env').selectOption('pay')
+  await page.getByTestId('wizard-next').click()
+  await page.getByTestId('feishu-start').click()
   await page.locator('#feishu-existing summary').click()
   await page.fill('#fx-appid', 'cli_bad')
   await page.fill('#fx-secret', 'x')
@@ -342,58 +380,51 @@ test('模拟层：会话详情与「在飞书里打开这个话题」', skip, as
   await page.ctx.close()
 })
 
-test('模拟层：档案——保存后版本 +1、历史出现新条目、回退再 +1', skip, async () => {
+test('模拟层：档案——只显示当前保存状态与更新时间，保存后内容更新', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/m/atlas/profile'))
-  await page.getByTestId('profile-version').waitFor()
-  assert.equal(await page.getByTestId('profile-version').inputValue(), 'current')
-  assert.match(await page.getByTestId('profile-version').locator('option').first().innerText(), /v1/)
+  await page.getByTestId('profile-save-state').waitFor()
+  assert.equal(await page.getByTestId('profile-state').innerText(), '已保存')
+  assert.ok(await page.getByTestId('profile-updated-at').innerText())
+  for (const id of ['profile-version', 'profile-history', 'profile-compare', 'profile-rollback']) {
+    assert.equal(await page.getByTestId(id).count(), 0, `${id} 不应存在`)
+  }
 
-  // 职责与权限都在档案里：改模型、把 execute 改成拒绝，保存生成新版本
+  const before = await page.evaluate(() => window.__ocbMock.profiles.get('atlas').updatedAt)
   await page.getByTestId('profile-model').selectOption('claude-sonnet-5')
   await page.getByTestId('persona-role').fill('审查组长')
   await page.getByTestId('perm-deny-execute').click()
+  assert.equal(await page.getByTestId('profile-state').innerText(), '有未保存的改动')
   await page.getByTestId('profile-save').click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="profile-version"] option')?.textContent.includes('v2'))
-  const v2 = await page.evaluate(() => {
-    const p = window.__ocbMock.profiles.get('atlas')
-    return p.versions.get(p.current).profile
-  })
-  assert.equal(v2.agent.model, 'claude-sonnet-5')
-  assert.equal(v2.agent.role, '审查组长')
-  assert.equal(v2.permissions.kinds.execute, 'deny')
-  await shot(page, '23-bot-profile')
+  await page.waitForFunction(() => document.querySelector('[data-testid="profile-state"]')?.textContent === '已保存')
+  const saved = await page.evaluate(() => window.__ocbMock.profiles.get('atlas').profile)
+  assert.equal(saved.agent.model, 'claude-sonnet-5')
+  assert.equal(saved.agent.role, '审查组长')
+  assert.equal(saved.permissions.kinds.execute, 'deny')
+  assert.notEqual(await page.evaluate(() => window.__ocbMock.profiles.get('atlas').updatedAt), before)
+  assert.equal(await page.evaluate(() => 'profileVersion' in window.__ocbMock.members.get('atlas')), false)
+  await shot(page, '24-bot-profile')
 
-  // 历史：每个版本一行，带改了哪些字段
-  await page.getByTestId('profile-history').click()
-  await page.locator('dialog [data-testid="version-row"]').first().waitFor()
-  assert.equal(await page.locator('dialog [data-testid="version-row"]').count(), 2)
-  assert.match(await page.locator('dialog [data-testid="version-row"]').first().innerText(), /v2/)
-  await shot(page, '24-profile-history')
-  await page.locator('dialog .dlg-actions').getByRole('button', { name: '关闭' }).click()
-
-  // 回退：以 v1 的内容生成 v3
-  await page.getByTestId('profile-version').selectOption('1')
-  await page.getByTestId('profile-rollback').click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="profile-version"] option')?.textContent.includes('v3'))
-  const v3 = await page.evaluate(() => {
-    const p = window.__ocbMock.profiles.get('atlas')
-    return p.versions.get(p.current).profile
-  })
-  assert.equal(v3.agent.model, 'claude-opus-5-5')
-  assert.equal(await page.getByTestId('profile-version').inputValue(), 'current')
-
-  // 比较：任选两版，逐字段列出差异
-  await page.getByTestId('profile-compare').click()
-  await page.locator('dialog [data-testid="profile-diff"]').waitFor()
-  assert.match(await page.locator('dialog [data-testid="profile-diff"]').innerText(), /模型|角色|权限策略/)
-  await shot(page, '25-profile-compare')
-  await page.locator('dialog .dlg-actions').getByRole('button', { name: '关闭' }).click()
-
-  // MCP 服务器：一行一个，可以删
   assert.equal(await page.getByTestId('mcp-row').count(), 2)
   await page.getByTestId('mcp-row').first().getByRole('button', { name: '移除' }).click()
   await page.getByTestId('mcp-add').waitFor()
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：本地对话显示历史、接收实时消息并处理权限卡片', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('chat', '#/m/echo/chat'))
+  await page.getByTestId('chat-messages').getByText('请检查这个项目的测试覆盖。').waitFor()
+  await page.getByTestId('admin-card').getByText('要执行 npm test -- --coverage').waitFor()
+  assert.equal(await page.evaluate(() => window.__ocbMock.members.get('echo').feishu), null)
+  await shot(page, '23-bot-chat')
+  await page.getByTestId('card-deny').click()
+  await page.getByTestId('admin-card').getByText('已提交').waitFor()
+  await page.getByTestId('chat-input').fill('继续检查')
+  await page.getByTestId('chat-send').click()
+  await page.getByTestId('chat-messages').getByText('继续检查', { exact: true }).waitFor()
+  await page.getByTestId('chat-messages').getByText('收到：继续检查', { exact: true }).waitFor()
   await assertClean(page)
   await page.ctx.close()
 })
@@ -571,7 +602,7 @@ test('模拟层：旧深链接换成新标签页，刷新后落在同一页', sk
   // 刷新深链接仍在同一页
   await page.goto(mockUrl('busy', '#/m/atlas/profile'))
   await page.reload()
-  await page.getByTestId('profile-version').waitFor()
+  await page.getByTestId('profile-save-state').waitFor()
   await page.goto(mockUrl('busy', '#/envs/pay'))
   await page.reload()
   await page.getByTestId('env-name').waitFor()
@@ -628,7 +659,7 @@ test('深色模式跟随系统', skip, async () => {
   assert.notEqual(bg, 'rgb(246, 247, 249)')
   await shot(page, '50-bot-list-dark')
   await page.goto(mockUrl('empty', '#/new?agent=claude-acp'))
-  await page.getByTestId('feishu-scan').waitFor()
+  await page.getByTestId('wizard-name').waitFor()
   await shot(page, '51-wizard-dark')
   await page.ctx.close()
 })

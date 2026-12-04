@@ -4,6 +4,7 @@
  *
  * 打开 /?mock=1（有 Bot）或 /?mock=empty（空白）启用；另有：
  *   ?mock=busy   一个在跑的任务（带 run.updated 推送）、一条待批准、一条送达不明、一次被接力上限拦下
+ *   ?mock=chat   一个没有飞书连接的 Bot、本地对话历史与一条权限卡片
  *   &legacy=1    一个还没有选择本地智能体的 Bot
  *   &delay=毫秒  向导、登录等流程的推进速度
  *   &latency=毫秒  每个请求的模拟延迟
@@ -17,6 +18,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const delay = Number(params.get('delay')) || 1200
   const latency = Number(params.get('latency') ?? 40)
   const busy = scenario === 'busy'
+  const chat = scenario === 'chat'
   const empty = scenario === 'empty'
   const subs = new Set()
   const emit = (type, data) => {
@@ -66,6 +68,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const profiles = new Map()
   const runs = new Map()
   const approvals = []
+  const adminMessages = new Map()
+  const adminCards = new Map()
   const acked = new Set()
   const environments = new Map()
 
@@ -95,6 +99,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
 
   function addMember(m, { state = 'stopped', error = null, profile = null } = {}) {
     const full = {
+      schemaVersion: 3,
       createdAt: iso(-86400e3 * 3),
       updatedAt: iso(-3600e3),
       enabled: state === 'running',
@@ -102,30 +107,31 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       ...m,
     }
     members.set(full.id, full)
-    statuses.set(full.id, { id: full.id, state, since: iso(-1800e3), error, feishu: state === 'running' ? { connected: true, state: 'connected', error: null } : null })
+    statuses.set(full.id, { id: full.id, state, since: iso(-1800e3), error, feishu: state === 'running' && full.feishu ? { connected: true, state: 'connected', error: null } : null })
     const p = baseProfile(profile || {})
     if (!profile?.agent?.registryId) p.agent.registryId = full.agent?.registryId || 'claude-acp'
     if (profile?.agent?.role == null) p.agent.role = full.agent?.role || ''
     // MemberView 的便捷字段 agent 跟着档案走
     full.agent = { registryId: p.agent.registryId, model: p.agent.model ?? null, role: p.agent.role || '' }
-    newProfileVersion(full.id, p, [])
+    full.avatar = full.avatar || null
+    full.channels = { admin: true, feishu: !!full.feishu?.appId }
+    profiles.set(full.id, { profile: clone(p), updatedAt: iso(), current: 1, versions: new Map([[1, { version: 1, profile: clone(p) }]]) })
+    adminMessages.set(full.id, [])
+    adminCards.set(full.id, [])
     return full
   }
 
-  // 档案版本：只增不改；回退生成新版本
-  function newProfileVersion(memberId, profile, changed) {
-    const p = profiles.get(memberId) || { current: 0, versions: new Map() }
-    const version = p.current + 1
-    p.versions.set(version, { version, createdAt: iso(), changed, profile: clone(profile) })
-    p.current = version
-    profiles.set(memberId, p)
-    const m = members.get(memberId)
-    if (m) m.profileVersion = version
-    return version
-  }
-  const currentProfile = (id) => {
-    const p = profiles.get(id)
-    return p ? clone(p.versions.get(p.current).profile) : null
+  const setProfile = (memberId, profile) => {
+    const updatedAt = iso()
+    const entry = profiles.get(memberId) || { current: 1, versions: new Map() }
+    entry.profile = clone(profile)
+    entry.updatedAt = updatedAt
+    entry.current = 1
+    entry.versions = new Map([[1, { version: 1, profile: clone(profile) }]])
+    profiles.set(memberId, entry)
+    const member = members.get(memberId)
+    if (member) member.agent = { registryId: profile.agent.registryId, model: profile.agent.model ?? null, role: profile.agent.role || '' }
+    return { updatedAt }
   }
   /** 相对上一版的字段路径；只比较档案里登记过的几处 */
   function profileChanges(before, after) {
@@ -153,7 +159,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: spec.chatName || null,
       threadRootId: spec.threadRootId || null,
       trigger: spec.trigger,
-      profileVersion: spec.profileVersion || 1,
+      channel: spec.channel || 'feishu',
+      profileHash: spec.profileHash || 'profile-current',
+      profileUpdatedAt: spec.profileUpdatedAt || profiles.get(spec.memberId)?.updatedAt || iso(),
       model: spec.model || null,
       thoughtLevel: spec.thoughtLevel || null,
       startedAt: spec.startedAt,
@@ -177,15 +185,16 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     if (!m) return null
     const env = m.environmentId ? environments.get(m.environmentId) : null
     const last = lastRunOf(id)
-    const p = profiles.get(id)
-    const profile = p ? p.versions.get(p.current).profile : null
+    const entry = profiles.get(id)
+    const profile = entry?.profile || null
     return {
       id: m.id,
       name: m.name,
+      avatar: clone(m.avatar || null),
+      channels: { admin: true, feishu: !!m.feishu?.appId },
       createdAt: m.createdAt,
       updatedAt: m.updatedAt,
       enabled: !!m.enabled,
-      profileVersion: p?.current || 1,
       environmentId: m.environmentId || null,
       environmentName: env?.name || null,
       feishu: clone(m.feishu),
@@ -222,6 +231,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       {
         id: 'atlas',
         name: '小K',
+        avatar: { preset: 'cat-blue', background: '#DCEBFF' },
         environmentId: 'pay',
         feishu: feishuOf('atlas', '小K', { access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] } }),
         github: { mode: 'app', gitName: 'atlas', gitEmail: null, app: { appId: '98123', slug: 'atlas-bot', botLogin: 'atlas-bot[bot]', installationId: '5512', privateKeyRef: 'secret://atlas/github.privateKey', clientSecretRef: null, webhookSecretRef: null }, pat: null },
@@ -244,6 +254,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       {
         id: 'nova',
         name: '小L',
+        avatar: { preset: 'fox-orange', background: '#FFE3CC' },
         environmentId: 'pay',
         feishu: feishuOf('nova', '小L'),
         github: { mode: 'pat', gitName: null, gitEmail: null, app: null, pat: { tokenRef: 'secret://nova/github.pat', login: 'demo-user' } },
@@ -255,6 +266,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       {
         id: 'pixel',
         name: '小P',
+        avatar: { preset: 'panda-green', background: '#DDF3E4' },
         environmentId: 'design',
         feishu: feishuOf('pixel', '小P'),
         github: GH_OFF,
@@ -275,6 +287,41 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       },
       { state: 'stopped', profile: { agent: { registryId: 'unmapped', model: null, role: '' } } },
     )
+  }
+
+  if (chat) {
+    addMember(
+      {
+        id: 'echo',
+        name: '小E',
+        avatar: { preset: 'rabbit-purple', background: '#EDE3FF' },
+        environmentId: 'pay',
+        feishu: null,
+        github: GH_OFF,
+        agent: { registryId: 'claude-acp', role: '本地助手' },
+      },
+      { state: 'running', profile: { agent: { registryId: 'claude-acp', model: 'claude-opus-5-5', thoughtLevel: 'high', role: '本地助手', instructions: '在管理页里帮助我完成本地工作。' } } },
+    )
+    adminMessages.set('echo', [
+      { id: 'admin_msg_1', memberId: 'echo', chatId: 'admin:echo', role: 'user', text: '请检查这个项目的测试覆盖。', at: iso(-120e3) },
+      { id: 'admin_msg_2', memberId: 'echo', chatId: 'admin:echo', role: 'assistant', text: '我会先运行测试，再整理未覆盖的分支。', at: iso(-110e3) },
+    ])
+    adminCards.set('echo', [
+      {
+        id: 'admin_card_1',
+        memberId: 'echo',
+        chatId: 'admin:echo',
+        type: 'permission',
+        requestId: 'apr_admin_1',
+        title: '要执行 npm test -- --coverage',
+        command: 'npm test -- --coverage',
+        detail: '这个命令会运行测试并生成覆盖率报告。',
+        at: iso(-100e3),
+        status: 'pending',
+        actions: [{ action: 'allow', label: '允许一次' }, { action: 'deny', label: '拒绝' }],
+      },
+    ])
+    approvals.push({ requestId: 'apr_admin_1', memberId: 'echo', chatId: 'admin:echo', chatName: '管理页', threadTitle: null, tool: 'npm test -- --coverage', toolKind: 'execute', at: iso(-100e3), handled: false })
   }
 
   // 运行记录：busy 场景有一个在跑的任务、一条待批准、一条送达不明、一次被接力上限拦下；
@@ -301,7 +348,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: '工程群',
       threadRootId: 'om_pay',
       trigger: { type: 'user', name: '陈琳', openId: 'ou_lin', appId: null },
-      profileVersion: 1,
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-192e3),
@@ -321,7 +367,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: '工程群',
       threadRootId: 'om_style',
       trigger: { type: 'user', name: '陈琳', openId: 'ou_lin', appId: null },
-      profileVersion: 1,
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-2 * 3600e3),
@@ -341,7 +386,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: '发布协调',
       threadRootId: 'om_release',
       trigger: { type: 'bot', name: '小K', openId: 'ou_bot_atlas', appId: 'cli_atlas' },
-      profileVersion: 1,
       model: 'gpt-5',
       startedAt: iso(-4 * 3600e3),
       endedAt: iso(-4 * 3600e3 + 1200),
@@ -359,7 +403,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: '工程群',
       threadRootId: 'om_pay',
       trigger: { type: 'bot', name: '小L', openId: 'ou_bot_nova', appId: 'cli_nova' },
-      profileVersion: 1,
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-26 * 3600e3),
@@ -377,7 +420,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatId: 'oc_3',
       chatName: '产品评审',
       trigger: { type: 'user', name: '张工', openId: 'ou_zhang', appId: null },
-      profileVersion: 1,
       startedAt: iso(-24 * 3600e3),
       endedAt: iso(-24 * 3600e3 + 8000),
       steps: 2,
@@ -395,7 +437,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: '工程群',
       threadRootId: 'om_style',
       trigger: { type: 'user', name: '陈琳', openId: 'ou_lin', appId: null },
-      profileVersion: 1,
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-26 * 3600e3),
@@ -414,7 +455,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: '工程群',
       threadRootId: 'om_style',
       trigger: { type: 'user', name: '张工', openId: 'ou_zhang', appId: null },
-      profileVersion: 1,
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-25 * 3600e3),
@@ -432,7 +472,6 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatId: 'oc_1',
       chatName: '工程群',
       trigger: { type: 'user', name: '张工', openId: 'ou_zhang', appId: null },
-      profileVersion: 1,
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-24 * 3600e3),
@@ -690,7 +729,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const a = agents.find((x) => x.registryId === m.agent.registryId)
       if (m.agent.registryId === 'unmapped') Object.assign(st, { state: 'error', since: iso(), error: { code: 'agent_unmapped', message: '这个 Bot 还没有选择本地智能体' }, feishu: null })
       else if (a && a.state === 'needs_login') Object.assign(st, { state: 'error', since: iso(), error: { code: 'auth_required', message: '本地智能体尚未登录，请先完成登录' }, feishu: null })
-      else Object.assign(st, { state: 'running', since: iso(), error: null, feishu: { connected: true, state: 'connected', error: null } })
+      else Object.assign(st, { state: 'running', since: iso(), error: null, feishu: m.feishu ? { connected: true, state: 'connected', error: null } : null })
       emit('member.status', { id, status: st })
       pushInbox()
     }, delay * 0.6)
@@ -855,16 +894,17 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         environmentId = eid
       }
       const profile = body.profile || baseProfile()
-      const f = body.feishu || {}
+      const f = body.feishu
       addMember(
         {
           id,
           name,
+          avatar: body.avatar || null,
           environmentId,
-          feishu: { appId: f.appId, domain: f.domain || 'feishu', appSecretRef: f.appSecretRef || `secret://${id}/feishu.appSecret`, botOpenId: f.botOpenId || null, botName: f.botName || null, ownerOpenId: f.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [], maxChain: 5 }, ...f },
+          feishu: f ? { appId: f.appId, domain: f.domain || 'feishu', appSecretRef: f.appSecretRef || `secret://${id}/feishu.appSecret`, botOpenId: f.botOpenId || null, botName: f.botName || null, ownerOpenId: f.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [], maxChain: 5 }, ...f } : null,
           github: body.github || GH_OFF,
           env: (body.env || []).map((x) => ({ key: x.key })),
-          agent: { registryId: (body.profile?.agent?.registryId) || f.registryId || 'claude-acp' },
+          agent: { registryId: body.profile?.agent?.registryId || f?.registryId || 'claude-acp' },
         },
         { state: 'stopped', profile },
       )
@@ -894,55 +934,75 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         }
         if (body.environmentId != null && !environments.has(body.environmentId)) return err(400, 'invalid_member', '环境不存在', { field: 'environmentId' })
         members.set(id, { ...merge(cur, body), id, updatedAt: iso() })
+        const updated = members.get(id)
+        if (body.feishu === null) updated.feishu = null
+        updated.avatar = body.avatar === undefined ? updated.avatar || null : body.avatar
+        updated.channels = { admin: true, feishu: !!updated.feishu?.appId }
         emit('member.updated', { id })
-        const hot = Object.keys(body).every((k) => k === 'name' || k === 'enabled' || (k === 'feishu' && Object.keys(body.feishu).every((x) => ['access', 'bots'].includes(x))) || k === 'github')
+        const hot = Object.keys(body).every((key) => key === 'name' || key === 'avatar' || key === 'enabled' || (key === 'feishu' && body.feishu && Object.keys(body.feishu).every((item) => ['access', 'bots'].includes(item))) || key === 'github')
         pushInbox()
         return ok({ ...view(id), restartRequired: !hot && statuses.get(id).state === 'running' })
       }
       return ok(view(id))
     }
 
-    // 档案
-    if ((m = path.match(/^\/api\/members\/([^/]+)\/profile(?:\/(versions|rollback)\/(\d+))?$/))) {
+    // 当前档案
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/profile$/))) {
       const id = decodeURIComponent(m[1])
       if (!members.has(id)) return err(404, 'member_not_found', 'Bot 不存在')
-      const p = profiles.get(id)
-      if (!m[2]) {
-        if (method === 'GET') {
-          return ok({
-            current: p.current,
-            profile: clone(p.versions.get(p.current).profile),
-            versions: [...p.versions.values()].map((v) => ({ version: v.version, createdAt: v.createdAt, changed: v.changed })).sort((a, b) => b.version - a.version),
-          })
-        }
-        if (method === 'PUT') {
-          const profile = body?.profile
-          if (!profile?.agent) return err(400, 'invalid_member', '档案缺少 agent', { field: 'profile.agent' })
-          if (JSON.stringify(profile).length > 64 * 1024) return err(400, 'invalid_member', '档案超过 64 KB', { field: 'profile' })
-          if ((profile.mcpServers || []).length > 12) return err(400, 'invalid_member', 'MCP 服务器最多 12 个', { field: 'mcpServers' })
-          const before = clone(p.versions.get(p.current).profile)
-          const changed = profileChanges(before, profile)
-          if (!changed.length) return ok({ version: p.current, changed: [], restartRequired: false })
-          const version = newProfileVersion(id, profile, changed)
-          // 便捷字段同步，列表里显示的角色与模型不等下一次 GET
-          const mem = members.get(id)
-          mem.agent = { registryId: profile.agent.registryId, model: profile.agent.model ?? null, role: profile.agent.role || '' }
-          emit('member.updated', { id })
-          const restart = changed.some((c) => c === 'agent.registryId' || c === 'mcpServers') && statuses.get(id).state === 'running'
-          return ok({ version, changed, restartRequired: restart })
-        }
+      const entry = profiles.get(id)
+      if (method === 'GET') return ok({ profile: clone(entry.profile), updatedAt: entry.updatedAt })
+      if (method === 'PUT') {
+        const profile = body?.profile
+        if (!profile?.agent) return err(400, 'invalid_member', '档案缺少 agent', { field: 'profile.agent' })
+        if (JSON.stringify(profile).length > 64 * 1024) return err(400, 'invalid_member', '档案超过 64 KB', { field: 'profile' })
+        if ((profile.mcpServers || []).length > 12) return err(400, 'invalid_member', 'MCP 服务器最多 12 个', { field: 'mcpServers' })
+        const changed = profileChanges(entry.profile, profile)
+        const { updatedAt } = setProfile(id, profile)
+        emit('member.updated', { id })
+        const restart = changed.includes('agent.registryId') && statuses.get(id).state === 'running'
+        return ok({ updatedAt, changed, restartRequired: restart })
       }
-      const n = Number(m[3])
-      const v = p.versions.get(n)
-      if (!v) return err(404, 'not_found', '没有这个版本')
-      if (m[2] === 'versions') return ok({ version: v.version, createdAt: v.createdAt, changed: v.changed, profile: clone(v.profile) })
-      // rollback：以旧版本内容生成新版本
-      const before = clone(p.versions.get(p.current).profile)
-      const changed = profileChanges(before, v.profile)
-      const version = newProfileVersion(id, v.profile, changed)
-      members.get(id).agent = { registryId: v.profile.agent.registryId, model: v.profile.agent.model ?? null, role: v.profile.agent.role || '' }
+    }
+
+    // 本地对话
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/admin\/messages$/))) {
+      const id = decodeURIComponent(m[1])
+      if (!members.has(id)) return err(404, 'member_not_found', 'Bot 不存在')
+      if (method === 'GET') return ok({ messages: clone(adminMessages.get(id) || []), cards: clone(adminCards.get(id) || []) })
+      const text = String(body?.text || '').trim()
+      if (!text) return err(400, 'invalid_request', '消息不能为空', { field: 'text' })
+      if (text.length > 4000) return err(400, 'invalid_request', '消息最长 4000 个字', { field: 'text' })
+      const messageId = `admin_msg_${rid().slice(0, 8)}`
+      const message = { id: messageId, memberId: id, chatId: `admin:${id}`, role: 'user', text, at: iso() }
+      adminMessages.get(id).push(message)
+      emit('admin.message', message)
+      setTimeout(() => {
+        const reply = { id: `admin_msg_${rid().slice(0, 8)}`, memberId: id, chatId: `admin:${id}`, role: 'assistant', text: `收到：${text}`, at: iso() }
+        adminMessages.get(id).push(reply)
+        emit('admin.message', reply)
+      }, Math.max(120, delay * 0.4))
+      return ok({ messageId }, 202)
+    }
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/admin\/cards\/([^/]+)\/actions$/))) {
+      const id = decodeURIComponent(m[1])
+      if (!members.has(id)) return err(404, 'member_not_found', 'Bot 不存在')
+      const card = (adminCards.get(id) || []).find((item) => item.id === decodeURIComponent(m[2]))
+      if (!card) return err(404, 'not_found', '卡片不存在')
+      if (card.status && card.status !== 'pending') return err(409, 'card_handled', '卡片已经处理过了')
+      if (!['allow', 'deny'].includes(body?.action)) return err(400, 'invalid_request', '卡片动作无效')
+      card.status = 'done'
+      card.result = body.action
+      card.at = iso()
+      const approval = approvals.find((item) => item.requestId === (body?.value?.requestId || card.requestId))
+      if (approval && !approval.handled) {
+        approval.handled = true
+        approval.decision = body.action
+      }
+      emit('admin.card', card)
+      pushInbox()
       emit('member.updated', { id })
-      return ok({ version, changed, restartRequired: changed.some((c) => c === 'agent.registryId') && statuses.get(id).state === 'running' })
+      return ok({ ok: true })
     }
 
     // 运行记录
@@ -1004,9 +1064,13 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       if (op === 'status') return ok(st)
       if (op === 'logs') return ok({ lines: logLines(Number(query.get('lines')) || 20).slice(-60) })
       if (op === 'sessions') {
-        if (!rest) return ok({ sessions: clone(sessions), nextCursor: null })
+        const list = mem.feishu ? sessions : [{ key: `admin:${id}`, kind: 'admin', chatId: `admin:${id}`, chatName: '管理页', threadId: null, title: null, updatedAt: adminMessages.get(id)?.at(-1)?.at || iso(), messageCount: adminMessages.get(id)?.length || 0 }]
+        if (!rest) return ok({ sessions: clone(list), nextCursor: null })
         const mm = rest.match(/^([^/]+)\/messages$/)
-        if (mm) return ok({ messages: messages(decodeURIComponent(mm[1])), nextBefore: null })
+        if (mm) {
+          const key = decodeURIComponent(mm[1])
+          return ok({ messages: key === `admin:${id}` ? clone(adminMessages.get(id) || []) : messages(key), nextBefore: null })
+        }
       }
       if (op === 'identity') {
         const env = mem.environmentId ? environments.get(mem.environmentId) : null
@@ -1045,6 +1109,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         return ok({ ok: true })
       }
       if (op === 'invite') {
+        if (!mem.feishu) return ok({ botName: mem.name, appId: null, steps: [], deepLink: null, qr: null })
         return ok({
           botName: mem.feishu.botName || mem.name,
           appId: mem.feishu.appId,
@@ -1054,6 +1119,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         })
       }
       if (op === 'chats') {
+        if (!mem.feishu) return ok({ chats: [] })
         if (st.state !== 'running') return err(409, 'member_not_running', 'Bot 未运行')
         if (!rest) return ok({ chats: chatsOf(id) })
         const mm = rest.match(/^([^/]+)\/members$/)
@@ -1192,7 +1258,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     advanceRun,
     setStatus(id, state, error = null) {
       const st = statuses.get(id)
-      Object.assign(st, { state, since: iso(), error, feishu: state === 'running' ? { connected: true, state: 'connected', error: null } : null })
+      Object.assign(st, { state, since: iso(), error, feishu: state === 'running' && members.get(id).feishu ? { connected: true, state: 'connected', error: null } : null })
       emit('member.status', { id, status: st })
       pushInbox()
     },
@@ -1201,8 +1267,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       emit('agents.updated', { registryId: rid2, state: patch.state || '' })
     },
     setProfile(id, profile) {
-      newProfileVersion(id, profile, ['agent.model'])
+      const { updatedAt } = setProfile(id, profile)
       emit('member.updated', { id })
+      return updatedAt
     },
   }
   return api

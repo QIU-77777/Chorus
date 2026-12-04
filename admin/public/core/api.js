@@ -103,11 +103,14 @@ export const api = {
   memberStatus: (id) => get(`/api/members/${enc(id)}/status`),
   memberLogs: (id, lines = 200) => get(`/api/members/${enc(id)}/logs`, { lines }),
 
-  // 档案（版本只增不改，回退生成新版本）
+  // 当前档案
   profile: (id) => get(`/api/members/${enc(id)}/profile`),
   saveProfile: (id, profile) => put(`/api/members/${enc(id)}/profile`, { profile }),
-  profileVersion: (id, n) => get(`/api/members/${enc(id)}/profile/versions/${n}`),
-  rollbackProfile: (id, n) => post(`/api/members/${enc(id)}/profile/rollback/${n}`),
+
+  // 本地对话
+  adminMessages: (id) => get(`/api/members/${enc(id)}/admin/messages`),
+  sendAdminMessage: (id, text) => post(`/api/members/${enc(id)}/admin/messages`, { text }),
+  adminCardAction: (id, cardId, action, value) => post(`/api/members/${enc(id)}/admin/cards/${enc(cardId)}/actions`, { action, value }),
 
   // 运行记录
   runs: (id, cursor) => get(`/api/members/${enc(id)}/runs`, { limit: 30, cursor }),

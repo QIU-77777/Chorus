@@ -46,9 +46,7 @@ export const ROUTES = Object.freeze(
     ['PUT', '/api/members/:id/group-rules/:chatId', 'T0'],
     // —— 档案 ——
     ['GET', '/api/members/:id/profile', 'T0'],
-    ['GET', '/api/members/:id/profile/versions/:n', 'T0'],
     ['PUT', '/api/members/:id/profile', 'T0'],
-    ['POST', '/api/members/:id/profile/rollback/:n', 'T0'],
     // —— 环境 ——
     ['GET', '/api/environments', 'T0'],
     ['POST', '/api/environments', 'T0'],
@@ -67,6 +65,10 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/agents/:registryId/login', 'T1'],
     ['GET', '/api/members/:id/sessions', 'T1'],
     ['GET', '/api/members/:id/sessions/:key/messages', 'T1'],
+    // —— admin 本地对话 ——
+    ['POST', '/api/members/:id/admin/messages', 'T1'],
+    ['GET', '/api/members/:id/admin/messages', 'T1'],
+    ['POST', '/api/members/:id/admin/cards/:cardId/actions', 'T1'],
     // —— 运行记录与用量 ——
     ['GET', '/api/members/:id/runs', 'T1'],
     ['GET', '/api/members/:id/runs/:runId', 'T1'],

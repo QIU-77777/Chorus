@@ -1,6 +1,6 @@
 /**
  * 飞书身份配置：扫码创建机器人（主路径）+ 已有应用（折叠入口）。
- * 向导第一步与「更换飞书应用」共用。完成时把 flow.result 交给调用方。
+ * 向导连接步骤与「更换飞书应用」共用。完成时把 flow.result 交给调用方。
  */
 import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
@@ -14,7 +14,7 @@ import { clockTime, copyText } from '../core/util.js'
 
 const RUNNING_TEXT = { cli: 'preparing', credentials: 'verifying', permissions: 'configuring', verify: 'verifying' }
 
-export function FeishuSetup({ value = null, compact = false, onResult }) {
+export function FeishuSetup({ value = null, compact = false, autoStart = true, onResult }) {
   const [flow, setFlow] = useState(null)
   const [domain, setDomain] = useState('feishu')
   const [error, setError] = useState(null)
@@ -61,7 +61,7 @@ export function FeishuSetup({ value = null, compact = false, onResult }) {
   }
 
   useEffect(() => {
-    if (!value) startScan()
+    if (!value && autoStart) startScan()
     return () => stopFlow(true)
   }, [])
 
@@ -200,6 +200,7 @@ export function FeishuSetup({ value = null, compact = false, onResult }) {
     </div>
     ${error ? html`<div class="banner banner-error" role="alert">${error.message}</div>` : null}
     ${flow ? progress(flow) : busy ? html`<div class="progress-line"><${Spinner} /><span>${t.feishu.preparing}</span></div>` : null}
+    ${!autoStart && !flow && !busy && !error ? html`<div><button class="btn" onClick=${() => startScan()} data-testid="feishu-start">${t.feishu.connect}</button></div>` : null}
     ${!flow && !busy && showScan && error ? html`<div><button class="btn" onClick=${startScan}>${t.feishu.restart}</button></div>` : null}
     <details
       class="fold"

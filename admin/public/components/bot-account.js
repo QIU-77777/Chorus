@@ -16,7 +16,7 @@ import { GithubSetup } from './github-setup.js'
 
 const accountSig = (id) => {
   const m = getMember(id)
-  return JSON.stringify([m?.feishu, m?.github])
+  return JSON.stringify([m?.feishu, m?.github, m?.channels])
 }
 
 /** 「配置组件 + 保存按钮」的对话框：配置组件有可用结果后才能保存 */
@@ -64,7 +64,7 @@ export function AccountPanel({ memberId, onChanged }) {
 
   const loadGithub = async () => {
     const cur = getMember(memberId)
-    if (!cur || cur.github.mode === 'off') {
+    if (!cur || !cur.github || cur.github.mode === 'off') {
       setGh(null)
       setInst(null)
       return
@@ -80,7 +80,8 @@ export function AccountPanel({ memberId, onChanged }) {
 
   if (!m) return null
   const f = m.feishu
-  const g = m.github
+  const feishuConnected = m.channels ? m.channels.feishu === true : !!f
+  const g = m.github || { mode: 'off' }
   const repos = (inst || []).flatMap((i) => i.repositories || [])
 
   const replaceFeishu = async () => {
@@ -111,18 +112,23 @@ export function AccountPanel({ memberId, onChanged }) {
     <section class="section" data-testid="feishu-section">
       <div class="section-head">
         <h2>${t.account.feishu}</h2>
-        <button class="btn btn-sm" onClick=${replaceFeishu} data-testid="replace-feishu">${t.feishu.replace}</button>
+        <button class="btn btn-sm" onClick=${replaceFeishu} data-testid="replace-feishu">${feishuConnected ? t.feishu.replace : t.connection.connectFeishu}</button>
       </div>
-      <dl class="kv">
-        <dt>${t.feishu.botName}</dt>
-        <dd class="row"><${Avatar} name=${f.botName || m.name} size=${24} />${f.botName || '—'}</dd>
-        <dt>${t.feishu.appId}</dt>
-        <dd class="mono">${f.appId}</dd>
-        <dt>${t.feishu.domain}</dt>
-        <dd>${f.domain === 'lark' ? t.feishu.domainLark : t.feishu.domainFeishu}</dd>
-        <dt>${t.feishu.secret}</dt>
-        <dd>${t.feishu.secretStored}</dd>
-      </dl>
+      ${feishuConnected
+        ? html`<dl class="kv">
+            <dt>${t.feishu.botName}</dt>
+            <dd class="row"><${Avatar} name=${f.botName || m.name} size=${24} />${f.botName || '—'}</dd>
+            <dt>${t.feishu.appId}</dt>
+            <dd class="mono">${f.appId}</dd>
+            <dt>${t.feishu.domain}</dt>
+            <dd>${f.domain === 'lark' ? t.feishu.domainLark : t.feishu.domainFeishu}</dd>
+            <dt>${t.feishu.secret}</dt>
+            <dd>${t.feishu.secretStored}</dd>
+          </dl>`
+        : html`<div class="stack-sm" data-testid="feishu-connection-off">
+            <strong>${t.connection.feishuOff}</strong>
+            <span class="muted">${t.connection.feishuOffText}</span>
+          </div>`}
     </section>
     <section class="section" data-testid="github-section">
       <div class="section-head">

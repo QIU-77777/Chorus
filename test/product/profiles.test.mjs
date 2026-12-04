@@ -1,9 +1,10 @@
-/** 档案版本：保存、changed、回退、体积与 MCP 上限。契约 §9.2、§11、§15（profiles.test.mjs 的验收项） */
+/** 当前档案：保存、changed、updatedAt、体积与 MCP 上限。契约 §3.4、§11 */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { startTestDaemon } from './helpers.mjs'
-import { diffProfile, normalizeProfile, PROFILE_MAX_BYTES, MAX_MCP_SERVERS } from '../../src/daemon/profiles.js'
+import { startTestDaemon, tempHome } from './helpers.mjs'
+import { ProfileStore, normalizeProfile, PROFILE_MAX_BYTES, MAX_MCP_SERVERS, profileHashOf } from '../../src/daemon/profiles.js'
+import { createLayout } from '../../src/layout.js'
 
 async function withMember(fn) {
   const h = await startTestDaemon()
@@ -23,59 +24,50 @@ async function withMember(fn) {
 
 const base = () => ({ agent: { registryId: 'claude-acp', model: null, thoughtLevel: null, extraArgs: [], role: '审查员', instructions: '只评审' }, permissions: { kinds: {} }, mcpServers: [] })
 
-test('创建成员即生成档案 v1；MemberView 带 profileVersion、环境名与只读的 agent 副本', async () => {
+test('创建成员即生成当前档案；MemberView 带频道、头像与环境名', async () => {
   await withMember(async (h, m) => {
-    assert.equal(m.profileVersion, 1)
-    assert.match(m.environmentId, /^environment-[a-z0-9]{4}$/, '中文名拿不到 slug 时用随机后缀')
+    assert.equal('profileVersion' in m, false)
+    assert.equal(m.avatar, null)
+    assert.deepEqual(m.channels, { admin: true, feishu: true })
+    assert.match(m.environmentId, /^environment-[a-z0-9]{4}$/)
     assert.equal(m.environmentName, '工程组')
     assert.deepEqual(m.agent, { registryId: 'claude-acp', model: null, role: '审查员' })
-    assert.equal('permissions' in m, false, '档案字段不在 MemberView 里')
     const p = await h.api('GET', '/api/members/alice/profile')
-    assert.equal(p.json.current, 1)
+    assert.equal(p.status, 200)
+    assert.deepEqual(Object.keys(p.json).sort(), ['profile', 'updatedAt'])
     assert.equal(p.json.profile.agent.instructions, '只评审')
-    assert.deepEqual(p.json.versions.map((v) => [v.version, v.changed]), [[1, []]])
+    assert.ok(Number.isFinite(Date.parse(p.json.updatedAt)))
+    const disk = JSON.parse(readFileSync(h.daemon.ctx.layout.memberProfileJson('alice'), 'utf8'))
+    assert.deepEqual(Object.keys(disk).sort(), ['profile', 'updatedAt', 'version'])
+    assert.equal('versions' in disk, false)
+    assert.equal('current' in disk, false)
   })
 })
 
-test('保存生成新版本，changed 是相对上一版的字段路径；相同内容不生成新版本', async () => {
+test('保存更新当前档案并返回 updatedAt 与 changed；相同内容保留 updatedAt', async () => {
   await withMember(async (h) => {
+    const before = (await h.api('GET', '/api/members/alice/profile')).json
     const p2 = { ...base(), agent: { ...base().agent, model: 'opus', instructions: '只评审，不改代码' }, permissions: { kinds: { execute: 'ask' } } }
     const r2 = await h.api('PUT', '/api/members/alice/profile', { profile: p2 })
     assert.equal(r2.status, 200, r2.text)
-    assert.deepEqual(r2.json, { version: 2, changed: ['agent.model', 'agent.instructions', 'permissions.kinds'], restartRequired: false })
-    assert.equal((await h.api('GET', '/api/members/alice')).json.profileVersion, 2, '成员记下当前版本')
+    assert.deepEqual(r2.json.changed, ['agent.model', 'agent.instructions', 'permissions.kinds'])
+    assert.equal(r2.json.restartRequired, false)
+    assert.ok(r2.json.updatedAt >= before.updatedAt)
+    const savedAt = r2.json.updatedAt
+    assert.equal((await h.api('GET', '/api/members/alice')).json.feishu.appId, 'cli_a')
 
     const same = await h.api('PUT', '/api/members/alice/profile', { profile: p2 })
-    assert.deepEqual(same.json, { version: 2, changed: [], restartRequired: false })
+    assert.deepEqual(same.json, { updatedAt: savedAt, changed: [], restartRequired: false })
 
     const r3 = await h.api('PUT', '/api/members/alice/profile', { profile: { ...p2, mcpServers: [{ name: 'gh', type: 'stdio', command: 'gh-mcp', args: ['--readonly'], env: { GH_TOKEN: '{{env.GH_READ_TOKEN}}' } }] } })
     assert.deepEqual(r3.json.changed, ['mcpServers'])
-
-    const list = await h.api('GET', '/api/members/alice/profile')
-    assert.equal(list.json.current, 3)
-    assert.deepEqual(list.json.versions.map((v) => v.version), [3, 2, 1], '新的在前')
-    const v2 = await h.api('GET', '/api/members/alice/profile/versions/2')
-    assert.equal(v2.json.profile.agent.model, 'opus')
-    assert.deepEqual(v2.json.changed, ['agent.model', 'agent.instructions', 'permissions.kinds'])
-    const missing = await h.api('GET', '/api/members/alice/profile/versions/99')
-    assert.equal(missing.status, 404)
-    assert.equal(missing.json.error, 'version_not_found')
-  })
-})
-
-test('回退：以 vN 内容生成新版本，历史线性增长，旧版本不变', async () => {
-  await withMember(async (h) => {
-    await h.api('PUT', '/api/members/alice/profile', { profile: { ...base(), agent: { ...base().agent, role: '发布员' } } })
-    const rb = await h.api('POST', '/api/members/alice/profile/rollback/1')
-    assert.equal(rb.status, 200, rb.text)
-    assert.deepEqual(rb.json, { version: 3, changed: ['agent.role'], restartRequired: false })
-    const cur = await h.api('GET', '/api/members/alice/profile')
-    assert.equal(cur.json.current, 3)
-    assert.equal(cur.json.profile.agent.role, '审查员')
-    assert.equal((await h.api('GET', '/api/members/alice/profile/versions/2')).json.profile.agent.role, '发布员', '旧版本不被回写')
-    assert.equal((await h.api('POST', '/api/members/alice/profile/rollback/9')).json.error, 'version_not_found')
-    const disk = JSON.parse(readFileSync(h.daemon.ctx.layout.memberProfileJson('alice'), 'utf8'))
-    assert.deepEqual(Object.keys(disk.versions), ['1', '2', '3'])
+    const current = await h.api('GET', '/api/members/alice/profile')
+    assert.equal(current.json.updatedAt, r3.json.updatedAt)
+    assert.equal(current.json.profile.agent.model, 'opus')
+    assert.equal('versions' in current.json, false)
+    assert.equal('current' in current.json, false)
+    assert.equal((await h.api('GET', '/api/members/alice/profile/versions/1')).status, 404)
+    assert.equal((await h.api('POST', '/api/members/alice/profile/rollback/1')).status, 404)
   })
 })
 
@@ -83,7 +75,7 @@ test('restartRequired：成员在跑且改了智能体、启动参数或 MCP 列
   await withMember(async (h) => {
     h.daemon.ctx.supervisor.runs.set('alice', { state: 'running', since: Date.now(), error: null })
     const role = await h.api('PUT', '/api/members/alice/profile', { profile: { ...base(), agent: { ...base().agent, role: '新角色' } } })
-    assert.equal(role.json.restartRequired, false, '分工下一条消息生效')
+    assert.equal(role.json.restartRequired, false)
     const args = await h.api('PUT', '/api/members/alice/profile', { profile: { ...base(), agent: { ...base().agent, role: '新角色', extraArgs: ['--x'] } } })
     assert.equal(args.json.restartRequired, true)
     const agent = await h.api('PUT', '/api/members/alice/profile', { profile: { ...base(), agent: { ...base().agent, role: '新角色', extraArgs: ['--x'], registryId: 'codex-acp' } } })
@@ -107,20 +99,43 @@ test('校验：64 KB 上限、MCP 最多 12 个、MCP 类型与字段、角色�
     await bad({ ...base(), mcpServers: [stdio(1), stdio(1)] }, 'mcpServers[1].name')
     await bad({ ...base(), agent: { ...base().agent, role: '一二三四五六七八九十一二三' } }, 'agent.role')
     await bad({ ...base(), agent: { ...base().agent, instructions: 'x'.repeat(4001) } }, 'agent.instructions')
-    // 12 个 MCP、每个带长参数：总量超过 64 KB 时整体拒绝
     const big = Array.from({ length: MAX_MCP_SERVERS }, (_, i) => ({ ...stdio(i), args: ['y'.repeat(6000)] }))
     await bad({ ...base(), mcpServers: big }, 'profile')
-    assert.equal((await h.api('PUT', '/api/members/alice/profile', { profile: { ...base(), mcpServers: Array.from({ length: MAX_MCP_SERVERS }, (_, i) => stdio(i)) } })).status, 200, '12 个正好')
-    assert.equal((await h.api('PUT', '/api/members/alice/profile', {})).status, 400, '缺少 profile')
+    assert.equal((await h.api('PUT', '/api/members/alice/profile', { profile: { ...base(), mcpServers: Array.from({ length: MAX_MCP_SERVERS }, (_, i) => stdio(i)) } })).status, 200)
+    assert.equal((await h.api('PUT', '/api/members/alice/profile', {})).status, 400)
     assert.equal((await h.api('GET', '/api/members/nobody/profile')).json.error, 'member_not_found')
   })
 })
 
-test('diffProfile 与 normalizeProfile：字段路径顺序固定，体积按 UTF-8 字节计算', () => {
+test('ProfileStore：get 返回当前档案，save 相同内容不写盘，remove 删除文件', () => {
+  const t = tempHome()
+  try {
+    const layout = createLayout(t.dir)
+    let now = '2026-01-01T00:00:00.000Z'
+    const store = new ProfileStore({ layout, now: () => now })
+    assert.equal(store.get('alice'), null)
+    assert.equal(store.updatedAt('alice'), null)
+    assert.deepEqual(store.create('alice', base()).changed, [])
+    assert.equal(store.get('alice').agent.role, '审查员')
+    assert.equal(store.updatedAt('alice'), now)
+    const first = readFileSync(layout.memberProfileJson('alice'), 'utf8')
+    now = '2026-01-02T00:00:00.000Z'
+    assert.deepEqual(store.save('alice', base()), { updatedAt: '2026-01-01T00:00:00.000Z', changed: [] })
+    assert.equal(readFileSync(layout.memberProfileJson('alice'), 'utf8'), first)
+    assert.deepEqual(store.save('alice', { ...base(), agent: { ...base().agent, model: 'opus' } }), { updatedAt: now, changed: ['agent.model'] })
+    assert.equal(store.updatedAt('alice'), now)
+    store.remove('alice')
+    assert.equal(store.get('alice'), null)
+  } finally { t.cleanup() }
+})
+
+test('normalizeProfile 与 profileHashOf：字段顺序稳定，规范化后的内容得到 12 位哈希', () => {
   const a = normalizeProfile(base())
-  assert.deepEqual(diffProfile(null, a), [])
-  assert.deepEqual(diffProfile(a, normalizeProfile({ ...base(), agent: { ...base().agent, thoughtLevel: 'high' } })), ['agent.thoughtLevel'])
-  assert.equal(normalizeProfile({ agent: {} }).agent.registryId, 'unmapped', '没选智能体时用占位，启动时 agent_unmapped')
+  const b = normalizeProfile({ mcpServers: [], permissions: {}, agent: { instructions: '只评审', role: '审查员', extraArgs: [], registryId: 'claude-acp' } })
+  assert.match(profileHashOf(a), /^[0-9a-f]{12}$/)
+  assert.equal(profileHashOf(a), profileHashOf(b))
+  assert.notEqual(profileHashOf(a), profileHashOf(normalizeProfile({ ...base(), agent: { ...base().agent, thoughtLevel: 'high' } })))
+  assert.equal(normalizeProfile({ agent: {} }).agent.registryId, 'unmapped')
   assert.throws(() => normalizeProfile({ ...base(), agent: { ...base().agent, instructions: '中'.repeat(4000) }, mcpServers: Array.from({ length: 12 }, (_, i) => ({ name: `n${i}`, type: 'stdio', command: 'c', args: ['中'.repeat(1500)] })) }), (e) => e.extra.field === 'profile')
   assert.ok(PROFILE_MAX_BYTES === 64 * 1024)
 })

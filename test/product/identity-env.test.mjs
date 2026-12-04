@@ -41,7 +41,7 @@ function member(id, over = {}) {
   }
 }
 
-function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir, larkCliPath = null } = {}) {
+function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir, larkCliPath = null, environment = null } = {}) {
   const realHome = realHomeDir || fakeRealHome(t.dir)
   const ocb = join(t.dir, 'ocb')
   mkdirSync(ocb, { recursive: true })
@@ -51,7 +51,7 @@ function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir
   const platform = { ...base, id: platformId, homeDir: realHome, secrets: store, userBinDirs: () => [], process: { ...base.process, which: (bin) => (bin === 'gh' ? join(t.dir, 'fakebin', 'gh') : '') } }
   const secrets = createSecretsApi({ platform })
   const env = realEnv || { PATH: `${join(t.dir, 'fakebin')}:/usr/bin:/bin`, LANG: 'zh_CN.UTF-8', GH_TOKEN: 'daemon-gh-token', AWS_SECRET_ACCESS_KEY: 'daemon-aws', FEISHU_APP_SECRET: 'daemon-feishu', SSH_AUTH_SOCK: '/tmp/agent.sock', ANTHROPIC_API_KEY: 'sk-ant-daemon' }
-  const identity = createIdentityEnv({ platform, layout, secrets, realEnv: env, github, getLarkCliPath: () => larkCliPath, ...(fs ? { fs } : {}) })
+  const identity = createIdentityEnv({ platform, layout, secrets, realEnv: env, github, getLarkCliPath: () => larkCliPath, getEnvironment: () => environment, ...(fs ? { fs } : {}) })
   return { realHome, layout, store, identity, platform, ocb }
 }
 
@@ -127,6 +127,29 @@ test('CLI PATH win32：自定义 .cmd 使用 Windows 目录解析与分号分隔
     assert.deepEqual(env.PATH.split(';'), ['C:\\Program Files\\Lark CLI', win32.dirname(managed), 'C:\\Windows', 'C:\\Windows\\System32'])
     assert.equal(env.FEISHU_APP_ID, 'cli_alice')
     assert.equal(env.LARKSUITE_CLI_CONFIG_DIR, s.layout.memberLarkCliDir('alice'))
+  } finally { t.cleanup() }
+})
+
+test('feishu:null：跳过飞书变量与 lark-cli 配置，仍保留沙盒、共享变量和专属变量', async () => {
+  const t = tempHome()
+  try {
+    const s = setup(t, { environment: { env: [{ key: 'SHARED_TOKEN', valueRef: 'secret://env-pay/env.SHARED_TOKEN' }] } })
+    const m = member('alice', { feishu: null, environmentId: 'pay', env: [{ key: 'OWN_TOKEN', valueRef: 'secret://alice/env.OWN_TOKEN' }] })
+    await s.store.set('secret://env-pay/env.SHARED_TOKEN', 'shared-value')
+    await s.store.set('secret://alice/env.OWN_TOKEN', 'own-value')
+    const r = await s.identity.prepareSandbox(m)
+    assert.ok(existsSync(s.layout.memberHome('alice')))
+    assert.ok(r.created.length > 0)
+    const built = await s.identity.buildEnv(m)
+    assert.equal(built.env.HOME, s.layout.memberHome('alice'))
+    assert.equal(built.env.OWN_TOKEN, 'own-value', '专属变量已注入')
+    assert.equal(built.env.SHARED_TOKEN, 'shared-value', '共享变量已注入')
+    assert.equal(built.vars.SHARED_TOKEN, 'shared-value')
+    for (const key of ['FEISHU_APP_ID', 'FEISHU_APP_SECRET', 'FEISHU_DOMAIN']) assert.equal(built.env[key], undefined, key)
+    assert.equal(existsSync(join(s.layout.memberLarkCliDir('alice'), 'config.json')), false)
+    const described = await s.identity.describe(m)
+    assert.ok(described.env.some((e) => e.key === 'OWN_TOKEN'))
+    assert.ok(described.env.every((e) => !e.key.startsWith('FEISHU_')))
   } finally { t.cleanup() }
 })
 

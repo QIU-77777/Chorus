@@ -32,9 +32,10 @@ export function listSessions({ layout, live }, id, { limit = 50, cursor = null }
     const s = b.sessionId ? idx.get(b.sessionId) : null
     if (!s) continue
     const thread = String(b.key).startsWith('root:')
+    const admin = String(b.chatId || b.key).startsWith('admin:')
     items.push({
       key: b.key,
-      kind: thread ? 'thread' : 'chat',
+      kind: admin ? 'admin' : thread ? 'thread' : 'chat',
       chatId: b.chatId,
       chatName: b.chatName || null,
       threadId: thread ? b.replyTo || String(b.key).slice('root:'.length) : null,
