@@ -140,6 +140,8 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .side-add { display: flex; align-items: center; gap: var(--sp-sm); }
 .back-link { display: inline-flex; align-items: center; gap: 6px; color: var(--body-mid); }
 .back-link:hover { color: var(--ink); text-decoration: none; }
+/* 按钮里的返回箭头：.btn 已是 inline-flex + gap，图标直接对齐文字 */
+.btn .icon { margin-left: -2px; }
 .row { display: flex; align-items: center; gap: 10px; }
 .row-wrap { flex-wrap: wrap; }
 .stack { display: flex; flex-direction: column; gap: var(--sp-lg); }
@@ -339,6 +341,11 @@ details.fold > .fold-body { padding: var(--sp-xs) var(--sp-lg) var(--sp-lg); }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
 /* 预设头像是产品插画，保留自带底色，在近黑画布上加一道细边收住 */
 .avatar-preset { background: var(--avatar-bg, var(--canvas-soft)); font-size: calc(var(--s, 40px) * 0.52); box-shadow: 0 0 0 1px var(--hairline); }
+/* 默认头像：中性底 + 问号，不占用品牌色。
+   注意这里不能只写 var(--avatar-bg)：预设数据会把浅色底色 #EEF1F5 内联进来，
+   在近黑画布上就是一块刺眼的白盘。所以默认头像不认内联底色，深浅色各取一档。 */
+.avatar-default { background: var(--canvas-mid); color: var(--body-mid); box-shadow: 0 0 0 1px var(--hairline); }
+.avatar-default-mark { font-size: calc(var(--s, 40px) * .5); font-weight: 400; line-height: 1; transform: translateY(-1px); }
 .avatar-preview { display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-md) 0; }
 .avatar-picker { display: flex; flex-wrap: wrap; gap: 10px; }
 .avatar-choice { width: 48px; height: 48px; border: 1px solid var(--hairline); border-radius: 50%; background: var(--avatar-bg); font-size: 24px; line-height: 1; cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
@@ -577,6 +584,27 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .msg.user .bubble { background: var(--ink); border-color: var(--ink); color: var(--canvas); }
 .msg.system .bubble { background: transparent; color: var(--body-mid); border: 1px dashed var(--canvas-mid); }
 .msg .tool { font-size: 12px; color: var(--body-mid); font-family: var(--mono); }
+
+/* ── Bot 工作台：本地对话与活动摘要并排 ── */
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); grid-template-rows: minmax(0, 1fr); gap: var(--sp-lg); align-items: stretch; block-size: clamp(420px, calc(100dvh - 220px), 900px); }
+.workspace-chat, .workspace-activity { min-width: 0; min-height: 0; }
+.workspace-chat { display: flex; }
+.workspace-chat .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.workspace-chat .chat-head, .workspace-chat .chat-composer, .workspace-chat .chat-error { flex-shrink: 0; }
+/* 高度由 grid 定，flex 分配；必须清掉 .chat-body 的 min/max-height，否则输入框会被挤出视口 */
+.workspace-chat .chat-body { flex: 1; min-height: 0; max-height: none; overflow: auto; }
+.workspace-activity { overflow: auto; overscroll-behavior: contain; }
+.workspace-activity .section { padding: 14px; }
+.workspace-activity .section + .section { border-top: 1px solid var(--hairline); }
+.workspace-activity .status-bar { flex-wrap: wrap; }
+/* 紧凑表格只留时间、触发者、结果三列 */
+.runs-compact th:nth-child(3), .runs-compact td:nth-child(3), .runs-compact th:nth-child(5), .runs-compact td:nth-child(5), .runs-compact th:nth-child(6), .runs-compact td:nth-child(6), .runs-compact th:nth-child(7), .runs-compact td:nth-child(7) { display: none; }
+.runs-compact th:nth-child(4) { width: 120px; }
+@media (max-width: 1100px) {
+  .workspace-grid { grid-template-columns: 1fr; grid-template-rows: auto; block-size: auto; }
+  .workspace-chat .chat-body { max-height: 62vh; }
+  .workspace-activity { overflow: visible; }
+}
 
 /* ── 本地对话 ── */
 .chat { overflow: hidden; }
