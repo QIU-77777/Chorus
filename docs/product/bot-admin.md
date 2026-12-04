@@ -1,6 +1,6 @@
 # 管理页改成 Bot 产品形态
 
-需求文档。管理页从「配置表单 + 只读会话」改成 Bot 产品的形态：左栏是一排 Bot，每个 Bot 的默认视图是它此刻在做什么，配置分成档案、环境、账号三处。为支撑这个形态，补齐三件现在没有的事：一页看全的待处理、每次运行的可查记录、Bot 之间接力的停止条件。
+需求文档。管理页从「配置表单 + 只读会话」改成 Bot 产品的形态：左栏是一排 Bot，每个 Bot 的默认视图是它此刻在做什么，配置分成档案、环境、账号三处。为支撑这个形态，补齐四件现在没有的事：一页看全的待处理、每次运行的可查记录、Bot 之间接力的停止条件，以及不依赖飞书身份的 admin 本地对话频道。
 
 界面上的单元统一称「Bot」，harness 称「本地智能体」；接口与磁盘上的字段仍叫 `member`（`/api/members`、`member.json`），不改名，避免与现有契约、测试和迁移路径冲突。本文的「Bot」既指产品类别，也指这个单元。
 
@@ -615,7 +615,7 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 
 **v1 → v2**
 
-1. 读到 `schemaVersion: 1` 的成员，为它生成一个环境，环境 id 直接使用成员 id（名称取 `<name> 的环境`），`dirs` 取旧的 `agent.cwd`，`env` 逐个复制到 `secret://env-<成员 id>/env.<KEY>`。一个成员一个环境，不做按目录合并。
+1. 读到 `schemaVersion: 1` 的成员，为它生成一个环境（名称取 `<name> 的环境`）。环境 id 优先直接使用成员 id；成员 id 超过 27 位或以 `env-` 开头时，必须复用 `src/daemon/members.js` 的 `migratedEnvironmentId` 生成确定性短 id。`dirs` 取旧的 `agent.cwd`，`env` 逐个复制到 `secret://env-<环境 id>/env.<KEY>`。一个成员一个环境，不做按目录合并。
 2. 用旧字段生成档案 v1（模型、`extraArgs`、`role`、`instructions`、`askKinds` 换算成 `kinds`、`mcpServers` 为空），写入 `profile.json`。
 3. 写 `member.json` 的 v2；成功后删除成员作用域里的 `env.*` 密钥。
 4. 任一步失败：环境与档案都是新增文件，成员文件仍是 v1，重试幂等。删除成员密钥放在最后，只有成员文件写成 v2 之后才执行。
@@ -637,7 +637,7 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 | 新增 `src/daemon/environments.js` | 环境存储、引用检查、密钥作用域 |
 | 新增 `src/daemon/profiles.js` | 档案版本读写、差异、回退 |
 | `src/daemon/routes.js`、`docs/product/contract.md` | §11 的端点与字段 |
-| `src/identity/identity-env.js`、`src/identity/env-vars.js` | 变量来源改为「环境 + Bot 专属」；注入顺序与保留名不变 |
+| `src/identity/identity-env.js`、`src/identity/env-vars.js` | 变量来源改为「环境 + Bot 专属」；`feishu:null` 时跳过飞书变量与 lark-cli 配置文件写入；注入顺序与保留名不变 |
 | `src/identity/routes.js` | Bot 专属变量保留在成员作用域，共享变量放在环境作用域 |
 | `src/agent/driver.js`、`src/agent/probe.js` | 每次运行同步模型与思考强度；`optionsFromConfig`；MCP 列表 |
 | `src/agent/backend.js`、`src/agent/index.js` | 把档案交给驱动层；运行记录写入 |
