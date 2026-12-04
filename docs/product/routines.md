@@ -6,7 +6,7 @@
 
 ## 1. 为什么
 
-现在 Bot 只在被人 @ 时运行。所有「每天九点看一遍」「每小时扫一次」的活，都得有人守在飞书里点一下。这是 Bot 与「数字同事」之间最短的一段路：同事会自己想起事来。
+现在 Bot 通常被人 @，或按群约定接手未 @ 的消息。所有「每天九点看一遍」「每小时扫一次」的活，都得有人守在飞书里点一下。这是 Bot 与「数字同事」之间最短的一段路：同事会自己想起事来。
 
 同时这也是一次授权模型的补齐：没人发起的运行，权限申请该给谁点、结果该发到哪，现在都没有答案。
 
@@ -38,13 +38,15 @@
 四条规则：
 
 1. **例行任务不改档案。** 它用的模型、思考强度、权限策略、MCP 全部来自 Bot 当前的档案版本，每次运行取一次当前版本并记进运行记录。
-2. **指令是模板，不是提示词。** 它只构成任务正文，与群里收到的消息同一位置；身份、团队规则、群规则照常拼在前面。
+2. **指令是模板，不是提示词。** 它只构成任务正文，与群里收到的消息同一位置；身份与团队规则照常拼在前面，群规则不参与，因为例行会话不属于任何群话题。
 3. **一次运行一个独立会话。** 会话键为 `routine:<routineId>`，与群话题的会话互不影响，会话列表里标为「例行任务」。
 4. **没人发起的运行，批准与结果都有明确去处。** 批准发给代办人的私聊，结果按去向发送。
 
 ## 4. 授权模型
 
 ### 4.1 代办人
+
+例行任务的三种去向都依赖飞书，因此 `feishu:null` 的 Bot 不能启用例行任务；必须先配置飞书连接。
 
 每个例行任务有一个代办人 `delegate`，默认取 Bot 的创建者 `feishu.ownerOpenId`。作用有三处：
 
@@ -56,13 +58,20 @@
 
 代办人未绑定时，**这个例行任务不能启用**：保存时返回 400 `routine_delegate_missing`，界面上把「启用」开关置灰并给出直达「协作 → 创建者绑定」的按钮。理由：一个没人能批准的例行任务，会在第一次需要批准时卡死，用户等一周才发现。
 
+代办人还必须落在 Bot 现有派活范围内，否则飞书卡片回调会被现有闸门拒绝。保存与启用时统一校验：
+
+- `access.mode = owner`：代办人必须等于 `feishu.ownerOpenId`。
+- `access.mode = custom`：代办人必须出现在 `access.allowFrom`。
+- `access.mode = chat` 或 `all`：任意用户都可作为代办人。
+- 不满足时返回 400 `routine_delegate_forbidden`。运行前再次校验；若派活范围被改小导致代办人失效，本次运行失败并进入待处理，不发送必然被拒绝的卡片。
+
 ### 4.2 批准策略
 
 每个例行任务三选一，默认「只对需要确认的操作发卡片」：
 
 | 策略 | 含义 |
 |---|---|
-| 按 Bot 的权限策略 | 沿用档案里的三态。`confirm` 的类别发卡片给代办人 |
+| 按 Bot 的权限策略 | 沿用档案里的三态。`ask` 的类别发卡片给代办人 |
 | 全部放行 | 本次运行里所有权限申请自动允许一次。适用于只读巡检 |
 | 全部先问 | 每一次权限申请都发卡片。适用于会写入外部系统的任务 |
 
@@ -76,7 +85,7 @@
 - 代办人收到一条失败通知。
 - 若同一例行任务连续三次因超时失败，按 §8.3 暂停。
 
-有人发起的运行（群里 @）不受这条限制，卡片一直在，直到有人点。
+有人发起的运行（群里 @、未 @ 接手或 admin 对话）不受这条限制，卡片一直在，直到有人点。
 
 ## 5. 触发
 
@@ -128,10 +137,11 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 |---|---|---|
 | 群主聊天流 | 直接发到群的 `chat_id` | 所有人都该看到的日报 |
 | 群里新开话题 | 桥接先发一条标题消息作为根消息（内容为例行任务名与时间），答复以 `reply_in_thread` 挂在它下面 | 每次运行一份独立记录，不打扰主群 |
-| 与代办人的私聊 | 发到代办人的 `open_id` | 个人提醒、需要审批的巡检 |
+| 与代办人的私聊 | 用 `receive_id_type=open_id` 发到代办人的 `open_id` | 个人提醒、需要审批的巡检 |
 
 - 群去向需要 Bot 在那个群里；运行前检查，不在群里则本次失败，`outcomeDetail` 为「Bot 不在目标群」，进待处理。不自动拉群：拉群要管理员操作。
-- 私聊去向需要代办人已与 Bot 私聊过或有权限；发不出去时回落到群去向并在结果里注明。
+- 现有 `FeishuTransport.sendText` 固定使用 `receive_id_type=chat_id`，不能直接传 `open_id`。本方案新增 `sendDirectText(openId, text)` 与 `sendDirectCard(openId, card)`，内部调用 `POST /open-apis/im/v1/messages?receive_id_type=open_id`；返回消息 id 的语义与现有发送方法一致。
+- 私聊发送失败时默认不回落，结果进入待处理。只有显式配置 `fallbackChatId` 时才回落到该群，并在运行记录里注明；未配置回落群不能静默丢弃失败。
 - 去向指定群话题（回复到某条已有消息）本期不做：需要有人在飞书上选一条消息，交互半径太大，见 §14。
 - 结果交付复用现有的文本交付：分片、`uuid` 去重、一小时窗口、失败保留。**不产生表情状态**：例行任务没有源消息，交付记录的 `messageId` 为空，现有实现在 `messageId` 为空时跳过表情的添加与清理（`src/task-delivery.js` 的 `accept` 与 `cleanup`），不需要新字段。
 
@@ -208,7 +218,8 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
       "instruction": "检查昨天的提交…",
       "delivery": {
         "kind": "chat",                        // chat | topic | dm
-        "chatId": "oc_xxx",
+        "chatId": "oc_xxx",                    // chat/topic 必填；dm 可为空
+        "fallbackChatId": null,                // 仅 dm：显式配置后才允许回落群
         "delegate": null                       // 默认取 feishu.ownerOpenId；可改成另一个 open_id
       },
       "approval": "inherit",                   // inherit | allow-all | ask-all
@@ -231,9 +242,10 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 
 - `id` 只允许小写字母、数字、连字符，最长 32。
 - `cron` 解析新增一个运行时依赖 `croner`（11.x，MIT，无传递依赖）。替代方案是自己写五段解析与夏令时推进，风险集中在校时与边界，不值得。`spec.md` 的「运行时依赖尽量少」不禁止新增，只要求不可避免：Cron 解析属于这一条。
-- `cron` 支持 5 段表达式；保存时用固定时间点试算一次，解析失败或间隔小于 5 分钟返回 400。
+- `cron` 支持 5 段表达式，拒绝秒级字段与 `L`、`W`、`?` 等扩展语法。保存时解析后从当前时间开始连续计算至少 512 个触发点；任意相邻触发点小于 5 分钟即返回 400 `routine_too_frequent`。日级表达式会覆盖一年以上，周/月/年级表达式覆盖更久，因此能发现午夜、月末或年末的密集触发。只试算一个固定时间点不足以发现这些边界。
 - `tz` 必须是 `Intl.supportedValuesOf('timeZone')` 里能查到的时区。
-- `delegate` 为 `null` 时取 `feishu.ownerOpenId`；两者都为空时不能启用。
+- `delegate` 为 `null` 时取 `feishu.ownerOpenId`；两者都为空时不能启用。代办人必须满足 §4.1 的派活范围校验。
+- `kind:"dm"` 时 `chatId` 可为空；`fallbackChatId` 为空表示发送失败不回落。`fallbackChatId` 必须指向 Bot 已加入的群。
 - `trigger.tokenRef` 只在生成令牌时写；令牌本身进密钥存储。
 
 ### 10.2 运行记录
@@ -279,7 +291,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 
 `auth: "token"` 是本方案新增的一种认证方式，只用于最后一行：请求头 `Authorization: Bearer <令牌>`，令牌哈希与各例行任务的令牌比对。它不能读任何其它端点，也不能访问静态页面。
 
-`src/daemon/server.js` 现在只对 `auth === 'session'` 做校验，其它取值一律跳过认证。本方案要在那里显式识别 `token` 并交给处理函数，且遇到不认识的取值直接回 500：拼错一个 `auth` 值就静默变成公开端点，是不能接受的失败方式。
+`src/daemon/server.js` 现在只对 `auth === 'session'` 做 Cookie 校验；`public` 与 `state` 是已有的合法放行模式，分别用于健康检查、令牌交换和 GitHub 回调，必须保留。本方案只新增 `token`：请求头 `Authorization: Bearer <令牌>` 由处理函数校验。未知 `auth` 取值直接回 500，避免拼错后静默变成公开端点。
 
 请求体示例（新建）：
 
@@ -304,6 +316,8 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 | `routine_invalid` | 400 | 字段不合法，带 `field` |
 | `routine_too_frequent` | 400 | cron 间隔小于 5 分钟 |
 | `routine_delegate_missing` | 400 | 代办人与创建者都为空，不能启用 |
+| `routine_feishu_missing` | 409 | Bot 未配置飞书连接，不能启用例行任务 |
+| `routine_delegate_forbidden` | 400 | 代办人不在 Bot 的派活范围内 |
 | `routine_chat_unavailable` | 409 | Bot 不在目标群 |
 | `routine_limit` | 409 | 已达到该 Bot 的例行任务数量上限（默认 20） |
 | `routine_rate_limited` | 429 | 本机触发过于频繁 |
@@ -311,7 +325,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 
 ## 13. 管理页
 
-`docs/product/bot-admin.md` 的信息架构里，Bot 页的标签页从六个变七个，新增「例行任务」，位置在「活动」之后：它是这个 Bot 自己会做的事，属于活动的一部分。
+`docs/product/bot-admin.md` 的信息架构里，Bot 页的标签页从七个变八个，新增「例行任务」，位置在「活动」之后：它是这个 Bot 自己会做的事，属于活动的一部分。
 
 列表：
 
@@ -348,26 +362,27 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 | 新增 `src/routines.js` | 存储、cron 计算、调度、执行入口 |
 | 新增 `src/routines/` 或并入 `src/routines.js` | 触发令牌校验 |
 | `src/daemon/routes.js`、`docs/product/contract.md` | §12 的端点、`auth: "token"`、错误码 |
-| `src/daemon/server.js` | 显式识别 `token` 认证；未知 `auth` 取值回 500 |
+| `src/daemon/server.js` | 保留 `public` / `state` 现有语义，新增 `token` 认证；未知 `auth` 取值回 500 |
+| `src/feishu.js` | 新增 `sendDirectText` 与 `sendDirectCard`，使用 `receive_id_type=open_id` |
 | `src/handler.js` | 接受例行运行（会话键、跳过表情、无源消息的交付、`[PASS]` 时不建话题） |
 | `src/task-delivery.js` | 无需改动；确认 `messageId` 为空时不加、不清理表情 |
 | `src/agent/sessions.js`、`src/agent/sessions-view.js` | 会话 `kind: "routine"` |
 | `src/store.js` | 例行会话的绑定与队列 |
-| `src/daemon/member-schema.js` | 代办人解析（`feishu.ownerOpenId` 回退） |
+| `src/daemon/member-schema.js` | 代办人解析（`feishu.ownerOpenId` 回退）与派活范围校验 |
 | `src/identity/secrets.js` | 触发令牌的存取（沿用密钥接口） |
 | `admin/public/components/bot-routines.js`（新增） | 列表、编辑、令牌、历史 |
 | `admin/public/components/member.js`、`core/router.js`、`copy.zh.js`、`mock/mock-server.js` | 新标签页、路由、文案、模拟场景 |
-| `docs/product/bot-admin.md` | 标签页从六个改七个 |
+| `docs/product/bot-admin.md` | 标签页从七个改八个 |
 
 ## 16. 验收
 
 自动化：
 
-- 新增 `test/product/routines.test.mjs`：cron 解析与下一次时间计算（含夏令时切换日）、最小间隔校验、时区校验、错过时间点的跳过与补跑一次、`nextRunAt` 持久化与重启后判断。
+- 新增 `test/product/routines.test.mjs`：cron 解析与下一次时间计算（含夏令时切换日）、跨日/月/年边界的最小间隔校验、时区校验、错过时间点的跳过与补跑一次、`nextRunAt` 持久化与重启后判断。
 - 新增 `test/product/routines-run.test.mjs`：立即运行、串行（上一次未完成时跳过）、并发上限与排队超时、频率上限、连续失败三次暂停、恢复后计数清零、单次 token 上限中止。
-- 新增 `test/product/routines-trigger.test.mjs`：令牌生成与轮换、错误令牌 401、一分钟内重复触发 429、`{{input}}` 注入、未启用任务 409。
-- 新增 `test/product/routines-delivery.test.mjs`：三种去向、私聊失败回落群、不在目标群 409、`[PASS]` 时不发文本且不建话题、交付不调用表情接口（`messageId` 为空）、分片与 `uuid` 去重沿用。
-- 代办人：未绑定时启用报 `routine_delegate_missing`，绑定后可启用；卡片发给代办人私聊（离线测试用 mock 飞书断言收件人）。
+- 新增 `test/product/routines-trigger.test.mjs`：令牌生成与轮换、错误令牌 401、一分钟内重复触发 429、`{{input}}` 注入、未启用任务 409；同时回归 `public` 健康检查、令牌交换与 `state` GitHub 回调，确认新增 `token` 没有改变现有认证语义。
+- 新增 `test/product/routines-delivery.test.mjs`：三种去向、私聊使用 `receive_id_type=open_id`、未配置 `fallbackChatId` 时不回落、显式回落群、不在目标群 409、`[PASS]` 时不发文本且不建话题、交付不调用表情接口（`messageId` 为空）、分片与 `uuid` 去重沿用。
+- 代办人：`feishu:null` 时报 `routine_feishu_missing`；未绑定时启用报 `routine_delegate_missing`，不在派活范围时报 `routine_delegate_forbidden`，绑定且合法后可启用；卡片发给代办人私聊（离线测试用 mock 飞书断言收件人与 `receive_id_type`）。
 - 权限策略三态：`allow-all` 自动允许一次、`ask-all` 每次发卡片、两小时超时按失败处理并计入连续失败。
 
 界面（Playwright，`?mock=routines`）：
@@ -385,7 +400,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 
 ## 17. 交付方式
 
-分支 `docs/routines-spec`，一个提交，只加本文档。不实现、不合并、不动 `main`。
+分支 `docs/routines-spec`，只加本文档，不在本 PR 中实现。合并后按下面三个改动交付。
 
 实现建议拆成三个改动，按依赖顺序：
 
