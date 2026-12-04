@@ -48,23 +48,25 @@
 
 ## 4. 概念模型
 
-一个 Bot 由四部分组成，前两部分随 Bot 存在，后两部分是它产生的数据。
+一个 Bot 由五部分组成。名字与头像是 Bot 自己的身份；飞书与 GitHub 是可选连接，不是 Bot 存在的前提。
 
 ```text
 Bot
-├── 身份（谁）      飞书应用 + GitHub 身份 + 名称与头像     不改版本，换绑要人扫码
-├── 档案（会什么）  本地智能体、模型、思考强度、角色与分工、
-│                   权限策略、MCP 服务器                     每次保存生成新版本
-├── 环境（在哪）    工作目录列表 + 共享变量                   可被多个 Bot 共用
-└── 会话与运行      每个话题一个会话；每次唤醒一次运行
+├── 身份（谁）      名称、头像                                     不改版本
+├── 档案（会什么）  本地智能体、模型、思考强度、角色与要求、
+│                   权限策略、MCP 服务器                         每次保存生成新版本
+├── 环境（在哪）    工作目录列表 + 共享变量                       可被多个 Bot 共用
+├── 连接（在哪出现）飞书应用、GitHub 身份                         可选，换绑要重新授权
+└── 会话与运行      admin 本地会话、飞书话题会话；每次唤醒一次运行
 ```
 
-四条规则：
+五条规则：
 
 1. **档案里的一切都能在任意时刻改，下一条消息生效。** 会话不钉版本。唯一例外是换本地智能体：进程要重启、旧会话在另一条协议上无法续接，保存时明确提示。
 2. **环境是共享对象。** 改一个环境，用它的所有 Bot 都受影响；保存时列出受影响的 Bot，并要求重启。
-3. **身份不可版本化。** 飞书应用与 GitHub App 由外部系统签发，换绑是重新授权，不是保存一个版本。
-4. **运行记下当时用的档案版本与环境。** 事后能回答「那次它为什么那么做」。
+3. **连接不可版本化。** 飞书应用与 GitHub App 由外部系统签发，换绑是重新授权，不是保存一个版本。未配置飞书连接的 Bot 仍可在 admin 本地频道运行。
+4. **admin 与飞书共用执行核心。** 两个频道使用同一套档案、环境、队列、权限与运行记录；会话与来源按频道隔离。
+5. **运行记下当时用的档案版本、环境与来源频道。** 事后能回答「那次它为什么那么做」。
 
 `agent.extraArgs`（启动参数）保留在档案里，归入「高级」，不单独成一个概念。
 
@@ -104,7 +106,7 @@ Bot
 | `#/` | Bot 列表（首次无 Bot 时是欢迎页，保留现有形态） |
 | `#/new` | 新建向导（§7） |
 | `#/m/:id` | Bot 页，默认 `activity` |
-| `#/m/:id/:tab` | `activity` `profile` `environment` `collaborate` `account` `logs` |
+| `#/m/:id/:tab` | `activity` `chat` `profile` `environment` `collaborate` `account` `logs` |
 | `#/m/:id/sessions/:key` | 会话详情（从活动或协作进入） |
 | `#/runs/:runId` | 一次运行的详情（从活动、待处理或会话进入） |
 | `#/inbox` | 待处理 |
@@ -123,11 +125,38 @@ Bot
 ```
 
 - 「工作中 / 空闲 / 等待处理 / 需登录 / 需配置 / 已停止 / 出错」七态，前两态由运行态决定（§9 活动计算）。
-- 智能体角标：头像右下角一个 16px 的 harness 图标，鼠标悬停显示本地智能体名与版本。
+- 头像：创建时从预设头像与颜色中选择；未选择时使用 harness 品牌图标。头像右下角保留一个 16px 的 harness 角标，鼠标悬停显示本地智能体名与版本。
 - `⋯` 菜单：改名、复制 Bot ID、删除。删除确认文案列出它引用的环境不会被删。
 - 重启提示条保留现有行为：保存了需要重启的字段时出现，带「立即重启」。
 
-### 6.2 活动（默认）
+### 6.2 对话（本地频道）
+
+Bot 页的「对话」标签是 admin 本地频道。用户可以在配置好 harness、模型与环境后立即使用，不需要先创建飞书应用。
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│ 小K · 本地对话                              ● 工作中           │
+├──────────────────────────────────────────────────────────────┤
+│ 你：帮我检查这个项目的测试覆盖                                │
+│                                                              │
+│ 小K：我会先运行测试，再整理未覆盖的分支。                      │
+│      [需要批准] 执行 npm test -- --coverage   [允许] [拒绝]    │
+│                                                              │
+│ [输入消息，Enter 发送]                              [发送]    │
+└──────────────────────────────────────────────────────────────┘
+```
+
+规则：
+
+- 每个 Bot 有一个默认 admin 会话，会话键为 `admin:<memberId>`；后续需要时再增加多会话。
+- admin 与飞书共用同一个 Bridge、ACP 进程、队列、权限策略与运行表。会话键不同，因此两种频道可以并行运行。
+- admin 消息不调用飞书接口，不添加 `Get` / `DONE` 表情。运行状态、耗时、步数与 token 仍写入同一条运行记录。
+- admin 会话的权限申请渲染为页面内卡片；飞书会话的权限申请仍发到飞书，并同步进入待处理。所有批准都通过同一个 `requestId` 处理，不会重复执行。
+- admin 会话来源记为 `channel:"admin"`，飞书来源记为 `channel:"feishu"`。活动页、运行详情与待处理都显示来源。
+- 未配置飞书连接的 Bot 只有 admin 频道；配置飞书后，两个频道同时可用，不需要重新创建 Bot。
+- admin 页面只监听 `127.0.0.1` 并要求现有 Cookie 会话。它不提供远程访问。
+
+### 6.3 活动（默认）
 
 四块，从上到下：
 
@@ -160,7 +189,7 @@ Bot
 
 点一行进运行详情。
 
-### 6.3 运行详情
+### 6.4 运行详情
 
 ```text
 ← 返回小K
@@ -173,7 +202,7 @@ Bot
 
 下面是这次运行的事件时间线，取自 ACP 事件：工具调用（名称、参数摘要、结果摘要）、思考片段折叠、段落文本、权限申请与批准结果。运行还在进行时，前端按 `run.updated` 事件增量追加。
 
-### 6.4 档案
+### 6.5 档案
 
 分四组，右上角一个版本下拉：`v7（当前）`，展开可看历史、比较、回退。
 
@@ -195,7 +224,7 @@ MCP 服务器：一行一个，`stdio` 填命令与参数，`http` 填地址与�
 - 「比较」显示与上一版或任选一版的字段差异，文本用行级差异。
 - 「回退到 vN」把 vN 的内容保存为一个新版本（例如 v9），历史线性增长，不回写旧文件。
 
-### 6.5 环境
+### 6.6 环境
 
 ```text
 环境：工程组
@@ -216,7 +245,7 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 
 隔离边界没有变：沙盒 HOME 仍是每个 Bot 一份，同一台机器上的 Bot 依然读不到对方沙盒里的凭证。共享环境解决的是「变量从哪来」，被引用的 Bot 才会拿到那份变量。
 
-### 6.6 协作
+### 6.7 协作
 
 把现在散在「加入群聊」和「权限」里的协作相关项集中：
 
@@ -238,11 +267,11 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 
 提示气泡说明：在飞书群里 Pin 某个 Bot 发的一条消息，它就成为这个群的默认接手人；取消 Pin 即撤销。本 Bot 的飞书应用没开 `im:message.group_msg` 时，在「群」区顶部给出一条提示：它不会接手没 @ 的消息，并给出现有权限检测流程的入口。
 
-### 6.7 账号（原「身份」）
+### 6.8 账号（原「身份」）
 
 只放外部身份：飞书应用（机器人名、appId、域名、密钥状态、换绑）、GitHub（模式、登录名、令牌状态、可访问仓库、换绑）。环境变量移到这里之上的「环境」页。分工移到这里之上的「档案」页。
 
-### 6.8 待处理
+### 6.9 待处理
 
 一页四类，按严重程度排序，每类可折叠。顶部一行：`3 项需要你`。
 
@@ -259,17 +288,22 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 
 ## 7. 新建向导
 
-五步，顺序改成「先定身份，再定脑子，最后定在哪跑」，名称在最后确认时才出现。
+五步，顺序改成「先给 Bot 名字与形象，再选大脑和环境，最后连接外部账号」。飞书与 GitHub 都是可选连接。
 
-| 步 | 内容 | 变化 |
+| 步 | 内容 | 是否必填 |
 |---|---|---|
-| 1 身份 | 扫码创建飞书应用或填已有应用 | 不变（沿用现有 flow 与权限检测） |
-| 2 大脑 | 本地智能体、模型、思考强度、角色与分工 | 从第 2 步扩出角色与分工，省得建完再进去填 |
-| 3 环境 | 选已有环境或新建（目录 + 共享变量） | 新增 |
-| 4 GitHub | App / PAT / 暂不配置 | 从第 3 步挪到第 4 步，保持可选 |
-| 5 确认 | 名称、摘要、创建并启动 | 摘要增加环境与思考强度 |
+| 1 Bot 身份 | 名称、预设头像与颜色 | 必填 |
+| 2 大脑 | 本地智能体、模型、思考强度、角色与分工 | 必填 |
+| 3 环境 | 选已有环境或新建（目录 + 共享变量） | 必填 |
+| 4 连接 | 飞书应用、GitHub App / PAT；都可以跳过 | 可选 |
+| 5 确认 | 摘要、创建并启动 | 必填 |
 
-Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就够，需要时进详情页加。
+规则：
+
+- 第 1 步只决定 Bot 的名字与形象，不要求选择 harness 或配置凭证。
+- 第 4 步跳过飞书时，创建的 Bot `feishu:null`，仍可启动并在 admin「对话」页使用。
+- 飞书与 GitHub 可以在创建后从「账号」页随时配置，不需要重新创建 Bot。
+- Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就够，需要时进详情页加。
 
 ## 8. 待办的计算
 
@@ -284,38 +318,33 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 
 ## 9. 数据模型
 
-### 9.1 Member v2
+### 9.1 Member v3
 
-`member.json` 升到 `schemaVersion: 2`。改动只有三处：`agent.cwd` 与 `env` 移入环境引用；新增 `profileVersion`；`permissions` 从「勾选要确认的类别」改成三态表。其余字段不动。
+`member.json` 升到 `schemaVersion: 3`。v2 已经把 `agent.cwd` 移入环境、把权限与模型等放进档案；v3 再新增 `avatar`，并把 `feishu` 改为可选连接。
 
 ```jsonc
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "id": "alice",
   "name": "小K",
+  "avatar": { "preset": "cat-blue", "background": "#DCEBFF" },
   "createdAt": "…", "updatedAt": "…",
   "enabled": true,
   "profileVersion": 1,                       // 当前使用的档案版本；内容见 profile.json
   "environmentId": "pay",                    // 环境 id；不存在时 PATCH 返回 invalid_member
-  "feishu": { … },                           // 不变
-  "github": { … },                           // 不变
+  "feishu": null,                            // null = 未连接；配置后与 v2 结构相同
+  "github": { … },                           // 保持可选
   "env": [                                   // 本 Bot 专属变量，同名覆盖环境的
     { "key": "KIMI_API_KEY", "valueRef": "secret://alice/env.KIMI_API_KEY" }
   ]
 }
 ```
 
-`permissions` 的结构改为：
-
-```jsonc
-"permissions": {
-  "kinds": { "read": "allow", "edit": "ask", "execute": "ask", "delete": "deny" }
-}
-```
-
-- 取值 `allow` | `ask` | `deny`，未出现的类别按 `allow`。
-- 读盘升级：v1 的 `askKinds` 里出现的类别映射为 `ask`，其余 `allow`；旧字段 `autoAllowKinds` 与 `mode` 的读盘换算保留。
-- `PATCH` 只接受 `permissions.kinds`；`askKinds` 一律 400 `invalid_member`，`field:"permissions.kinds"`。
+- `avatar` 只引用内置预设，不上传图片。`preset` 为 1-32 位小写字母、数字和连字符；`background` 为六位十六进制颜色。`avatar:null` 表示使用 harness 品牌图标。
+- `feishu:null` 时 Bot 仍可启动，但只有 admin 本地频道；不能加入群聊，也不会产生飞书表情或卡片。
+- `feishu` 配置后，admin 与飞书两个频道同时可用。
+- `permissions` 属于档案，结构仍是 `permissions.kinds` 三态表，见 §9.2。
+- `PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`environmentId`、`env`、`feishu`、`github`；`agent` 与 `permissions` 仍返回 `field_moved`。
 
 ### 9.2 档案版本（`members/<id>/profile.json`）
 
@@ -380,7 +409,7 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 - `id` 规则 `^[a-z0-9][a-z0-9-]{0,26}$`，最长 27 个字符：密钥作用域写成 `env-<id>`，`SCOPE_RE` 总量上限 32（`src/platform/common.js`），27 + 4 刚好落在界限内。环境 id 不得以 `env-` 开头。
 - `dirs` 1-8 项，恰好一个 `primary`；保存时逐项校验存在且是目录。
 - 密钥作用域 `secret://env-<id>/env.<KEY>`。环境密钥只能被引用该环境的 Bot 使用，校验时与成员密钥同样比对作用域。
-- 删除时的引用检查见 §6.5。
+- 删除时的引用检查见 §6.6。
 - 环境里有变量、且引用它的 Bot 派活范围不同时（例如小K 仅创建者、小L 群内所有人），保存页给出一条提示，列出受影响的人。共享环境等于共享密钥，这一点要让用户在保存前看到；不阻止保存。
 
 ### 9.4 运行记录（`members/<id>/runs/<yyyy-mm-dd>.jsonl`）
@@ -388,7 +417,7 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 一行一次运行，只追加。启动时把最终状态缺失的行补成 `interrupted`。
 
 ```jsonc
-{"runId":"r_7f3a","sessionKey":"…","chatId":"oc_…","chatName":"工程群","threadRootId":"om_…",
+{"runId":"r_7f3a","channel":"feishu","sessionKey":"…","chatId":"oc_…","chatName":"工程群","threadRootId":"om_…",
  "trigger":{"type":"bot","name":"小L","openId":"ou_…","appId":"cli_…"},
  "profileVersion":7,"model":"claude-opus-5-5","thoughtLevel":"high",
  "startedAt":"…","endedAt":"…","steps":24,
@@ -398,6 +427,7 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
  "error":null}
 ```
 
+- `channel`：`admin` | `feishu`。admin 会话的 `chatId` 为 `admin:<memberId>`，`chatName` 为「管理页」，`threadRootId` 为 `null`；旧记录缺省为 `feishu`。
 - `trigger.type`：`user` | `bot` | `schedule`（本期不产生） | `unknown`。Bot 触发由 `senderType:"app"` 判定。
 - `outcome`：`delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`。
 - `tokens` 取自 ACP 的 usage 事件，智能体不上报时缺省。
@@ -406,7 +436,7 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 
 ### 9.5 会话消息的 `runId`
 
-`sessions/<key>` 的消息记录增加 `runId` 字段。旧记录没有该字段，运行详情对旧运行只显示运行表里的事实，不显示时间线：不补造。
+`sessions/<key>` 的消息记录增加 `runId` 字段。admin 会话的 `kind` 为 `admin`，飞书话题仍为 `thread`，主聊天流仍为 `chat`。旧记录没有 `runId`，运行详情对旧运行只显示运行表里的事实，不显示时间线：不补造。
 
 ## 10. 执行层改动
 
@@ -440,7 +470,7 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 
 ### 10.5 待批准登记
 
-`src/handler.js` 的 `onPermissionEvent` 在发卡片之前登记一条待办，记下 `requestId`、成员、会话、工具名与参数摘要、卡片消息 id。在有结果时（卡片点过、管理页作答、会话结束、进程退出）删除，并回写 `acknowledged`。管理页作答走新增端点，处理后若卡片还在，把卡片改为「已在管理页处理」。
+`src/handler.js` 的 `onPermissionEvent` 在发卡片之前登记一条待办，记下 `requestId`、成员、会话、来源频道、工具名与参数摘要、卡片 id。在有结果时（原频道卡片点过、管理页作答、会话结束、进程退出）删除，并回写 `acknowledged`。管理页作答走新增端点，处理后若卡片还在，通过对应 transport 把卡片改为「已在管理页处理」：飞书卡片调用 `patchCard`，admin 卡片发送 `admin.card` 更新。
 
 ### 10.6 中止
 
@@ -505,6 +535,22 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 
 `src/task-delivery.js` 现在按 `trim() === '[PASS]'` 判定。改为去空白后与 `[pass]` 不区分大小写比较：`[PASS]`、`[pass]`、`[Pass]` 都算静默。提示词仍只写 `[PASS]`，放宽的是桥接一侧的识别，不改模型收到的约定。
 
+### 10.9 admin 本地频道
+
+admin 频道复用现有 Bridge，不创建第二套执行器。实现分三层：
+
+1. **本地 transport**：新增 `AdminTransport`，提供 `sendText`、`sendCard`、`patchCard` 与卡片动作处理。它不调用飞书接口，消息与卡片 id 在本地生成；不提供 `setTaskStatus`，因此 `TaskDelivery` 自动跳过表情。
+2. **组合 transport**：新增 `ChannelTransport`，按 `chatId` 前缀路由。`admin:<memberId>` 交给 `AdminTransport`，其余交给 `FeishuTransport`。Bridge 仍只有一个，队列、权限与运行记录保持一份。
+3. **会话来源**：admin 入口调用 `Bridge.onMessage`，消息带 `workspace:"admin"`、`channel:"admin"`、`chatId:"admin:<memberId>"`。会话索引增加 `kind:"admin"`，运行记录增加 `channel`。
+
+生命周期：
+
+- `MemberSupervisor` 启动 Bot 时，档案与环境有效即启动 ACP 与 admin transport；`feishu:null` 时跳过飞书连接。
+- admin 的最终文本通过 SSE `admin.message` 推给页面；会话历史仍从 `SessionIndex` 读取，刷新后不丢失。
+- admin 权限卡片与队列卡片通过 SSE `admin.card` 推给页面；卡片动作调用同一个 `Bridge.onCardAction`。
+- 进程重启后，admin 会话历史保留；未完成的权限登记与临时卡片与飞书权限登记一样随进程清空。
+- 没有飞书连接时，状态映射不能把 `feishu:null` 判成「需配置」或「出错」。
+
 ## 11. 接口
 
 新增与删除的端点必须同时改动 `src/daemon/routes.js`、`docs/product/contract.md` §5.2 的端点表（`ENDPOINTS` 标记之间），否则 `routes.test.mjs` 失败。
@@ -529,19 +575,23 @@ Bot 的专属变量不在向导里：绝大多数情况用环境共享变量就�
 | GET | `/api/inbox` | T0 | 四类待办 |
 | POST | `/api/inbox/approvals/:requestId` | T1 | `{decision:'allow'|'deny'}`，返回是否已处理 |
 | POST | `/api/inbox/ack` | T0 | `{itemId}`（送达不明 / 接力上限） |
+| POST | `/api/members/:id/admin/messages` | T1 | `{text}`，向 admin 本地会话发送一条消息 |
+| GET | `/api/members/:id/admin/messages` | T1 | admin 会话历史与当前临时卡片 |
+| POST | `/api/members/:id/admin/cards/:cardId/actions` | T1 | 提交 admin 卡片动作，复用 `Bridge.onCardAction` |
 
-删除：
+变量端点分两套，不能混用：
 
-- `POST /api/members/:id/env`、`PUT|DELETE /api/members/:id/env/:key` 换成环境作用域（上面的三行）。**旧的三个端点直接删除**，不做兼容：同一件事保留两条路径，会把「密钥属于环境还是属于 Bot」这件事重新变模糊。
-- 不变：`GET /api/members/:id/identity` 仍返回注入预览，改为同时列出环境的变量名与本 Bot 专属的变量名。
+- `POST /api/members/:id/env`、`PUT|DELETE /api/members/:id/env/:key` 保留，管理 Bot 专属变量。
+- `POST /api/environments/:envId/env`、`PUT|DELETE /api/environments/:envId/env/:key` 管理共享环境变量。
+- `GET /api/members/:id/identity` 仍返回注入预览，同时列出环境变量名与 Bot 专属变量名。
 
-`GET /api/members/:id/chats` 的每一项增加 `defaultHandoff:{appId, name, local:boolean}|null`（§10.7，取自群 Pin）。
+`GET /api/members/:id/chats` 的每一项增加 `defaultHandoff:{appId, name, local:boolean}|null`（§10.7，取自群 Pin）。未配置飞书连接时返回空列表。
 
-`GET /api/members` 与 `GET /api/members/:id` 的返回增加字段：`activeRuns`、`queuedRuns`、`pendingApprovals`、`lastRun`（时间与结果）、`profileVersion`、`environmentId`、`environmentName`。`MemberView` 不再返回 `agent.cwd` 与档案字段，档案从 `GET /profile` 取。
+`GET /api/members` 与 `GET /api/members/:id` 的返回增加字段：`avatar`、`channels:{admin:true, feishu:boolean}`、`activeRuns`、`queuedRuns`、`pendingApprovals`、`lastRun`（时间与结果）、`profileVersion`、`environmentId`、`environmentName`。`MemberView` 不再返回 `agent.cwd` 与档案字段，档案从 `GET /profile` 取。
 
-`PATCH /api/members/:id` 保留 `name`、`enabled`、`feishu.*`、`github.*`、`environmentId`、`env`；`agent.*` 与 `permissions` 改为 400 `field_moved`，`field` 指出应改用 `PUT /profile`。
+`POST /api/members` 的 `feishu` 可以是对象或 `null`；`avatar` 可选。`PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env`；`agent.*` 与 `permissions` 改为 400 `field_moved`，`field` 指出应改用 `PUT /profile`。
 
-SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）、`run.ended`，载荷是运行记录的摘要；`inbox.updated` 带当前四类计数。
+SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`、`inbox.updated`，以及 admin 频道的 `admin.message` 与 `admin.card`。运行事件载荷包含 `channel`；admin 卡片更新后再次发送 `admin.card`。
 
 ## 12. 不做
 
@@ -549,48 +599,59 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 |---|---|
 | 例行任务（定时、本机触发） | 独立的投递与授权模型，见 `docs/product/routines.md` |
 | 每个 Bot 的技能库 | `claude-acp` 的隔离方式是把真实 `~/.claude` 整个软链进沙箱（`src/identity/passthrough.json`），在 Bot 里放技能等于写进用户真实的技能目录，影响所有 Bot。要么改成按目录白名单，要么只支持声明式技能，单独出方案 |
-| 在管理页里直接和 Bot 对话测试 | 飞书就是协作空间，第二个聊天入口会让答复走两条路，权限申请与表情状态要维护两套 |
+| admin 多会话、文件上传与语音 | 首个版本只做每个 Bot 一个本地文本会话；多会话、附件和语音需要额外的存储与输入协议 |
 | 网络出口白名单 | 本地进程无法强制。同类的托管产品靠容器实现，我们的 Bot 跑在用户自己的机器上，写一个强制不了的白名单比不写更糟 |
-| 每个 Bot 的独立工作副本（同一目录并行） | 现在并行粒度是话题，同一话题串行。两个话题同时改同一份工作目录会互相踩，但这是执行语义的改变（git worktree、合并、清理），不是界面重排 |
+| 每个 Bot 的独立工作副本（同一目录并行） | 现在同一会话串行，但不同话题与 admin、飞书两个频道仍可能同时改同一份工作目录。自动 worktree、合并与清理属于执行语义的改变，本期不做 |
 | 成员记忆（跨话题） | 需要定义写入时机、审阅与遗忘，以及与环境变量的边界，单独出方案 |
 | Bot 之间按角色委派、自动组队 | 现在靠飞书真实 @ 加 skill 手册，已经能用；自动组队需要拓扑与预算模型 |
-| 由某个 Bot 通过对话创建新 Bot | 新 Bot 必须有一个新飞书应用，创建应用要人扫码，无法全自动 |
+| 由某个 Bot 通过对话创建新 Bot | Bot 可以在 admin 中无飞书身份创建，但新增飞书连接仍需人扫码授权；自动创建连接不在本期范围 |
 | 未 @ 时「所有 Bot」都响应 | 一条消息唤醒 N 个 Bot，成本与噪音都是 N 倍；需要多个视角时 @ 多个 Bot 已经能做到 |
 | 收回 Bot 主动发消息的能力 | 最终答复由桥接发布，这一点不变；但执行中途向同伴派活、向人追问依赖 Bot 自己用飞书 CLI 发消息（`team.mention`、skill `bridge-collaboration`），收回去等于要求跑完一整轮才能求助 |
 | 把接口与磁盘字段一起改叫 bot | 界面称谓改成「Bot」，`/api/members`、`member.json`、`schemaVersion` 一并改名会同时牵动契约、迁移、错误码与全部测试，收益只是命名一致。本方案只改界面文案，实现时按 `copy.zh.js` 逐条替换（43 处），并同步改测试断言与截图 |
 
 ## 13. 迁移
 
-一次性、单向往上：
+一次性、单向往上，分两段执行：
 
-1. 读到 `schemaVersion: 1` 的成员，为它生成一个环境 `env-<memberId>`（名称取 `<name> 的环境`），`dirs` 取旧的 `agent.cwd`，`env` 用现有三个变量端点逐个复制到 `secret://env-<memberId>/env.<KEY>`。一个成员一个环境，不做按目录合并：合并会改变现有 Bot 的变量可见范围，而迁移只允许改变存储位置。
+**v1 → v2**
+
+1. 读到 `schemaVersion: 1` 的成员，为它生成一个环境，环境 id 直接使用成员 id（名称取 `<name> 的环境`），`dirs` 取旧的 `agent.cwd`，`env` 逐个复制到 `secret://env-<成员 id>/env.<KEY>`。一个成员一个环境，不做按目录合并。
 2. 用旧字段生成档案 v1（模型、`extraArgs`、`role`、`instructions`、`askKinds` 换算成 `kinds`、`mcpServers` 为空），写入 `profile.json`。
 3. 写 `member.json` 的 v2；成功后删除成员作用域里的 `env.*` 密钥。
 4. 任一步失败：环境与档案都是新增文件，成员文件仍是 v1，重试幂等。删除成员密钥放在最后，只有成员文件写成 v2 之后才执行。
-5. 不提供回退到 v1：旧版本读不了 v2，回退需要手工删环境与档案文件。`ocb --version` 与 README 的升级说明里写明这一点。
+
+**v2 → v3**
+
+1. 读到 `schemaVersion: 2` 的成员，补 `avatar:null`，保留现有 `feishu`、`github`、环境与档案引用。
+2. 写 `member.json` 的 v3。没有飞书连接的旧成员不在此列；v2 的 `feishu` 仍必填。
+3. v3 允许 `feishu:null`。旧版本读不了这种成员，因此降级前必须先为它配置飞书，或手工把 `feishu` 恢复成对象。
+
+不提供一键回退。README 的升级说明必须写明：v1 → v2 回退要同时恢复成员配置与环境变量值；v2 → v3 回退要处理 `feishu:null` 的成员。
 
 ## 14. 受影响的文件
 
 | 文件 | 改动 |
 |---|---|
-| `src/daemon/member-schema.js` | v2 校验、`permissions.kinds`、`environmentId`、`profileVersion` |
-| `src/daemon/members.js` | 写 `member.json` v2；创建时建档案 v1 |
+| `src/daemon/member-schema.js` | v3 校验、`avatar`、可空 `feishu`、`environmentId`、`profileVersion` |
+| `src/daemon/members.js` | 写 `member.json` v3；创建时建档案 v1；v2 → v3 迁移 |
 | 新增 `src/daemon/environments.js` | 环境存储、引用检查、密钥作用域 |
 | 新增 `src/daemon/profiles.js` | 档案版本读写、差异、回退 |
 | `src/daemon/routes.js`、`docs/product/contract.md` | §11 的端点与字段 |
 | `src/identity/identity-env.js`、`src/identity/env-vars.js` | 变量来源改为「环境 + Bot 专属」；注入顺序与保留名不变 |
-| `src/identity/routes.js` | 变量端点移到环境作用域 |
+| `src/identity/routes.js` | Bot 专属变量保留在成员作用域，共享变量放在环境作用域 |
 | `src/agent/driver.js`、`src/agent/probe.js` | 每次运行同步模型与思考强度；`optionsFromConfig`；MCP 列表 |
 | `src/agent/backend.js`、`src/agent/index.js` | 把档案交给驱动层；运行记录写入 |
 | 新增 `src/runs.js` | 运行表读写、明细保留 30 天、删除前汇总进 `usage.json`、用量求和 |
 | `src/handler.js` | 待批准登记、中止、运行记录、接力上限拦截、`field_moved`、未 @ 接手的连续消息合并 |
 | `src/feishu-hub/gate.js` | 接力上限判定所需的发送者类型透传 |
-| `src/feishu.js` | 接力上限、待批准登记、未 @ 接手判定（在 `requireMention` 返回之前）的最少改动（该文件当前有未提交改动，动手前先 rebase） |
+| `src/feishu.js` | 接力上限、待批准登记、未 @ 接手判定（在 `requireMention` 返回之前） |
 | 新增 `src/feishu-hub/handoff.js` | 接手裁决器：每话题最后发言的 Bot、按群缓存的 Pin 默认接手人、按 `message_id` 只算一次 |
 | `src/feishu-hub/requirements.js` | `im:message.group_msg` 的用途文案改为「补充话题近况、未 @ 时接手」 |
-| `src/task-delivery.js` | `[PASS]` 不区分大小写 |
+| `src/task-delivery.js` | `[PASS]` 不区分大小写；admin transport 不提供表情方法时自动跳过表情 |
+| 新增 `src/channels/admin.js`、`src/channels/index.js` | admin 本地 transport 与按 `chatId` 前缀路由的组合 transport |
+| `src/daemon/supervisor.js`、`src/agent/index.js` | `feishu:null` 时仍启动 ACP 与 admin；组合 transport 接入 Bridge |
 | `prompts.json`、`docs/product/prompts.md` | `system.task` 增加 `{{handoff}}` 一行 |
-| `admin/public/components/` | 新增 `shell.js` `inbox.js` `bot-activity.js` `bot-profile.js` `bot-environment.js` `bot-collaborate.js` `bot-account.js` `run-detail.js` `envs.js`；`wall.js` 改为列表；`member.js` 改为 Bot 页外壳；`member-panels.js` 拆分归位；`wizard.js` 五步重排 |
+| `admin/public/components/` | 新增 `shell.js` `inbox.js` `bot-chat.js` `bot-activity.js` `bot-profile.js` `bot-environment.js` `bot-collaborate.js` `bot-account.js` `run-detail.js` `envs.js`；`wall.js` 改为列表；`member.js` 改为 Bot 页外壳；`member-panels.js` 拆分归位；`wizard.js` 五步重排；新增预设头像选择器 |
 | `admin/public/core/router.js`、`core/status.js`、`core/store.js`、`core/hooks.js` | 新路由；两个新错误码；活动与待办状态 |
 | `admin/public/copy.zh.js` | 新增文案；全文 43 处「智体」改为「Bot」，旧键位尽量复用 |
 | `admin/public/mock/mock-server.js` | 新端点；`?mock=busy` 场景：一个在跑的任务、一条待批准、一条送达不明、一次被拦下的接力 |
@@ -609,12 +670,16 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 - 新增 `test/product/handoff.test.mjs`：四条适用条件逐条反例（Bot 发的、@ 了 Bot 的、不在派活范围的都不接手；@ 了同事的照常判定）；话题里最后发言的 Bot 优先于默认接手人；默认接手人取最新一条 Bot 发的 Pin、人发的 Pin 跳过、没有 Pin 时谁也不接；Pin 读取失败按没有默认接手人处理；本机两个 Bot 同时收到同一条消息时只有一个接手；接手者在别的机器上时本机不接手；规则选中的 Bot 收不到消息时不顺延；连续十条未 @ 消息只多跑一次且正文是最后一条。
 - `test/product/message-delivery.test.mjs` 补三例：`[pass]`、`[Pass]`、` [PASS] ` 都不发文本、表情换成完成。
 - 新增 `test/product/permissions-kinds.test.mjs`：三态生效，`deny` 走 ACP 的拒绝分支；旧 `askKinds` 读盘换算；`PATCH` 旧字段返回 `field_moved`。
-- 迁移测试：v1 成员启动后得到环境与档案 v1，`env.*` 密钥搬走且旧引用删除；中途失败重试幂等。
+- 迁移测试：v1 成员启动后得到环境与档案 v1，`env.*` 密钥搬走且旧引用删除；中途失败重试幂等；v2 成员补 `avatar:null` 并保留飞书连接。
+- 新增 `test/product/admin-chat.test.mjs`：无飞书身份的 Bot 可启动并在 admin 对话；会话键为 `admin:<memberId>`；运行记录 `channel:"admin"`；不调用飞书接口；权限卡片在 admin 中允许与拒绝；刷新后会话历史保留。
+- 新增 `test/product/channel-routing.test.mjs`：admin 与飞书消息按 `chatId` 前缀路由到不同 transport；两个频道可并行；同一 `requestId` 在任一频道回答后另一频道显示已处理。
 
 界面（Playwright，`?mock=busy`）：
 
 - 左栏、待处理角标、Bot 列表行的一行活动摘要随状态变化。
-- 活动页四块按 §6.2 渲染；运行详情显示事实头与时间线。
+- 新建向导第 1 步只填名字与头像；第 4 步跳过飞书后仍创建并启动 Bot。
+- admin「对话」页可发送消息、看到流式运行状态、回答权限卡片；刷新后历史保留。
+- 活动页四块按 §6.3 渲染；运行详情显示来源频道、事实头与时间线。
 - 档案保存后版本号 +1，历史里出现新条目，回退后版本号再 +1。
 - 环境页改动目录后提示受影响的 Bot；删除被引用的环境报错并列出 Bot。
 - 待处理四类各有一条，批准可在页面完成；完成后飞书卡片显示「已在管理页处理」（真实群里验证）。
@@ -622,17 +687,16 @@ SSE 新增三类事件：`run.started`、`run.updated`（每秒最多一条）�
 
 真机：
 
-- 在真实群 @ 一个 Bot，活动页出现进行中的任务，运行结束后出现运行记录与 token。
+- 不配置飞书身份创建一个 Bot，在 admin 对话页发送任务，确认 ACP 执行、运行记录与权限卡片都正常。
+- 在真实群 @ 一个 Bot，活动页出现进行中的任务，运行结束后出现运行记录与 token；同一 Bot 的 admin 与飞书会话可以并行。
 - 两个 Bot 互相 @ 到上限，话题里出现说明，待处理出现一条；人回一句后可以继续。
 - 只有一台机器上的两个人同时打开管理页时，批准一次不会重复执行（同一 `requestId` 第二个请求返回已处理）。
 
 ## 16. 交付方式
 
-分支 `docs/admin-bot-spec`，一个提交，只加本文档。不实现、不合并、不动 `main`。
+初始实现已通过 PR #53 合并。本次补充按以下顺序单独交付：
 
-后续实现建议按依赖顺序拆成四个改动，每个单独一个 PR：
-
-1. 环境与档案（`src/daemon/`、`src/identity/`、契约与迁移）。
-2. 运行记录与中止（`src/agent/`、`src/runs.js`、`src/handler.js`）。
-3. 待批准登记、接力上限、未 @ 接手与 `[PASS]` 放宽（`src/handler.js`、`src/feishu.js`、`src/feishu-hub/`、`src/task-delivery.js`）。
-4. 管理页重排（`admin/public/`，依赖前三个的端点）。
+1. Member v3、可选飞书连接与预设头像（`src/daemon/`、契约与迁移）。
+2. admin 本地 transport、组合 transport 与对话接口（`src/channels/`、`src/agent/`、`src/handler.js`）。
+3. 管理页「对话」标签、头像选择器与创建向导重排（`admin/public/`）。
+4. 双频道权限、运行来源、会话恢复与端到端验收。
