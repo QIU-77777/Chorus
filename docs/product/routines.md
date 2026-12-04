@@ -143,7 +143,9 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 - 现有 `FeishuTransport.sendText` 固定使用 `receive_id_type=chat_id`，不能直接传 `open_id`。本方案新增 `sendDirectText(openId, text)` 与 `sendDirectCard(openId, card)`，内部调用 `POST /open-apis/im/v1/messages?receive_id_type=open_id`；返回消息 id 的语义与现有发送方法一致。
 - 私聊发送失败时默认不回落，结果进入待处理。只有显式配置 `fallbackChatId` 时才回落到该群，并在运行记录里注明；未配置回落群不能静默丢弃失败。
 - 去向指定群话题（回复到某条已有消息）本期不做：需要有人在飞书上选一条消息，交互半径太大，见 §14。
-- 结果交付复用现有的文本交付：分片、`uuid` 去重、一小时窗口、失败保留。**不产生表情状态**：例行任务没有源消息，交付记录的 `messageId` 为空，现有实现在 `messageId` 为空时跳过表情的添加与清理（`src/task-delivery.js` 的 `accept` 与 `cleanup`），不需要新字段。
+- 结果交付复用现有分片、`uuid` 去重、一小时窗口与失败保留，但 `TaskDelivery` 需要增加目标类型适配：交付记录新增 `receiveIdType:"chat_id"|"open_id"`，默认 `chat_id`。`open_id` 时调用 `sendDirectText(openId, text, options)`，其余仍调用 `sendText(chatId, text, options)`；两个 transport 方法必须接受相同的 `uuid`、`requireMessageId`、`attemptedAt` 选项并返回消息 id。
+- 私聊回落只允许在接口明确拒绝、且 `deliveryUnknown === false` 时发生。此时把目标切换为 `fallbackChatId`、`receiveIdType` 改为 `chat_id`、清空 `replyTo`，再继续交付；发送结果不明时不回落，避免同一条答复在私聊与群里重复。
+- **不产生表情状态**：例行任务没有源消息，交付记录的 `messageId` 为空，现有实现在 `messageId` 为空时跳过表情的添加与清理（`src/task-delivery.js` 的 `accept` 与 `cleanup`）。
 
 ## 7. 指令模板
 
@@ -365,7 +367,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 | `src/daemon/server.js` | 保留 `public` / `state` 现有语义，新增 `token` 认证；未知 `auth` 取值回 500 |
 | `src/feishu.js` | 新增 `sendDirectText` 与 `sendDirectCard`，使用 `receive_id_type=open_id` |
 | `src/handler.js` | 接受例行运行（会话键、跳过表情、无源消息的交付、`[PASS]` 时不建话题） |
-| `src/task-delivery.js` | 无需改动；确认 `messageId` 为空时不加、不清理表情 |
+| `src/task-delivery.js` | 新增 `receiveIdType` 目标适配；私聊明确拒绝后按 `fallbackChatId` 回落，结果不明时不回落；`messageId` 为空时仍不加、不清理表情 |
 | `src/agent/sessions.js`、`src/agent/sessions-view.js` | 会话 `kind: "routine"` |
 | `src/store.js` | 例行会话的绑定与队列 |
 | `src/daemon/member-schema.js` | 代办人解析（`feishu.ownerOpenId` 回退）与派活范围校验 |
@@ -381,7 +383,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 - 新增 `test/product/routines.test.mjs`：cron 解析与下一次时间计算（含夏令时切换日）、跨日/月/年边界的最小间隔校验、时区校验、错过时间点的跳过与补跑一次、`nextRunAt` 持久化与重启后判断。
 - 新增 `test/product/routines-run.test.mjs`：立即运行、串行（上一次未完成时跳过）、并发上限与排队超时、频率上限、连续失败三次暂停、恢复后计数清零、单次 token 上限中止。
 - 新增 `test/product/routines-trigger.test.mjs`：令牌生成与轮换、错误令牌 401、一分钟内重复触发 429、`{{input}}` 注入、未启用任务 409；同时回归 `public` 健康检查、令牌交换与 `state` GitHub 回调，确认新增 `token` 没有改变现有认证语义。
-- 新增 `test/product/routines-delivery.test.mjs`：三种去向、私聊使用 `receive_id_type=open_id`、未配置 `fallbackChatId` 时不回落、显式回落群、不在目标群 409、`[PASS]` 时不发文本且不建话题、交付不调用表情接口（`messageId` 为空）、分片与 `uuid` 去重沿用。
+- 新增 `test/product/routines-delivery.test.mjs`：三种去向、私聊使用 `receive_id_type=open_id` 且传递 `uuid`/`requireMessageId`/`attemptedAt`、未配置 `fallbackChatId` 时不回落、明确拒绝后显式回落群、结果不明时不回落、不在目标群 409、`[PASS]` 时不发文本且不建话题、交付不调用表情接口（`messageId` 为空）、分片与 `uuid` 去重沿用。
 - 代办人：`feishu:null` 时报 `routine_feishu_missing`；未绑定时启用报 `routine_delegate_missing`，不在派活范围时报 `routine_delegate_forbidden`，绑定且合法后可启用；卡片发给代办人私聊（离线测试用 mock 飞书断言收件人与 `receive_id_type`）。
 - 权限策略三态：`allow-all` 自动允许一次、`ask-all` 每次发卡片、两小时超时按失败处理并计入连续失败。
 
