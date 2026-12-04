@@ -43,7 +43,7 @@ function IdentityStep({ name, onName, avatar, onAvatar }) {
     </div>
     <div class="field">
       <span class="label">${t.avatar.title}</span>
-      <div class="avatar-preview"><${Avatar} name=${name || 'Bot'} avatar=${avatar} size=${64} /></div>
+      <div class="avatar-preview"><${Avatar} name=${name || 'Bot'} avatar=${avatar} size=${64} fallback="default" /></div>
       <div class="avatar-picker" role="group" aria-label=${t.avatar.title}>
         ${avatarPresets.map(
           (item) => html`<button
@@ -55,7 +55,9 @@ function IdentityStep({ name, onName, avatar, onAvatar }) {
             aria-pressed=${String(avatar?.preset === item.preset)}
             data-testid=${`avatar-${item.preset}`}
             onClick=${() => onAvatar({ preset: item.preset, background: item.background })}
-          >${item.glyph}</button>`,
+          >${item.preset === 'default'
+            ? html`<${Avatar} name=${name || 'Bot'} avatar=${{ preset: item.preset, background: item.background }} size=${40} fallback="default" />`
+            : item.glyph}</button>`,
         )}
       </div>
     </div>

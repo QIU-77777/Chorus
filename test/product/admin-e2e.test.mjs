@@ -117,10 +117,25 @@ test('真实后端：创建 Bot 后左栏与 Bot 页按新形态显示，启动�
   await page.waitForFunction(() => /需配置|出错|需登录/.test(document.querySelector('.bot-head .pill')?.textContent || ''))
   await shot(page, '03-real-bot')
   // 各标签页在真实后端上都能加载
-  for (const tab of ['profile', 'environment', 'collaborate', 'account', 'activity', 'chat']) {
+  for (const tab of ['workspace', 'profile', 'environment', 'collaborate', 'account', 'logs']) {
     await page.locator(`nav.tabs a[data-tab="${tab}"]`).click()
     await page.waitForFunction(() => !document.querySelector('#view .state-loading'))
   }
+  const fallback = await h.api('POST', '/api/members', {
+    name: '默认头像 Bot',
+    avatar: null,
+    feishu: null,
+    environment: { name: '默认头像环境', dirs: [{ path: h.mkdir('work'), primary: true }] },
+    profile: { agent: { registryId: 'unmapped', model: null, thoughtLevel: null, role: '', instructions: '' }, permissions: { kinds: {} }, mcpServers: [] },
+    start: false,
+  })
+  assert.equal(fallback.status, 201, fallback.text)
+  await page.goto(`${h.daemon.origin}/#/`)
+  await page.reload()
+  const fallbackSide = page.locator(`.side-bot[data-id="${fallback.json.id}"]`)
+  await fallbackSide.waitFor()
+  await fallbackSide.click()
+  await page.locator('.bot-head .avatar-default').waitFor()
   await page.goto(`${h.daemon.origin}/#/inbox`)
   await page.getByTestId('inbox-count').waitFor()
   await assertClean(page)
@@ -271,7 +286,8 @@ test('模拟层：跳过飞书与 GitHub 创建 Bot，本地对话可用', skip,
   const page = await newPage()
   await page.goto(mockUrl('1', '#/new?agent=claude-acp'))
   await page.getByTestId('wizard-name').fill('Local')
-  await page.getByTestId('avatar-cat-blue').click()
+  assert.equal(await page.getByTestId('avatar-default').getAttribute('aria-pressed'), 'true')
+  await page.getByTestId('avatar-default').getByText('?', { exact: true }).waitFor()
   await page.getByTestId('wizard-next').click()
   await page.locator('#as-model').waitFor()
   await page.getByTestId('wizard-next').click()
@@ -285,9 +301,12 @@ test('模拟层：跳过飞书与 GitHub 创建 Bot，本地对话可用', skip,
   await page.locator('.bot-head h1', { hasText: 'Local' }).waitFor()
   const made = await page.evaluate(() => window.__ocbMock.members.get('local'))
   assert.equal(made.feishu, null)
+  assert.deepEqual(made.avatar, { preset: 'default', background: '#EEF1F5' })
   assert.deepEqual(made.channels, { admin: true, feishu: false })
   assert.equal(made.enabled, true)
-  await page.locator('nav.tabs a[data-tab="chat"]').click()
+  assert.equal(await page.locator('nav.tabs a[data-tab="chat"]').count(), 0)
+  assert.equal(await page.locator('nav.tabs a[data-tab="activity"]').count(), 0)
+  await page.getByTestId('workspace-panel').waitFor()
   await page.getByTestId('chat-input').waitFor()
   await page.getByTestId('chat-input').fill('你好')
   await page.getByTestId('chat-send').click()
@@ -325,6 +344,48 @@ test('模拟层：向导的已有应用入口与验证失败', skip, async () =>
   await page.ctx.close()
 })
 
+test('模拟层：工作台同时展示本地对话与活动摘要', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/m/atlas/workspace'))
+  await page.getByTestId('workspace-panel').waitFor()
+  await page.getByTestId('chat-panel').waitFor()
+  await page.getByTestId('activity-status').waitFor()
+  await page.getByTestId('running-row').first().waitFor()
+  await page.getByTestId('session-list').getByText('修复登录页的样式回归').waitFor()
+  assert.equal(await page.locator('nav.tabs a[data-tab="chat"]').count(), 0)
+  assert.equal(await page.locator('nav.tabs a[data-tab="activity"]').count(), 0)
+  await page.getByTestId('chat-input').fill('尚未发送的草稿')
+  await page.getByTestId('workspace-expand').click()
+  await page.getByTestId('workspace-back').locator('svg').waitFor()
+  assert.equal(await page.getByTestId('chat-panel').isVisible(), false)
+  await page.getByTestId('workspace-back').click()
+  await page.getByTestId('chat-panel').waitFor()
+  assert.equal(await page.getByTestId('chat-input').inputValue(), '尚未发送的草稿')
+  await page.waitForFunction(() => document.querySelector('.workspace-activity')?.scrollTop === 0)
+  await page.getByTestId('chat-input').fill('')
+  await page.getByTestId('running-row').first().waitFor()
+  const chatBox = await page.locator('.workspace-chat .chat-composer').boundingBox()
+  const activityBox = await page.locator('.workspace-activity').boundingBox()
+  assert.ok(chatBox && activityBox)
+  assert.ok(Math.abs(chatBox.y + chatBox.height - (activityBox.y + activityBox.height)) <= 1, '对话输入框底部应与右侧活动列底部齐平')
+  await shot(page, '20-bot-workspace')
+  await page.locator('.chat-body').evaluate((body) => {
+    for (let i = 0; i < 100; i++) {
+      const item = document.createElement('article')
+      item.className = 'msg user'
+      item.textContent = `长历史消息 ${i + 1}`
+      body.append(item)
+    }
+  })
+  const longChatBox = await page.locator('.workspace-chat .chat-composer').boundingBox()
+  const chatBodyBox = await page.locator('.chat-body').boundingBox()
+  assert.ok(longChatBox && chatBodyBox)
+  assert.ok(longChatBox.y + longChatBox.height <= 800, '长历史下输入框仍应留在首屏')
+  assert.ok(await page.locator('.chat-body').evaluate((body) => body.scrollHeight > body.clientHeight), '长历史应在对话区域内滚动')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
 test('模拟层：活动页四块、运行详情事实头与时间线、实时追加', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/m/atlas'))
@@ -352,6 +413,7 @@ test('模拟层：活动页四块、运行详情事实头与时间线、实时�
   // 运行详情：事实头 + 时间线；run.updated 到达后增量追加
   await running.first().getByRole('link', { name: '打开' }).click()
   await page.waitForURL(/#\/runs\/r_live/)
+  await page.getByTestId('run-back').locator('svg').waitFor()
   await page.getByTestId('run-facts').waitFor()
   const facts = await page.getByTestId('run-facts').innerText()
   assert.match(facts, /触发/)
@@ -372,10 +434,13 @@ test('模拟层：会话详情与「在飞书里打开这个话题」', skip, as
   await page.goto(mockUrl('busy', '#/m/atlas'))
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
   await page.waitForURL(/#\/m\/atlas\/sessions\//)
+  await page.locator('a.back-link svg').waitFor()
   await page.getByTestId('messages').getByText(/深色模式下按钮看不清/).waitFor()
   const link = page.getByTestId('session-open-chat')
   assert.match(await link.getAttribute('href'), /applink\.feishu\.cn\/client\/chat\/open\?openChatId=oc_1/)
   await shot(page, '22-session-detail')
+  await page.locator('a.back-link').click()
+  await page.waitForURL(/#\/m\/atlas\/workspace$/)
   await assertClean(page)
   await page.ctx.close()
 })
@@ -414,7 +479,7 @@ test('模拟层：档案——只显示当前保存状态与更新时间，保�
 
 test('模拟层：本地对话显示历史、接收实时消息并处理权限卡片', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('chat', '#/m/echo/chat'))
+  await page.goto(mockUrl('chat', '#/m/echo/workspace'))
   await page.getByTestId('chat-messages').getByText('请检查这个项目的测试覆盖。').waitFor()
   await page.getByTestId('admin-card').getByText('要执行 npm test -- --coverage').waitFor()
   assert.equal(await page.evaluate(() => window.__ocbMock.members.get('echo').feishu), null)
@@ -589,7 +654,9 @@ test('模拟层：旧深链接换成新标签页，刷新后落在同一页', sk
     ['#/m/atlas/directory', /#\/m\/atlas\/profile$/],
     ['#/m/atlas/access', /#\/m\/atlas\/collaborate$/],
     ['#/m/atlas/chats', /#\/m\/atlas\/collaborate$/],
-    ['#/m/atlas/sessions', /#\/m\/atlas\/activity$/],
+    ['#/m/atlas/chat', /#\/m\/atlas\/workspace$/],
+    ['#/m/atlas/activity', /#\/m\/atlas\/workspace$/],
+    ['#/m/atlas/sessions', /#\/m\/atlas\/workspace$/],
   ]
   await page.goto(mockUrl('busy', cases[0][0]))
   await page.waitForFunction(() => location.hash === '#/m/atlas/account')
@@ -660,6 +727,8 @@ test('深色模式跟随系统', skip, async () => {
   await shot(page, '50-bot-list-dark')
   await page.goto(mockUrl('empty', '#/new?agent=claude-acp'))
   await page.getByTestId('wizard-name').waitFor()
+  const avatarBg = await page.getByTestId('avatar-default').locator('.avatar-default').evaluate((node) => getComputedStyle(node).backgroundColor)
+  assert.notEqual(avatarBg, 'rgb(238, 241, 245)', '深色主题下默认头像不应使用浅色内联底色')
   await shot(page, '51-wizard-dark')
   await page.ctx.close()
 })

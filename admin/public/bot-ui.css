@@ -1,0 +1,10 @@
+/*
+ * Bot 默认头像与工作台的样式曾单独放在这里，避免与全站视觉重构冲突。
+ *
+ * 现在这些规则已全部并入 styles.css：底色用主题变量、深浅色各取一档，
+ * 并显式清掉 .chat-body 的 min/max-height（否则输入框会被挤出视口）。
+ *
+ * 为什么不再保留一份：index.html 里 bot-ui.css 在 styles.css 之后加载，
+ * 同名 class 会覆盖 styles.css 的规则。两处定义同一批 class，
+ * 改一处不生效，也不容易查。
+ */
