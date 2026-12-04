@@ -511,8 +511,10 @@ button.agent-card:hover { border-color: var(--outline-hover); }
    把 agent runtime 和状态胶囊推得离活动文字很远。
    胶囊列必须定宽（工作中 70 / 等待处理 82 / 空闲 57），放开 auto 会把前面
    的列整体推来推去，agent runtime 的起点每行都不一样。
-   A 块内「活动 + 状态」间距收窄到 10px，视觉上读成一组；其余是 --sp-lg。 */
-.bot-row { display: grid; grid-template-columns: auto 110px 180px minmax(0, 1fr) 200px 84px auto; align-items: center; column-gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
+   A 块内「活动 + 状态」间距收窄到 10px，视觉上读成一组；其余是 --sp-lg。
+   agent runtime 给 300px：实测真实数据最长「Kimi Code · deepseek-v4.1-flash-working」
+   要 293px。原来按 mock 数据（最长 165px）定成 180px，三行全被截断。 */
+.bot-row { display: grid; grid-template-columns: auto 110px 300px minmax(0, 1fr) 200px 84px auto; align-items: center; column-gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
 .bot-row > .pill { justify-self: start; margin-left: calc(var(--sp-lg) * -1 + 10px); }
 .bot-row-fill { min-width: 0; }
 .bot-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
@@ -526,7 +528,7 @@ a.bot-row:hover { background: var(--canvas-soft); text-decoration: none; }
 /* 窄屏只留头像、名字、状态、按钮四列；占位列必须一起隐藏，否则子元素数与列数对不上 */
 /* 860-1100px：侧栏还在（264px），内容区只剩不到 800px，容不下全部列。
    收起活动文字，A 块只留状态胶囊与按钮；B 块保持身份 + agent runtime。 */
-@media (max-width: 1100px) { .bot-row { grid-template-columns: auto 110px 180px minmax(0, 1fr) 84px auto; } .bot-row-activity { display: none; } }
+@media (max-width: 1100px) { .bot-row { grid-template-columns: auto 110px 300px minmax(0, 1fr) 84px auto; } .bot-row-activity { display: none; } }
 /* 860px 以下侧栏折成单列，内容区变宽，但页面本身已窄：只留头像、名字、状态、按钮。
    占位列必须一起隐藏，否则子元素数与列数对不上，按钮会掉到下一行。 */
 @media (max-width: 900px) { .bot-row { grid-template-columns: auto minmax(0, 1fr) auto auto; } .bot-row-activity, .bot-row-harness, .bot-row-fill { display: none; } }
