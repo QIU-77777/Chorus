@@ -13,6 +13,7 @@ import { createContext } from '../vendor/preact.module.mjs'
 import { useContext, useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from './html.js'
 import { t } from './i18n.js'
+import { IconClose } from './icons.js'
 
 const DlgCtx = createContext(null)
 
@@ -143,7 +144,7 @@ export function DialogHost() {
       >
         <div class="dlg-head">
           <h2>${d.title || ''}</h2>
-          <button type="button" class="icon-btn" aria-label=${t.common.close} onClick=${() => d.el.close('')}>✕</button>
+          <button type="button" class="icon-btn" aria-label=${t.common.close} onClick=${() => d.el.close('')}><${IconClose} /></button>
         </div>
         <div class="dlg-body"><${DlgCtx.Provider} value=${(v) => d.el?.close(encode(v))}>${d.content}</${DlgCtx.Provider}></div>
       </dialog>`,

@@ -96,7 +96,7 @@ admin/public/
 3. **顶部提示**：最多 3 条，内容与 kind 相同则重置计时不新增。
 4. **表格与列表**：`kv`、`list`、`chips`、`section`、`card` 等 class 不变。
 5. **空状态与错误块**：`stateBlock` / `errorBlock` 的文案与 class 不变。
-6. **深色模式**：只依赖 `styles.css` 的变量与 `data-theme`，不新增内联颜色。
+6. **配色**：只依赖 `styles.css` 的变量与 `light-dark()`，不新增内联颜色；浅色与深色跟随系统。
 7. **深链接**：`#/m/:id/:tab`、`#/settings`、`#/wizard`、`#/welcome` 保持可用，刷新后落在同一页。
 
 ## 7. 测试契约

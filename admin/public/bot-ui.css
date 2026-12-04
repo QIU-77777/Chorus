@@ -1,18 +1,10 @@
-/* Bot 默认头像与工作台：独立样式，便于与全站视觉重构合并。 */
-.avatar-default { background: var(--avatar-bg, #EEF1F5); color: #7B8794; }
-.avatar-default-mark { font-size: calc(var(--s, 40px) * .5); font-weight: 600; line-height: 1; transform: translateY(-1px); }
-@media (prefers-color-scheme: dark) { .avatar-default { background: #2B3138; color: #AAB4BE; } }
-
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; block-size: clamp(420px, calc(100dvh - 220px), 900px); }
-.workspace-chat, .workspace-activity { min-width: 0; min-height: 0; }
-.workspace-chat { display: flex; }
-.workspace-chat .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.workspace-chat .chat-head, .workspace-chat .chat-composer, .workspace-chat .chat-error { flex-shrink: 0; }
-.workspace-chat .chat-body { flex: 1; min-height: 0; overflow: auto; }
-.workspace-activity { overflow: auto; overscroll-behavior: contain; }
-.workspace-activity .section { padding: 14px; }
-.workspace-activity .section + .section { border-top: 1px solid var(--border); }
-.workspace-activity .status-bar { flex-wrap: wrap; }
-.runs-compact th:nth-child(3), .runs-compact td:nth-child(3), .runs-compact th:nth-child(5), .runs-compact td:nth-child(5), .runs-compact th:nth-child(6), .runs-compact td:nth-child(6), .runs-compact th:nth-child(7), .runs-compact td:nth-child(7) { display: none; }
-.runs-compact th:nth-child(4) { width: 120px; }
-@media (max-width: 1100px) { .workspace-grid { grid-template-columns: 1fr; grid-template-rows: auto; block-size: auto; } .workspace-chat .chat-body { max-height: 62vh; } .workspace-activity { overflow: visible; } }
+/*
+ * Bot 默认头像与工作台的样式曾单独放在这里，避免与全站视觉重构冲突。
+ *
+ * 现在这些规则已全部并入 styles.css：底色用主题变量、深浅色各取一档，
+ * 并显式清掉 .chat-body 的 min/max-height（否则输入框会被挤出视口）。
+ *
+ * 为什么不再保留一份：index.html 里 bot-ui.css 在 styles.css 之后加载，
+ * 同名 class 会覆盖 styles.css 的规则。两处定义同一批 class，
+ * 改一处不生效，也不容易查。
+ */

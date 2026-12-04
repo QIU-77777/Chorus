@@ -29,10 +29,13 @@ export function Hint({ text }) {
       const h = pop.offsetHeight
       const below = r.bottom + 8
       const above = r.top - h - 8
-      const top = Math.round(below + h > window.innerHeight - 12 && above > 12 ? above : Math.min(below, Math.max(12, window.innerHeight - h - 12)))
+      const flipped = below + h > window.innerHeight - 12 && above > 12
+      const top = Math.round(flipped ? above : Math.min(below, Math.max(12, window.innerHeight - h - 12)))
       pop.style.width = `${Math.round(w)}px`
       pop.style.left = `${left}px`
       pop.style.top = `${top}px`
+      // 气泡从问号那一侧长出来：放在下方就从顶边缩放，翻到上方就从底边缩放
+      pop.style.transformOrigin = flipped ? 'bottom center' : 'top center'
     }
 
     // beforetoggle 先把位置定好（此时高度还量不到，按默认方向算），打开后再按真实高度校正一次，
