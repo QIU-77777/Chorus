@@ -18,11 +18,20 @@ try {
 
 export const presetAvatar = (avatar) => avatarPresets.find((item) => item.preset === avatar?.preset) || null
 
-/** OCB 默认 Bot 头像：浅色填充与问号。 */
+/** OCB 默认 Bot 头像：机器人图标。
+ *  内联而不是 <img>：图片上下文里 SVG 拿不到 currentColor，颜色没法跟主题走。
+ *  viewBox 0 0 1024 1024，尺寸交给 CSS（宽高都按 --s 的比例）。 */
+const BOT_ICON = html`<svg class="avatar-default-mark" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"
+  ><path d="M554.666667 251.733333V341.333333h341.333333v426.666667H170.666667V341.333333h341.333333V251.733333c-25.6-8.533333-42.666667-34.133333-42.666667-59.733333 0-34.133333 29.866667-64 64-64s64 29.866667 64 64c0 29.866667-17.066667 51.2-42.666666 59.733333zM512 384H213.333333v341.333333h640V384h-341.333333z m-384 85.333333v213.333334H85.333333v-213.333334h42.666667z m853.333333 0v213.333334h-42.666666v-213.333334h42.666666zM384 597.333333c-25.6 0-42.666667-17.066667-42.666667-42.666666s17.066667-42.666667 42.666667-42.666667 42.666667 17.066667 42.666667 42.666667-17.066667 42.666667-42.666667 42.666666z m298.666667 0c-25.6 0-42.666667-17.066667-42.666667-42.666666s17.066667-42.666667 42.666667-42.666667 42.666667 17.066667 42.666666 42.666667-17.066667 42.666667-42.666666 42.666666z"
+/></svg>`
+
+/** 机器人图标本体：选择器里直接用，不套 .avatar-default（按钮自己已有底色） */
+export function DefaultAvatarMark() {
+  return BOT_ICON
+}
+
 export function DefaultAvatar({ size = 40 }) {
-  return html`<span class="avatar avatar-default" style=${`--s:${size}px`} aria-hidden="true">
-    <span class="avatar-default-mark">?</span>
-  </span>`
+  return html`<span class="avatar avatar-default" style=${`--s:${size}px`} aria-hidden="true">${BOT_ICON}</span>`
 }
 
 /**

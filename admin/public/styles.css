@@ -366,14 +366,24 @@ details.fold > .fold-body { padding: var(--sp-xs) var(--sp-lg) var(--sp-lg); }
 .avatar-preset { background: var(--avatar-bg, var(--canvas-soft)); font-size: calc(var(--s, 40px) * 0.52); box-shadow: 0 0 0 1px var(--hairline); }
 /* 默认头像：中性底 + 问号，不占用品牌色。
    注意这里不能只写 var(--avatar-bg)：预设数据会把浅色底色 #EEF1F5 内联进来，
-   在近黑画布上就是一块刺眼的白盘。所以默认头像不认内联底色，深浅色各取一档。 */
-.avatar-default { background: var(--canvas-mid); color: var(--body-mid); box-shadow: 0 0 0 1px var(--hairline); }
-.avatar-default-mark { font-size: calc(var(--s, 40px) * .5); font-weight: 400; line-height: 1; transform: translateY(-1px); }
+   在近黑画布上就是一块刺眼的白盘。所以默认头像不认内联底色，深浅色各取一档。
+   不加描边：选择器里外层 .avatar-choice 已经有选中环，再加一层就成了白环套黑圆。 */
+.avatar-default { background: var(--canvas-mid); color: var(--body-mid); }
+/* 机器人图标：颜色跟 currentColor 走，深浅色自动适配。
+   尺寸按头像直径的 56%，用 calc 而不是百分比——百分比参照的是父容器实际尺寸，
+   在 grid 布局加 border 的情况下那不是正方形，图标会被压扁。 */
+.avatar-default-mark { width: calc(var(--s, 40px) * 0.56); height: calc(var(--s, 40px) * 0.56); display: block; }
 .avatar-preview { display: flex; align-items: center; gap: var(--sp-md); padding: var(--sp-md) 0; }
 .avatar-picker { display: flex; flex-wrap: wrap; gap: 10px; }
 .avatar-choice { width: 48px; height: 48px; border: 1px solid var(--hairline); border-radius: 50%; background: var(--avatar-bg); font-size: 24px; line-height: 1; cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
 .avatar-choice:hover { border-color: var(--outline-hover); }
 .avatar-choice[aria-pressed='true'] { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+/* 选择器里的默认头像：按钮自己就是底色，图标直接放在上面，不套 .avatar-default。
+   底色与预览区一致用 --canvas-mid，否则选择器是浅灰白、预览是深灰，看着像两个东西。
+   padding: 0 去掉 button 默认内边距，内容区才是正方形。 */
+.avatar-choice-default { display: grid; place-items: center; width: 100%; height: 100%; color: var(--body-mid); }
+.avatar-choice-default .avatar-default-mark { width: 26px; height: 26px; }
+.avatar-choice:has(.avatar-choice-default) { background: var(--canvas-mid); padding: 0; }
 .avatar-img.is-broken { visibility: hidden; }
 /* 二维码：始终白底，保证可扫描 */
 .qr { display: inline-block; padding: 10px; background: #fff; border-radius: var(--radius); border: 1px solid var(--hairline); }
