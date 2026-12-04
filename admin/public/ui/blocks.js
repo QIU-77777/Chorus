@@ -18,12 +18,22 @@ try {
 
 export const presetAvatar = (avatar) => avatarPresets.find((item) => item.preset === avatar?.preset) || null
 
+/** OCB 默认 Bot 头像：浅色填充与一道斜细线。 */
+export function DefaultAvatar({ size = 40, background = '#EEF1F5' }) {
+  return html`<span class="avatar avatar-default" style=${`--s:${size}px;--avatar-bg:${background}`} aria-hidden="true">
+    <svg viewBox="0 0 24 24" width="60%" height="60%" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <path d="M8.5 15.5 15.5 8.5" />
+    </svg>
+  </span>`
+}
+
 /**
- * 头像。Bot 预设头像使用内置字形与颜色；品牌头像使用官方图标；其余使用名字首字。
+ * 头像。Bot 预设头像使用内置字形与颜色；品牌头像使用官方图标；其余使用名字首字或默认头像。
  */
-export function Avatar({ name, size = 40, brand = null, avatar = null }) {
+export function Avatar({ name, size = 40, brand = null, avatar = null, fallback = 'initial' }) {
   const vars = `--h:${hue(name)};--s:${size}px`
   const preset = presetAvatar(avatar)
+  if (preset?.preset === 'default') return html`<${DefaultAvatar} size=${size} background=${preset.background} />`
   if (preset) {
     return html`<span class="avatar avatar-preset" style=${`--s:${size}px;--avatar-bg:${preset.background}`} aria-hidden="true">${preset.glyph}</span>`
   }
@@ -32,6 +42,7 @@ export function Avatar({ name, size = 40, brand = null, avatar = null }) {
       ><img class="avatar-img" src=${brand.avatar} alt="" width=${size} height=${size} loading="lazy" decoding="async"
     /></span>`
   }
+  if (fallback === 'default') return html`<${DefaultAvatar} size=${size} />`
   return html`<span class="avatar" style=${vars} aria-hidden="true">${initial(name)}</span>`
 }
 
@@ -39,7 +50,7 @@ export function Avatar({ name, size = 40, brand = null, avatar = null }) {
 export const AgentIcon = ({ agent, size = 40 }) => html`<${Avatar} name=${agent?.name || ''} size=${size} brand=${brandOf(agent?.registryId)} />`
 
 /** Bot 头像：用这个 Bot 运行的那个本地智能体的品牌图标 */
-export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${member?.name} size=${size} avatar=${member?.avatar} brand=${brandOf(member?.agent?.registryId)} />`
+export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${member?.name} size=${size} avatar=${member?.avatar} brand=${brandOf(member?.agent?.registryId)} fallback="default" />`
 
 /**
  * Bot 头像 + 右下角的本地智能体角标（16px）。悬停显示本地智能体名与版本。
@@ -47,7 +58,7 @@ export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${me
 export function BotAvatar({ member, agent, size = 44 }) {
   const label = agent ? `${agent.name}${agent.version ? ` ${agent.version}` : ''}` : null
   return html`<span class="bot-avatar" style=${`--s:${size}px`} title=${label || undefined}>
-    <${Avatar} name=${member?.name} size=${size} avatar=${member?.avatar} brand=${brandOf(member?.agent?.registryId)} />
+    <${Avatar} name=${member?.name} size=${size} avatar=${member?.avatar} brand=${brandOf(member?.agent?.registryId)} fallback="default" />
     ${agent
       ? html`<span class="bot-avatar-badge" aria-hidden="true"><${Avatar} name=${agent.name || ''} size=${16} brand=${brandOf(agent.registryId)} /></span>`
       : null}

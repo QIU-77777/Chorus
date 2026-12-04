@@ -1,4 +1,5 @@
 [
+  { "preset": "default", "label": "默认头像", "background": "#EEF1F5" },
   { "preset": "cat-blue", "label": "蓝猫", "glyph": "🐱", "background": "#DCEBFF" },
   { "preset": "fox-orange", "label": "橙狐", "glyph": "🦊", "background": "#FFE3CC" },
   { "preset": "panda-green", "label": "青竹熊猫", "glyph": "🐼", "background": "#DDF3E4" },

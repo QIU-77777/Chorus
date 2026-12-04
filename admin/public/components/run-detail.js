@@ -93,7 +93,7 @@ export function RunPage({ route }) {
   const m = getMember(memberId)
   const agent = getAgent(m?.agent?.registryId)
   const session = sessions.find((x) => x.key === data?.run?.sessionKey) || null
-  const back = m ? botHref(m.id, 'activity') : '#/'
+  const back = m ? botHref(m.id, 'workspace') : '#/'
 
   if (error && !data) {
     return html`<div class="page">

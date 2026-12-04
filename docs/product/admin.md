@@ -10,8 +10,8 @@
 |---|---|
 | `#/` | Bot 列表（没有 Bot 时进欢迎页） |
 | `#/new` | 新建向导：Bot 身份 → 大脑 → 环境 → 连接 → 确认并启动 |
-| `#/m/:id` | Bot 页，默认 `activity` |
-| `#/m/:id/:tab` | `activity` `chat` `profile` `environment` `collaborate` `account` `logs` |
+| `#/m/:id` | Bot 页，默认 `workspace` |
+| `#/m/:id/:tab` | `workspace` `profile` `environment` `collaborate` `account` `logs` |
 | `#/m/:id/sessions/:key` | 会话详情（含「在飞书里打开这个话题」） |
 | `#/runs/:runId?m=:id` | 一次运行的事实头与事件时间线（进行中按 `run.updated` 追加） |
 | `#/inbox` | 待处理四类 |
@@ -20,7 +20,7 @@
 | `#/settings` | 设置 |
 | `#/welcome` | 首次引导 |
 
-旧深链接就地换成新地址：`identity` → `account`、`directory` → `profile`、`access` 与 `chats` → `collaborate`、`sessions` → `activity`。
+旧深链接就地换成新地址：`identity` → `account`、`directory` → `profile`、`access` 与 `chats` → `collaborate`、`chat`、`activity` 与 `sessions` → `workspace`。
 
 | 文件 | 职责 |
 |---|---|
@@ -32,11 +32,11 @@
 | `core/runfmt.js` `core/profile.js` | 运行记录的排版；权限三态的取值 |
 | `components/shell.js` | 左栏 + 主区 |
 | `components/wall.js` `member.js` | Bot 列表；Bot 页头部与标签页 |
-| `components/bot-*.js` | 活动、本地对话、当前档案、环境、协作、账号、日志 |
+| `components/bot-*.js` | 工作台、活动摘要、本地对话、当前档案、环境、协作、账号、日志 |
 | `components/run-detail.js` `inbox.js` `envs.js` | 运行详情、待处理、环境库 |
 | `components/wizard.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步与本地智能体目录 |
 | `components/dirs.js` `env-vars.js` | 目录选择（单目录 / 环境多目录）与环境变量编辑 |
-| `avatars.json` `ui/blocks.js` | 内置 Bot 头像与颜色；没有预设时使用本地智能体品牌图标 |
+| `avatars.json` `ui/blocks.js` | 内置 Bot 头像与颜色；默认头像使用 OCB 图标，旧数据没有头像时优先使用本地智能体品牌图标 |
 | `mock/mock-server.js` | 浏览器内模拟层，按契约形状模拟全部端点 |
 
 ## 模拟层
@@ -49,11 +49,11 @@
 
 五步顺序为「Bot 身份 → 大脑 → 环境 → 连接 → 确认并启动」。第一步只填名称并选择内置头像与颜色。第四步同时提供飞书与 GitHub 配置，两者都可以跳过。跳过飞书时创建载荷使用 `feishu:null`，Bot 仍以 `start:true` 启动，并直接进入可用的本地对话。
 
-头像只引用 `avatars.json` 里的内置预设，不上传图片。未选择预设时使用本地智能体品牌图标。
+头像只引用 `avatars.json` 里的内置预设，不上传图片。第一项是默认头像，新建 Bot 默认选中。明确选择默认头像后始终显示 OCB 默认图标；旧数据没有头像时优先使用本地智能体品牌图标，没有本地智能体时显示默认头像。
 
 ## 本地对话
 
-Bot 页的「对话」标签使用 admin 本地频道。页面加载 `GET /api/members/:id/admin/messages` 返回的消息与卡片，发送消息调用同一路径的 `POST`，卡片动作调用 `POST /api/members/:id/admin/cards/:cardId/actions`。`admin.message` 与 `admin.card` 的 SSE 事件直接追加到页面。
+Bot 页的「工作台」左侧使用 admin 本地频道，右侧显示活动摘要。页面加载 `GET /api/members/:id/admin/messages` 返回的消息与卡片，发送消息调用同一路径的 `POST`，卡片动作调用 `POST /api/members/:id/admin/cards/:cardId/actions`。`admin.message` 与 `admin.card` 的 SSE 事件直接追加到页面。点击「查看全部活动」后，在同一标签内查看完整活动记录。
 
 本地对话不依赖飞书连接。没有飞书连接时，协作页显示连接指引，账号页显示「连接飞书」入口。
 
