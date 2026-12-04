@@ -43,16 +43,33 @@ export function Hint({ text }) {
     const onToggle = (e) => {
       if (e.newState === 'open') place()
     }
+    // 鼠标移开 1 秒后关闭。原生 popover 不会因为鼠标移开而关，之前只能靠 Esc
+    // 或点空白处，气泡会一直挂在那儿。
+    // 移进气泡本身算继续阅读：取消计时，移出气泡才重新计时。
+    let closeTimer = 0
     const onEnter = () => {
+      clearTimeout(closeTimer)
       if (!pop.matches(':popover-open')) pop.showPopover?.()
     }
+    const onLeave = () => {
+      clearTimeout(closeTimer)
+      closeTimer = setTimeout(() => pop.matches(':popover-open') && pop.hidePopover?.(), 1000)
+    }
+    const onPopEnter = () => clearTimeout(closeTimer)
     pop.addEventListener('beforetoggle', onToggle)
     pop.addEventListener('toggle', onToggle)
     btn.addEventListener('mouseenter', onEnter)
+    btn.addEventListener('mouseleave', onLeave)
+    pop.addEventListener('mouseenter', onPopEnter)
+    pop.addEventListener('mouseleave', onLeave)
     return () => {
+      clearTimeout(closeTimer)
       pop.removeEventListener('beforetoggle', onToggle)
       pop.removeEventListener('toggle', onToggle)
       btn.removeEventListener('mouseenter', onEnter)
+      btn.removeEventListener('mouseleave', onLeave)
+      pop.removeEventListener('mouseenter', onPopEnter)
+      pop.removeEventListener('mouseleave', onLeave)
     }
   }, [text])
 
