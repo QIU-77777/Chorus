@@ -37,11 +37,16 @@
   --accent-breeze: #a0c3ec;
   --accent-midnight: #0d1726;
 
-  /* ── 语义色：管理页要看得出运行状态，深色取品牌强调色，浅色取同色相的深一档 ── */
-  --ok: light-dark(#2f6fb5, var(--accent-breeze));
-  --warn: light-dark(#c2410c, var(--accent-sunset));
-  --danger: light-dark(#c92a2a, #ff7a7a);
-  --info: light-dark(#6d28d9, var(--accent-twilight));
+  /* ── 状态语义色：一个状态一个含义，不共用 ──
+     品牌调色板（DESIGN.md）里没有绿 / 琥珀 / 红，这三个是功能色；
+     蓝、橙、紫取自品牌强调色 breeze / sunset / twilight。
+     浅色取同色相的深一档，保证白底上的对比度。 */
+  --ok: light-dark(#1a8f4c, #4cc982);                        /* 绿：正常待命、成功 */
+  --info: light-dark(#2f6fb5, var(--accent-breeze));         /* 蓝：进行中 */
+  --warn: light-dark(#b26a00, #f0b254);                      /* 琥珀：需要关注 */
+  --fix: light-dark(#c2410c, var(--accent-sunset));          /* 橙：需要修复 */
+  --danger: light-dark(#c92a2a, #ff7a7a);                    /* 红：故障 */
+  --transit: light-dark(#6d28d9, var(--accent-twilight));    /* 紫：过渡状态 */
   --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
   --warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
   --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
@@ -204,12 +209,13 @@ table.runs th,
 
 /* 状态字形：一个点，颜色就是状态 */
 .glyph { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--body-mid); }
-.glyph-working { background: var(--ok); animation: pulse 1.2s ease-in-out infinite; }
+.glyph-working { background: var(--info); animation: pulse 1.2s ease-in-out infinite; }
 .glyph-idle, .glyph-running { background: var(--ok); }
-.glyph-pending, .glyph-needsLogin, .glyph-needsConfig { background: var(--warn); }
+.glyph-pending { background: var(--warn); }
+.glyph-needsLogin, .glyph-needsConfig { background: var(--fix); }
 .glyph-error { background: var(--danger); }
 .glyph-stopped { background: transparent; border: 1.5px solid var(--body-mid); }
-.glyph-starting, .glyph-stopping { background: var(--info); animation: pulse 1.2s ease-in-out infinite; }
+.glyph-starting, .glyph-stopping { background: var(--transit); animation: pulse 1.2s ease-in-out infinite; }
 .conn-banner { background: var(--warn-soft); color: var(--warn); text-align: center; padding: var(--sp-sm); font-size: 13px; border-bottom: 1px solid var(--hairline); }
 .page { max-width: 1200px; margin: 0 auto; padding: var(--sp-3xl) var(--sp-xl) var(--sp-4xl); }
 .page-narrow { max-width: 760px; }
@@ -314,11 +320,13 @@ details.fold > .fold-body { padding: var(--sp-xs) var(--sp-lg) var(--sp-lg); }
 .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .pill .dot.pulse { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: 0.3; } }
-.pill-running, .pill-working, .pill-idle { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+/* 每个状态一个颜色：工作中蓝、空闲绿、等待处理琥珀、需登录/需配置橙、出错红、启停中紫 */
+.pill-working { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+.pill-idle, .pill-running { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
 .pill-pending { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
-.pill-needsLogin, .pill-needsConfig { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.pill-needsLogin, .pill-needsConfig { color: var(--fix); border-color: color-mix(in srgb, var(--fix) 35%, transparent); }
 .pill-error { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); }
-.pill-starting, .pill-stopping { color: var(--info); border-color: color-mix(in srgb, var(--info) 35%, transparent); }
+.pill-starting, .pill-stopping { color: var(--transit); border-color: color-mix(in srgb, var(--transit) 35%, transparent); }
 .tag {
   display: inline-block; padding: 1px 8px; border-radius: var(--pill);
   border: 1px solid var(--hairline); background: transparent; color: var(--body-mid);
