@@ -10,6 +10,7 @@ import { navigate, botHref } from '../core/router.js'
 import { store, loadMembers, loadAgents, getMember, getAgent, setStatus, refreshMember } from '../core/store.js'
 import { botStatus, isActive } from '../core/status.js'
 import { BotAvatar, StatusPill, StateBlock } from '../ui/blocks.js'
+import { IconMore } from '../ui/icons.js'
 import { toast } from '../ui/toast.js'
 import { confirmDialog, showDialog, useDialogClose } from '../ui/dialog.js'
 import { useStore } from '../core/hooks.js'
@@ -217,7 +218,7 @@ function Menu({ label, children }) {
     return () => document.removeEventListener('click', onDoc)
   }, [])
   return html`<details class="menu" ref=${ref}>
-    <summary class="btn btn-ghost" aria-label=${label} data-testid="bot-menu">⋯</summary>
+    <summary class="btn btn-ghost" aria-label=${label} data-testid="bot-menu"><${IconMore} /></summary>
     <div
       class="menu-pop"
       onClick=${() => {

@@ -645,7 +645,7 @@ SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`�
 | `admin/public/core/router.js`、`core/status.js`、`core/store.js`、`core/hooks.js` | 新路由；两个新错误码；活动与待办状态 |
 | `admin/public/copy.zh.js` | 新增文案；全文 43 处「智体」改为「Bot」，旧键位尽量复用 |
 | `admin/public/mock/mock-server.js` | 新端点；`?mock=busy` 场景：一个在跑的任务、一条待批准、一条送达不明、一次被拦下的接力 |
-| `admin/public/styles.css` | 左栏外壳、列表行、时间线；沿用现有变量与 `light-dark()` |
+| `admin/public/styles.css` | 左栏外壳、列表行、时间线；变量按 `DESIGN.md` 统一 |
 | `docs/product/admin.md`、`README.md` | 新的信息架构、截图、升级说明 |
 
 ## 15. 验收

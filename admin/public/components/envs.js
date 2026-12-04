@@ -10,6 +10,7 @@ import { api } from '../core/api.js'
 import { store, loadEnvironments, loadMembers, getMember, refreshMember } from '../core/store.js'
 import { useStore } from '../core/hooks.js'
 import { StateBlock, ErrorBlock } from '../ui/blocks.js'
+import { IconBack } from '../ui/icons.js'
 import { Hint } from '../ui/hint.js'
 import { showDialog, useDialogClose, confirmDialog } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
@@ -93,13 +94,13 @@ export function EnvEditPage({ route }) {
 
   if (error) {
     return html`<div class="page">
-      <p style="margin-bottom:12px"><a href="#/envs">← ${t.envs.back}</a></p>
+      <p style="margin-bottom:12px"><a class="back-link" href="#/envs"><${IconBack} /> ${t.envs.back}</a></p>
       <${StateBlock} kind="empty" title=${err404(error) ? t.envs.notFound : error.message} />
     </div>`
   }
   if (!env || !draft) {
     return html`<div class="page">
-      <p style="margin-bottom:12px"><a href="#/envs">← ${t.envs.back}</a></p>
+      <p style="margin-bottom:12px"><a class="back-link" href="#/envs"><${IconBack} /> ${t.envs.back}</a></p>
       <${StateBlock} kind="loading" />
     </div>`
   }
@@ -162,7 +163,7 @@ export function EnvEditPage({ route }) {
   }
 
   return html`<div class="page">
-    <p style="margin-bottom:12px"><a href="#/envs">← ${t.envs.back}</a></p>
+    <p style="margin-bottom:12px"><a class="back-link" href="#/envs"><${IconBack} /> ${t.envs.back}</a></p>
     <div class="page-head">
       <h1>${env.name}</h1>
       <button class="btn btn-sm btn-ghost" style="color:var(--danger)" onClick=${remove} data-testid="env-delete">${t.envs.delete}</button>

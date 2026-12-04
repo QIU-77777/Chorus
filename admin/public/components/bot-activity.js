@@ -10,6 +10,7 @@ import { onEvent } from '../core/events.js'
 import { getMember } from '../core/store.js'
 import { botStatus, runCounts } from '../core/status.js'
 import { StateBlock, ErrorBlock, StatusPill, OutcomeTag } from '../ui/blocks.js'
+import { IconBack } from '../ui/icons.js'
 import { toast } from '../ui/toast.js'
 import { botHref, runHref, sessionHref, navigate } from '../core/router.js'
 import { relTime, clockTime, shortDuration, kTokens, chatAppLink } from '../core/util.js'
@@ -259,7 +260,7 @@ export function SessionPage({ route }) {
   const link = session?.chatId ? chatAppLink(session.chatId, m?.feishu?.domain) : null
 
   return html`<div class="page">
-    <p style="margin-bottom:12px"><a href=${botHref(memberId, 'activity')}>← ${t.sessions.back}</a></p>
+    <p style="margin-bottom:12px"><a class="back-link" href=${botHref(memberId, 'activity')}><${IconBack} /> ${t.sessions.back}</a></p>
     ${missing
       ? html`<${StateBlock} kind="empty" title=${t.sessions.notFound} />`
       : html`<div class="card">

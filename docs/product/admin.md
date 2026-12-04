@@ -1,6 +1,6 @@
 # 管理页（T4）
 
-目录 `admin/public/`，由守护进程静态托管。零构建：原生 ES 模块 + Preact + htm（产物在 `vendor/`，见 `docs/product/admin-frontend.md`），样式用 CSS 变量与 `light-dark()`，浅色与深色跟随系统。
+目录 `admin/public/`，由守护进程静态托管。零构建：原生 ES 模块 + Preact + htm（产物在 `vendor/`，见 `docs/product/admin-frontend.md`），样式用 CSS 变量，视觉规范见仓库根目录 `DESIGN.md`（xAI 风格：近黑画布、白色描边 pill、8px 卡片 + hairline 边框、字重 400、等宽大写眉题）。画布只有深色一种，不提供浅色。
 
 界面的信息架构见 `docs/product/bot-admin.md`：左栏是 Bot，每个 Bot 的默认视图是它此刻在做什么，配置分成档案、环境、账号三处。界面上这个单元叫「Bot」，接口与磁盘上仍叫 `member`。
 

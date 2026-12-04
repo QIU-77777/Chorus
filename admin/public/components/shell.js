@@ -14,6 +14,7 @@ import { botHref } from '../core/router.js'
 import { botStatus, isActive } from '../core/status.js'
 import { getAgent } from '../core/store.js'
 import { StatusGlyph } from '../ui/blocks.js'
+import { IconPlus } from '../ui/icons.js'
 import { activityLine, activityOf, harnessLine, loadActivity, initActivityEvents, subscribeActivity } from '../core/activity.js'
 
 /** 左栏会显示的全部字段：这些变了才重绘 */
@@ -88,7 +89,7 @@ export function Shell({ route, onLogout, children }) {
             </li>`
           })}
         </ul>
-        <a class="side-add" href="#/new" data-testid="side-new">＋ ${t.shell.newBot}</a>
+        <a class="side-add" href="#/new" data-testid="side-new"><${IconPlus} /> ${t.shell.newBot}</a>
       </div>
       <div class="side-foot">
         <a href="#/envs" data-testid="nav-envs" aria-current=${nav === 'envs' ? 'page' : undefined}>
