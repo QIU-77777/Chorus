@@ -47,6 +47,9 @@
   /* ── 文字 ── */
   --ink: light-dark(#0a0a0a, #ffffff);
   --ink-hover: light-dark(#17191d, #fafaf7);
+  /* 反色按钮 hover 的填充。--ink-hover 只比 --ink 浅 13 个色阶，按钮上肉眼看不出变化；
+     按钮需要更明显的一档（参照 Grok：黑色填充明显变浅，文字保持白色）。 */
+  --ink-btn-hover: light-dark(#33363c, #e4e4e1);
   --body: light-dark(#3a3f47, #dadbdf);
   --body-mid: light-dark(#667085, #7d8187);
 
@@ -259,9 +262,13 @@ table.runs th,
 .btn:hover { background: var(--canvas-soft); border-color: var(--outline-hover); text-decoration: none; }
 .btn:active { background: var(--canvas-mid); }
 .btn:disabled, .btn[aria-disabled='true'] { opacity: 0.4; cursor: not-allowed; }
-/* 主按钮是唯一的白底例外 */
+/* 主按钮是唯一的白底例外。
+   hover 必须显式写 color：按钮可能是 <a>，而 a:hover 的 color: var(--ink-hover)
+   特异性更高，会把文字也改成深色 —— 深字配深底，整个按钮糊成一块黑。
+   参照 Grok 的做法：hover 只把填充调浅一档，文字保持白色。 */
 .btn-primary { background: var(--ink); border-color: var(--ink); color: var(--canvas); }
-.btn-primary:hover { background: var(--ink-hover); border-color: var(--ink-hover); }
+.btn-primary:hover { background: var(--ink-btn-hover); border-color: var(--ink-btn-hover); color: var(--canvas); }
+.btn-primary:active { background: var(--ink); border-color: var(--ink); color: var(--canvas); }
 .btn-danger { background: transparent; border-color: color-mix(in srgb, var(--danger) 60%, transparent); color: var(--danger); }
 .btn-danger:hover { background: var(--danger-soft); border-color: var(--danger); }
 .btn-ghost { border-color: transparent; background: transparent; color: var(--body-mid); }
