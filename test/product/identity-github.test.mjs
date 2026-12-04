@@ -226,14 +226,14 @@ test('成员 GitHub 状态：off、PAT 有效/失效、非 App 无安装信息',
   try {
     const cwd = x.h.mkdir('work')
     const fs = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
-    const off = await x.h.api('POST', '/api/members', { ...memberInput(cwd, { id: 'off1', name: 'off1', feishu: { appId: 'c', appSecretRef: fs.json.ref } }), start: false })
+    const off = await x.h.api('POST', '/api/members', { ...memberInput(cwd, { id: 'off1', name: 'off1', feishu: { appId: 'c1', appSecretRef: fs.json.ref } }), start: false })
     assert.equal(off.status, 201)
     assert.deepEqual((await x.h.api('GET', '/api/members/off1/github')).json, { mode: 'off', botLogin: null, installationId: null, tokenValid: null, checkedAt: null, error: null })
     assert.equal((await x.h.api('GET', '/api/members/off1/github/installations')).json.error, 'github_not_app')
 
     const pat = (await x.h.api('POST', '/api/github/credentials/verify', { mode: 'pat', token: 'ghp_goodtoken' })).json
     const fs2 = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
-    const m = await x.h.api('POST', '/api/members', { ...memberInput(cwd, { id: 'pat1', name: 'pat1', feishu: { appId: 'c', appSecretRef: fs2.json.ref } }), github: { mode: 'pat', gitName: 'octo', gitEmail: 'o@x', pat: { tokenRef: pat.stagedRefs.token, login: 'octo' } }, start: false })
+    const m = await x.h.api('POST', '/api/members', { ...memberInput(cwd, { id: 'pat1', name: 'pat1', feishu: { appId: 'c2', appSecretRef: fs2.json.ref } }), github: { mode: 'pat', gitName: 'octo', gitEmail: 'o@x', pat: { tokenRef: pat.stagedRefs.token, login: 'octo' } }, start: false })
     assert.equal(m.status, 201, m.text)
     const s1 = (await x.h.api('GET', '/api/members/pat1/github')).json
     assert.equal(s1.tokenValid, true)

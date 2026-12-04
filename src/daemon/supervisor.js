@@ -128,7 +128,8 @@ export class MemberSupervisor {
         if (err?.code !== 'not_implemented') logger.warn(`成员 ${id} 回收 ${label} 失败: ${err.message}`)
       }
     }
-    if (this.ctx().members.get(id)?.feishu) await quiet('飞书连接', () => modules.feishuHub.hub.disconnect(id))
+    // 即使已断开飞书配置，也要清理旧连接；否则旧长连接会继续处理群消息
+    await quiet('飞书连接', () => modules.feishuHub.hub.disconnect(id))
     if (r.bridge) await quiet('桥接', () => r.bridge.stop())
     if (r.driver) await quiet('本地智能体', () => r.driver.stop())
     r.bridge = null

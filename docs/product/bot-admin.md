@@ -335,6 +335,7 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 - `avatar` 只引用内置预设，不上传图片。`preset` 为 1-32 位小写字母、数字和连字符；`background` 为六位十六进制颜色。`avatar:null` 表示使用 harness 品牌图标。
 - `feishu:null` 时 Bot 仍可启动，但只有 admin 本地频道；不能加入群聊，也不会产生飞书表情或卡片。
 - `feishu` 配置后，admin 与飞书两个频道同时可用。
+- 同一个 `feishu.appId` 只能绑定一个 Bot。创建或换绑时返回 409 `feishu_app_in_use`；历史数据若存在重复绑定，同一应用只允许一条已启动长连接，第二个 Bot 启动失败，避免一条群消息被多个 Bot 同时处理。
 - `permissions` 属于档案，结构仍是 `permissions.kinds` 三态表，见 §9.2。
 - `PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`environmentId`、`env`、`feishu`、`github`；`agent` 与 `permissions` 仍返回 `field_moved`。
 

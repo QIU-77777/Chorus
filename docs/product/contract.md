@@ -569,7 +569,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - `GET /api/members/:id/sessions/:key/messages?limit=100&before=…` → `{messages:[{id, role:'user'|'assistant'|'system', text, senderName|null, at, toolSummary|null, runId?}], nextBefore|null}`。`:key` 需要 URL 编码。
 - `POST /api/members/:id/admin/messages` 请求 `{text}` → 202 `{messageId}`。消息进入 `admin:<memberId>` 会话，与飞书共用 Bridge、ACP 进程、队列和权限策略。Bot 未运行时返回 409 `member_not_running`。
 - `GET /api/members/:id/admin/messages?limit=100&before=…` → `{messages:[…], cards:[{id, memberId, chatId, card, at}]}`。消息来自会话历史；卡片只含当前进程中的临时卡片。Bot 未运行时返回 409 `member_not_running`。
-- `POST /api/members/:id/admin/cards/:cardId/actions` 请求 `{action, value}` → 与飞书卡片回调相同的 `{toast}`。动作交给同一个 `Bridge.onCardAction`，卡片不存在返回 404，Bot 未运行时返回 409 `member_not_running`。
+- `POST /api/members/:id/admin/cards/:cardId/actions` 请求 `{action:string, value:object}` → 与飞书卡片回调相同的 `{toast}`。服务端把动作名与 value 合成 `{a:action, ...value}` 后交给同一个 `Bridge.onCardAction`。admin 卡片是飞书卡片 2.0 的简化投影：`{type, title, detail, actions:[{action, value, label}], status}`；卡片不存在返回 404，Bot 未运行时返回 409 `member_not_running`。
 
 admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选择频道。未配置飞书连接的 Bot 只启动 ACP 与 admin Bridge，`status.feishu` 为 `null`。admin 文本通过 `admin.message` 推送，权限与队列卡片通过 `admin.card` 推送，不调用飞书接口，也不添加飞书表情。重启后会话历史保留，临时卡片与待批准登记随进程清空。
 
@@ -639,6 +639,8 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 | `env_not_found` | 404 | T0 / T2 | 环境或环境变量不存在：T0 是成员引用的环境被删（同时是启动失败码），T2 是共享变量 / 成员变量不存在 |
 | `env_exists` | 409 | T0 | 环境 id 已存在 |
 | `env_in_use` | 409 | T0 | 删除环境时仍有智体引用，`usedBy` 列出 id |
+| `feishu_app_in_use` | 409 | T0 / T3 | 同一个飞书应用已绑定或已被另一个运行中的 Bot 使用 |
+| `feishu_not_connected` | 409 | T3 | 当前 Bot 没有配置飞书连接，不能执行飞书群组操作 |
 | `env_key_exists` | 409 | T2 | 变量名已存在（成员专属与共享变量共用这个码） |
 | `mcp_env_missing` | — | T1 | 档案里 MCP 的 `{{env.KEY}}` 找不到变量：启动失败码，`key` 指出缺失的变量 |
 

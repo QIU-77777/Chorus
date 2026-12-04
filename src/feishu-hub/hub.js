@@ -103,7 +103,7 @@ export function createFeishuHub(ctx, deps = {}) {
     for (const o of ctx.members.list()) {
       if (o.id === id) continue
       const openId = peers.idOf(o.id)
-      if (openId) out[openId] = o.feishu.botName || o.name
+      if (openId) out[openId] = o.feishu?.botName || o.name
     }
     return out
   }
@@ -128,10 +128,10 @@ export function createFeishuHub(ctx, deps = {}) {
       // 群里一律要 @ 我才响应：@ 到别人的消息与我无关
       requireMention: true,
       get botOpenId() {
-        return ctx.members.get(id)?.feishu.botOpenId || ''
+        return ctx.members.get(id)?.feishu?.botOpenId || ''
       },
       get botName() {
-        return ctx.members.get(id)?.feishu.botName || ''
+        return ctx.members.get(id)?.feishu?.botName || ''
       },
       get names() {
         return peerNames(id, peers)
@@ -170,9 +170,9 @@ export function createFeishuHub(ctx, deps = {}) {
         }
         // 认出了 app_id 就是「这个话题最后一次发言的 Bot」的一次记录（§10.7）
         if (senderAppId) arbiter.noteSpeaker({ chatId: p.m.chat_id, threadKey: contextKeyOf(p.m), appId: senderAppId })
-        const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu.appId === senderAppId) : null
+        const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu?.appId === senderAppId) : null
         if (other) {
-          peers.learn(p.userId, other.id, other.feishu.botName || other.name)
+          peers.learn(p.userId, other.id, other.feishu?.botName || other.name)
           peer = { memberId: other.id, appId: senderAppId }
         } else if (senderAppId) {
           // 认不出是本机智体的，登记下来供黑名单列表使用，名字从身份缓存里取
@@ -211,8 +211,8 @@ export function createFeishuHub(ctx, deps = {}) {
       for (const x of mentions) {
         const openId = x?.id?.open_id
         if (!openId || openId === self?.open_id || !x.name) continue
-        const other = ctx.members.list().find((o) => o.id !== id && (o.feishu.botName === x.name || o.name === x.name))
-        if (other) peers.learn(openId, other.id, other.feishu.botName || other.name)
+        const other = ctx.members.list().find((o) => o.id !== id && (o.feishu?.botName === x.name || o.name === x.name))
+        if (other) peers.learn(openId, other.id, other.feishu?.botName || other.name)
       }
     }
 
@@ -221,7 +221,7 @@ export function createFeishuHub(ctx, deps = {}) {
       const openId = x?.id?.open_id
       if (!openId || openId === self?.open_id) return false
       if (peers.get(openId) || botIds.get(openId)) return true
-      return ctx.members.list().some((o) => o.id !== id && o.feishu.botOpenId === openId)
+      return ctx.members.list().some((o) => o.id !== id && o.feishu?.botOpenId === openId)
     })
 
     /**
@@ -244,7 +244,7 @@ export function createFeishuHub(ctx, deps = {}) {
       const chosen = await arbiter.choose({
         messageId: m.message_id, chatId: m.chat_id, threadKey: contextKeyOf(m), reader: handoffReader(entry),
       })
-      return Boolean(chosen.appId) && chosen.appId === mem.feishu.appId
+      return Boolean(chosen.appId) && chosen.appId === mem.feishu?.appId
     }
 
     entry.conn = new FeishuTransport(config, {
@@ -307,6 +307,14 @@ export function createFeishuHub(ctx, deps = {}) {
   const hub = {
     async connect(member, handlers) {
       const id = member.id
+      const appId = member.feishu?.appId
+      if (!appId) throw new ApiError(409, 'feishu_not_connected', '这个 Bot 没有配置飞书连接')
+      // 历史数据可能保留重复绑定；同一应用只允许一条已启动长连接，第二个 Bot 启动失败
+      for (const [otherId, other] of entries) {
+        if (otherId !== id && other.started && other.appId === appId) {
+          throw new ApiError(409, 'feishu_app_in_use', `飞书应用已被运行中的 Bot「${ctx.members.get(otherId)?.name || otherId}」使用`, { appId, memberId: otherId })
+        }
+      }
       // 重复 connect 先断开旧连接；transport() 提前建出来的、尚未启动的连接对象直接复用
       if (entries.get(id)?.started) await disconnect(id)
       const e = await ensure(id)
@@ -348,7 +356,7 @@ export function createFeishuHub(ctx, deps = {}) {
         sendCard: (chatId, card, o) => via((c) => c.sendCard(chatId, card, o)),
         patchCard: (cardId, card) => via((c) => c.patchCard(cardId, card)),
         sendText: (chatId, text, o) => via((c) => c.sendText(chatId, text, o)),
-        taskIdentity: () => ({ ownerId: entries.get(id)?.appId || ctx.members.get(id)?.feishu.appId, memberId: id }),
+        taskIdentity: () => ({ ownerId: entries.get(id)?.appId || ctx.members.get(id)?.feishu?.appId, memberId: id }),
         setTaskStatus: (messageId, status) => via((c) => c.setTaskStatus(messageId, status)),
         clearTaskStatus: (messageId, reactionId) => via((c) => c.clearTaskStatus(messageId, reactionId)),
         findTaskStatus: (messageId, status) => via((c) => c.findTaskStatus(messageId, status)),
@@ -392,9 +400,9 @@ export function createFeishuHub(ctx, deps = {}) {
       for (const c of chats) {
         const appId = await arbiter.defaultOf(c.chatId, reader)
         // 本机就有这个飞书应用 = 本机 Bot；否则是别的机器上的
-        const local = appId ? ctx.members.list().find((m) => m.feishu.appId === appId) : null
+        const local = appId ? ctx.members.list().find((m) => m.feishu?.appId === appId) : null
         c.defaultHandoff = appId
-          ? { appId, name: local ? local.feishu.botName || local.name : e.botIds.nameOfApp(appId), local: Boolean(local) }
+          ? { appId, name: local ? local.feishu?.botName || local.name : e.botIds.nameOfApp(appId), local: Boolean(local) }
           : null
       }
       return chats
@@ -433,7 +441,7 @@ export function createFeishuHub(ctx, deps = {}) {
       const e = entries.get(id)
       const out = new Map()
       for (const m of ctx.members.list()) {
-        if (m.id === id || !m.feishu.appId) continue
+        if (m.id === id || !m.feishu?.appId) continue
         out.set(m.feishu.appId, { appId: m.feishu.appId, name: m.feishu.botName || m.name, source: 'member', memberId: m.id })
       }
       for (const b of e?.externalBots.list() || []) {

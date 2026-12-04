@@ -53,6 +53,7 @@ export function createRoutes(flows) {
       const body = req.body || {}
       if (body.memberId) {
         const m = ctx.members.require(str(body.memberId))
+        if (!m.feishu) throw new ApiError(409, 'feishu_not_connected', '这个 Bot 没有配置飞书连接')
         return reply(202, flows.startPermissionCheck({ appId: m.feishu.appId, appSecretRef: m.feishu.appSecretRef, domain: m.feishu.domain }))
       }
       const appSecretRef = str(body.appSecretRef)
@@ -64,13 +65,15 @@ export function createRoutes(flows) {
     'POST /api/feishu/lark-cli/ensure': () => reply(202, flows.startEnsureCli()),
 
     'GET /api/members/:id/chats': async (req, ctx) => {
-      runningMember(ctx, req.params.id)
+      const m = runningMember(ctx, req.params.id)
+      if (!m.feishu) return { chats: [] }
       // 每一项带本群当前的默认接手人（取自群 Pin，§10.7），界面上只读展示
       return { chats: await hubOf(ctx).listChatsWithHandoff(req.params.id) }
     },
 
     'GET /api/members/:id/chats/:chatId/members': async (req, ctx) => {
-      runningMember(ctx, req.params.id)
+      const m = runningMember(ctx, req.params.id)
+      if (!m.feishu) throw new ApiError(409, 'feishu_not_connected', '这个 Bot 没有配置飞书连接')
       // 用户与智体分桶：用户按 open_id 进名单，智体按 app_id 进黑名单
       return hubOf(ctx).listChatMembers(req.params.id, req.params.chatId)
     },
@@ -82,6 +85,7 @@ export function createRoutes(flows) {
 
     'GET /api/members/:id/invite': (req, ctx) => {
       const m = ctx.members.require(req.params.id)
+      if (!m.feishu) throw new ApiError(409, 'feishu_not_connected', '这个 Bot 没有配置飞书连接')
       const botName = m.feishu.botName || m.name
       return {
         botName,

@@ -78,7 +78,7 @@ export function BotChat({ memberId, agent }) {
     setCardBusy(card.id)
     setError(null)
     try {
-      await api.adminCardAction(memberId, card.id, action, { requestId: card.requestId || card.id })
+      await api.adminCardAction(memberId, card.id, action.action, action.value || {})
       await reload()
     } catch (err) {
       setError(err)
@@ -159,7 +159,7 @@ function AdminCard({ card, busy, onAction }) {
     ${card.command ? html`<pre class="admin-card-command">${card.command}</pre>` : null}
     ${actions.length && (!card.status || card.status === 'pending')
       ? html`<div class="row">
-          ${actions.map((action) => html`<button key=${action.action} class="btn btn-sm" data-testid=${`card-${action.action}`} disabled=${busy} onClick=${() => onAction(card, action.action)}>${action.label || action.action}</button>`)}
+          ${actions.map((action) => html`<button key=${action.action} class="btn btn-sm" data-testid=${`card-${action.action}`} disabled=${busy} onClick=${() => onAction(card, action)}>${action.label || action.action}</button>`)}
         </div>`
       : null}
   </article>`

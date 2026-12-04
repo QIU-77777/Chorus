@@ -188,14 +188,16 @@ export const routes = {
 
   'POST /api/members/:id/admin/cards/:cardId/actions': async (req, ctx) => {
     const { memberId, live } = requireLiveAdmin(ctx, req.params.id)
-    const action = req.body?.action
-    if (!action || typeof action !== 'object' || Array.isArray(action)) throw badRequest('invalid_request', 'action 必须是对象')
+    const raw = req.body?.action
+    const name = typeof raw === 'string' ? raw : raw?.a
+    if (!name || typeof name !== 'string') throw badRequest('invalid_request', 'action 必须是操作名字符串')
+    const value = req.body?.value && typeof req.body.value === 'object' ? req.body.value : raw && typeof raw === 'object' ? raw : {}
+    const action = { ...value, a: name }
     try {
       return await live.transport.dispatchCardAction({
         cardId: req.params.cardId,
         chatId: `admin:${memberId}`,
         action,
-        value: req.body?.value,
       })
     } catch (err) {
       if (err.message === 'admin 卡片不存在') throw notFound(err.message)

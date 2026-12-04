@@ -74,10 +74,21 @@ export class MemberRegistry {
     throw new ApiError(400, 'invalid_member', `环境不存在：${environmentId}`, { field: 'environmentId' })
   }
 
+  /** 一个飞书应用只能绑定一个 Bot，否则同一条消息会被多个长连接同时处理 */
+  #checkFeishuApp(member, exceptId = null) {
+    const appId = member.feishu?.appId
+    if (!appId) return
+    const other = [...this.members.values()].find((m) => m.id !== exceptId && m.feishu?.appId === appId)
+    if (other) {
+      throw new ApiError(409, 'feishu_app_in_use', `飞书应用已被 Bot「${other.name}」使用`, { appId, memberId: other.id })
+    }
+  }
+
   /** 只校验不落盘（创建前用，避免校验失败时已经过户了密钥） */
   validate(input, { checkEnvironment = true } = {}) {
     const m = normalizeMember(input, { id: input.id })
     if (checkEnvironment) this.#checkEnvironment(m.environmentId)
+    this.#checkFeishuApp(m, m.id)
     return m
   }
 
@@ -106,6 +117,7 @@ export class MemberRegistry {
     if (this.members.has(id)) throw new ApiError(409, 'member_exists', `成员已存在：${id}`)
     const m = normalizeMember({ ...input, id }, { id })
     this.#checkEnvironment(m.environmentId)
+    this.#checkFeishuApp(m, id)
     this.#persist(m)
     this.members.set(id, m)
     this.events?.emit('member.created', { id })
@@ -122,6 +134,7 @@ export class MemberRegistry {
     // 按请求体判，不按合并结果判：合并结果里总有归一化过的 enabled，会把旧档位标记误清
     const m = normalizeMember({ ...merged, id, createdAt: cur.createdAt }, { id })
     this.#checkEnvironment(m.environmentId)
+    this.#checkFeishuApp(m, id)
     this.#persist(m)
     this.members.set(id, m)
     this.events?.emit('member.updated', { id })

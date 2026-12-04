@@ -41,11 +41,11 @@ test('AdminTransport 发送文本与卡片，并在内存中保留每个成员�
 
   const replacement = cards.textCard('已处理', '允许一次')
   assert.equal(await admin.patchCard(cardId, replacement), true)
-  assert.equal(admin.cardsOf('alice')[0].card, replacement)
+  assert.deepEqual(admin.cardsOf('alice')[0].card, { type: 'info', title: '已处理', detail: '允许一次', actions: [], status: 'pending' })
   const update = events.at(-1)
   assert.equal(update.type, 'admin.card')
   assert.equal(update.data.id, cardId)
-  assert.equal(update.data.card, replacement)
+  assert.deepEqual(update.data.card, { type: 'info', title: '已处理', detail: '允许一次', actions: [], status: 'pending' })
 })
 
 test('AdminTransport 卡片动作只派发给本成员的有效卡片', async () => {

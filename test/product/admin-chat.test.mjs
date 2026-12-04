@@ -1,48 +1,20 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startAgentDaemon, waitFor } from './agent-helpers.mjs'
+import { AdminTransport } from '../../src/channels/admin.js'
+import { permissionCard } from '../../src/cards.js'
 
 async function createMember(d, { feishu = null, permissions = {} } = {}) {
   const cwd = d.mkdir('work')
-  let storedFeishu = feishu
-  if (storedFeishu === null) {
-    const stage = await d.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'sec-123456' })
-    storedFeishu = { appId: 'cli_test', appSecretRef: stage.json.ref }
-  }
   const input = {
     name: '本地 Bot', id: 'local', enabled: false,
     environment: { name: '本地环境', dirs: [{ path: cwd, primary: true }] },
     profile: { agent: { registryId: 'fake-acp' }, permissions: { kinds: permissions }, mcpServers: [] },
-    feishu: storedFeishu,
+    feishu,
   }
   const response = await d.api('POST', '/api/members', input)
   assert.equal(response.status, 201, response.text)
-  if (feishu === null) {
-    // 成员存储由另一项改动负责；这里只在运行时视图中模拟已升级的 feishu:null。
-    const members = d.daemon.ctx.members
-    const originalGet = members.get.bind(members)
-    const originalRuntime = members.runtime.bind(members)
-    const runtime = originalRuntime('local')
-    members.get = (id) => id === 'local' ? { ...originalGet(id), feishu: null } : originalGet(id)
-    members.runtime = (id) => id === 'local' ? { ...runtime, feishu: null } : originalRuntime(id)
-  }
   return cwd
-}
-
-function firstButton(card) {
-  if (card?.tag === 'button') return card
-  for (const value of Object.values(card || {})) {
-    if (Array.isArray(value)) {
-      for (const child of value) {
-        const found = firstButton(child)
-        if (found) return found
-      }
-    } else if (value && typeof value === 'object') {
-      const found = firstButton(value)
-      if (found) return found
-    }
-  }
-  return null
 }
 
 test('未连接飞书的 Bot 可以启动并通过 admin 对话，历史与运行来源正确', async () => {
@@ -102,28 +74,27 @@ test('admin 权限卡片允许与拒绝复用 Bridge，卡片更新保留原 id'
       assert.equal(sent.status, 202, sent.text)
       const card = await waitFor(async () => {
         const response = await d.api('GET', '/api/members/local/admin/messages')
-        return response.json.cards?.find((item) => firstButton(item.card)?.value?.d === decision || item.card?.header?.title?.content === '🔐 需要授权')
+        return response.json.cards?.find((item) => item.card?.type === 'permission' && item.card.actions?.some((a) => a.value?.d === decision))
       }, { what: 'admin 权限卡片' })
-      const button = firstButton(card.card)
+      const button = card.card.actions.find((a) => a.value.d === decision)
       assert.ok(button)
-      const action = decision === 'reject' ? { ...button.value, d: 'reject' } : button.value
       const answered = decision === 'once'
         ? await d.api('POST', `/api/inbox/approvals/${button.value.r}`, { decision: 'allow' })
-        : await d.api('POST', `/api/members/local/admin/cards/${card.id}/actions`, { action, value: button.value })
+        : await d.api('POST', `/api/members/local/admin/cards/${card.id}/actions`, { action: button.action, value: button.value })
       assert.equal(answered.status, 200, answered.text)
       const history = await waitFor(async () => {
         const response = await d.api('GET', '/api/members/local/admin/messages')
         const messagesReady = response.json.messages?.some((message) => message.text.includes(expected))
-        const cardsReady = decision === 'once' || response.json.cards?.some((item) => item.card.header.title.content === '🔐 授权已处理')
+        const cardsReady = decision === 'once' || response.json.cards?.some((item) => item.card.title === '🔐 授权已处理')
         return messagesReady && cardsReady ? response.json : null
       }, { what: '权限答复完成' })
       const updated = history.cards.find((item) => item.id === card.id)
       if (decision === 'once') {
-        assert.equal(updated.card.header.title.content, '🔐 已在管理页处理')
-        assert.ok(events.some((event) => event.type === 'admin.card' && event.data.id === card.id && event.data.card.header.title.content === '🔐 已在管理页处理'))
+        assert.equal(updated.card.title, '🔐 已在管理页处理')
+        assert.ok(events.some((event) => event.type === 'admin.card' && event.data.id === card.id && event.data.card.title === '🔐 已在管理页处理'))
       } else {
-        assert.equal(updated.card.header.title.content, '🔐 需要授权')
-        assert.ok(history.cards.some((item) => item.id !== card.id && item.card.header.title.content === '🔐 授权已处理'))
+        assert.equal(updated.card.title, '🔐 需要授权')
+        assert.ok(history.cards.some((item) => item.id !== card.id && item.card.title === '🔐 授权已处理'))
       }
       assert.equal(d.out.cards.length + d.out.texts.length + d.out.patches.length, 0)
     }
@@ -182,5 +153,44 @@ test('admin 与飞书共用同一个 Bridge，消息按会话路由', async () =
     const adminHistory = (await d.api('GET', '/api/members/local/admin/messages')).json.messages
     assert.ok(adminHistory.every((message) => !message.text.includes('飞书消息')))
     assert.equal(d.out.texts.filter((message) => message.chatId === 'admin:local').length, 0)
+  } finally { await d.close() }
+})
+
+test('真实飞书权限卡片会摊成 admin 可渲染的标题、正文与按钮', async () => {
+  const events = []
+  const transport = new AdminTransport({ memberId: 'local', emit: (type, data) => events.push({ type, data }) })
+  const raw = permissionCard({
+    request: { id: 'perm-1', sessionID: 's1', action: 'execute', resources: ['/tmp/x'], kinds: ['allow_once', 'reject_once'] },
+    sessionTitle: '测试会话', k: 'admin:local', rt: '',
+  })
+  const id = await transport.sendCard('admin:local', raw)
+  const card = transport.cardsOf()[0]
+  assert.equal(card.id, id)
+  assert.equal(card.card.type, 'permission')
+  assert.match(card.card.title, /需要授权/)
+  assert.match(card.card.detail, /execute/)
+  assert.deepEqual(card.card.actions.map((a) => a.action), ['perm', 'perm'])
+  assert.equal(card.card.actions[0].value.r, 'perm-1')
+  assert.equal(events[0].type, 'admin.card')
+})
+
+test('断开飞书配置后停止成员，旧长连接仍会被清理', async () => {
+  const d = await startAgentDaemon()
+  try {
+    const cwd = d.mkdir('work')
+    const stage = await d.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'sec-123456' })
+    const created = await d.api('POST', '/api/members', {
+      name: '飞书 Bot', id: 'feishu-bot', enabled: false,
+      environment: { name: '环境', dirs: [{ path: cwd, primary: true }] },
+      profile: { agent: { registryId: 'fake-acp' }, permissions: { kinds: {} }, mcpServers: [] },
+      feishu: { appId: 'cli_test', appSecretRef: stage.json.ref },
+    })
+    assert.equal(created.status, 201, created.text)
+    await d.api('POST', '/api/members/feishu-bot/start')
+    assert.equal(d.connections.has('feishu-bot'), true)
+    const patched = await d.api('PATCH', '/api/members/feishu-bot', { feishu: null })
+    assert.equal(patched.status, 200, patched.text)
+    await d.api('POST', '/api/members/feishu-bot/stop')
+    assert.equal(d.connections.has('feishu-bot'), false)
   } finally { await d.close() }
 })

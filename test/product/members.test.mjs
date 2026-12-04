@@ -73,6 +73,23 @@ test('创建成员：落盘 member.json v3、建沙盒目录与会话目录，�
   } finally { t.cleanup() }
 })
 
+test('同一个飞书应用不能绑定多个 Bot，创建与换绑都返回冲突', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    r.create(input())
+    assert.throws(
+      () => r.create(input({ id: 'bob', name: 'Bob', feishu: { appId: 'cli_a', appSecretRef: 'secret://bob/feishu.appSecret' } })),
+      (err) => err.code === 'feishu_app_in_use' && err.status === 409,
+    )
+    r.create(input({ id: 'bob', name: 'Bob', feishu: { appId: 'cli_b', appSecretRef: 'secret://bob/feishu.appSecret' } }))
+    assert.throws(
+      () => r.update('bob', { feishu: { appId: 'cli_a', appSecretRef: 'secret://bob/feishu.appSecret' } }),
+      (err) => err.code === 'feishu_app_in_use',
+    )
+  } finally { t.cleanup() }
+})
+
 test('avatar 与可空 feishu：校验预设和颜色，允许断开飞书连接', () => {
   const t = tempHome()
   try {
@@ -95,7 +112,7 @@ test('重新载入：从磁盘读回同样的成员，损坏的 member.json 被�
   try {
     const r = reg(t)
     r.create(input())
-    r.create(input({ name: 'Bob', id: 'bob' }))
+    r.create(input({ name: 'Bob', id: 'bob', feishu: { appId: 'cli_b', appSecretRef: 'secret://bob/feishu.appSecret' } }))
         mkdirSync(r.layout.memberDir('broken'), { recursive: true })
     writeFileSync(r.layout.memberJson('broken'), '{not json')
     const r2 = reg(t)
@@ -111,7 +128,7 @@ test('id 冲突返回 member_exists；非 ASCII 名字生成合法 id', () => {
     assert.throws(() => r.create(input({ id: 'alice' })), (e) => e.code === 'member_exists' && e.status === 409)
     const id = makeMemberId('小明', (x) => r.has(x))
     assert.match(id, /^member-[a-z0-9]{4}$/)
-    const m = r.create(input({ name: '小明', id }))
+    const m = r.create(input({ name: '小明', id, feishu: { appId: 'cli_x', appSecretRef: `secret://${id}/feishu.appSecret` } }))
     assert.equal(m.id, id)
   } finally { t.cleanup() }
 })

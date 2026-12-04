@@ -389,3 +389,25 @@ test('GET /api/feishu/requirements：权限、事件、回调与可复制清单'
     assert.deepEqual(JSON.parse(jsonPart).scopes.tenant, ALL_SCOPES)
   } finally { await e.close() }
 })
+
+test('无飞书连接的成员不会破坏其他成员的机器人群消息路由', async () => {
+  const e = await env({
+    mockOver: {
+      messageSenders: {
+        om_bot_route: { id: 'cli_b2', id_type: 'app_id', sender_type: 'app' },
+      },
+    },
+  })
+  try {
+    await e.ctx.members.create({ id: 'local-only', name: 'Local Only', feishu: null })
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({
+      id: 'om_bot_route', from: 'ou_bot_b', senderType: 'bot', text: '帮我看下',
+      mentions: [{ openId: ME, name: 'Alice Bot' }],
+    }))
+    await settle(e)
+    assert.equal(e.got.messages.length, 1)
+    assert.equal(e.got.messages[0].isBot, true)
+    assert.deepEqual(e.hub.botCandidates('alice').map((b) => b.appId).sort(), ['cli_b2'])
+  } finally { await e.close() }
+})

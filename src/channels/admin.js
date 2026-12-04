@@ -1,5 +1,30 @@
 import { randomUUID } from 'node:crypto'
 
+/** 把飞书卡片 2.0 摊成 admin 页面需要的标题、正文与按钮。 */
+function normalizeCard(card) {
+  if (!card || card.type) return card
+  const actions = []
+  const textOf = (node) => {
+    if (!node) return ''
+    if (typeof node === 'string') return node
+    if (Array.isArray(node)) return node.map(textOf).filter(Boolean).join('\n')
+    if (node.tag === 'button') {
+      const value = node.value && typeof node.value === 'object' ? node.value : { a: node.value || node.text?.content }
+      actions.push({ action: value.a || node.text?.content || 'action', value, label: node.text?.content || value.a || '操作' })
+      return ''
+    }
+    if (node.text) return textOf(node.text)
+    if (node.content) return textOf(node.content)
+    if (node.elements) return textOf(node.elements)
+    if (node.columns) return textOf(node.columns)
+    return ''
+  }
+  const detail = textOf(card.body?.elements || card.elements || [])
+  const title = card.header?.title?.content || card.title || ''
+  const type = actions.some((a) => a.value?.a === 'perm') ? 'permission' : /队列/.test(title) ? 'queue' : 'info'
+  return { type, title, detail, actions, status: 'pending' }
+}
+
 /** admin 本地对话的临时消息与卡片。历史消息由 SessionIndex 持久保存。 */
 export class AdminTransport {
   constructor({ memberId, emit = () => {}, onCardAction = null }) {
@@ -20,7 +45,7 @@ export class AdminTransport {
   }
 
   async sendCard(chatId, card, _options = {}) {
-    const entry = { id: `adm_card_${randomUUID()}`, memberId: this.memberId, chatId, card, at: new Date().toISOString() }
+    const entry = { id: `adm_card_${randomUUID()}`, memberId: this.memberId, chatId, card: normalizeCard(card), at: new Date().toISOString() }
     this.cards.set(entry.id, entry)
     this.emit('admin.card', { ...entry })
     return entry.id
@@ -29,7 +54,7 @@ export class AdminTransport {
   async patchCard(cardId, card) {
     const entry = this.cards.get(cardId)
     if (!entry || entry.memberId !== this.memberId) return false
-    entry.card = card
+    entry.card = normalizeCard(card)
     entry.at = new Date().toISOString()
     this.emit('admin.card', { ...entry })
     return true
