@@ -537,10 +537,7 @@ const zh = {
     back: '返回 Bot',
     notFound: '没有找到这个会话',
     openInFeishu: '在飞书里打开这个话题',
-    process: '中间过程',
     toolCount: '次工具调用',
-    thoughtCount: '段思考',
-    thinking: '思考',
   },
   logs: {
     title: '日志',
