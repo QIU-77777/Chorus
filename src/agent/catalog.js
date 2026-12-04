@@ -146,10 +146,18 @@ export class AgentCatalog {
     return { command: g.command, packageCommand: g.packageCommand, url: g.url, steps: g.steps }
   }
 
-  /** 握手缓存里记下的模型清单（登录判定时顺带取得） */
+  /**
+   * 握手缓存里记下的模型清单、思考强度选项与 MCP 能力（登录判定时顺带取得）。
+   * 思考强度只在智能体上报了 thought_level 配置项时才有值，界面据此决定是否显示下拉。
+   */
   models(registryId) {
     const p = this.probes[registryId]
-    return { models: p?.models || [], default: p?.defaultModel || null }
+    return {
+      models: p?.models || [],
+      default: p?.defaultModel || null,
+      thoughtLevel: p?.thoughtLevel || null,
+      mcp: { http: Boolean(p?.capabilities?.http) },
+    }
   }
 
   /**
@@ -179,6 +187,7 @@ export class AgentCatalog {
         authMethods: r.authMethods,
         models: r.models,
         defaultModel: r.defaultModel,
+        thoughtLevel: r.thoughtLevel || null,
         capabilities: r.capabilities,
         error: r.error,
         binPath: det.launch.command,

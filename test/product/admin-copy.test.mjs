@@ -7,7 +7,7 @@ import { rawCopy } from '../../admin/public/copy.zh.js'
 import { deriveStatus } from '../../admin/public/core/status.js'
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'admin', 'public')
-const BANNED = /实例|后端|OAR|运行时|backend|runtime/i
+const BANNED = /实例|后端|OAR|运行时|智体|backend|runtime/i
 
 function leaves(o, path = '', out = []) {
   for (const [k, v] of Object.entries(o)) typeof v === 'object' ? leaves(v, `${path}${k}.`, out) : out.push([`${path}${k}`, v])
@@ -45,7 +45,7 @@ test('页面源码没有残留旧术语（页面文字与注释之外的标识�
   assert.doesNotMatch(html, BANNED)
 })
 
-test('成员运行状态映射为五种展示状态', () => {
+test('Bot 运行状态映射为页面状态', () => {
   const m = {}
   const st = (state, error, feishu) => ({ state, error, feishu })
   assert.equal(deriveStatus(m, st('running', null, { connected: true, state: 'connected' })).key, 'running')

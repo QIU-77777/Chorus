@@ -227,6 +227,8 @@ export function composeVars({ doc, facts = {}, persona = {}, groupRules = '' } =
   const idsKey = !isGroup ? 'private' : facts.inThread ? 'thread' : 'main'
   const idsTpl = phrases.ids?.[idsKey] || ''
   const ids = render(idsTpl, facts)
+  // 接手方式：句子留在 prompts.json 的 phrases 里，这里只决定这一回合发不发
+  const handoff = facts.handoff ? render(typeof phrases.handoff === 'string' ? phrases.handoff : '', facts) : ''
   return {
     identity,
     peers: facts.peers || '',
@@ -251,6 +253,7 @@ export function composeVars({ doc, facts = {}, persona = {}, groupRules = '' } =
     lines: facts.topicLines || '',
     n: facts.topicCount ? String(facts.topicCount) : '',
     peerOnly: facts.peerOnly || '',
+    handoff,
   }
 }
 

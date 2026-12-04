@@ -40,6 +40,39 @@ export function duration(ms) {
   return `${Math.floor(s / 86400)} 天 ${Math.floor((s % 86400) / 3600)} 小时`
 }
 
+/** 运行耗时：几秒到几分钟，取到秒与分两级 */
+export function shortDuration(ms) {
+  const s = Math.max(0, Math.floor((Number(ms) || 0) / 1000))
+  if (s < 60) return `${s} 秒`
+  const m = Math.floor(s / 60)
+  const rest = s % 60
+  if (m < 60) return rest ? `${m} 分 ${rest} 秒` : `${m} 分钟`
+  return `${Math.floor(m / 60)} 小时 ${m % 60} 分钟`
+}
+
+/** 只显示时分，运行表与时间线用 */
+export function clockOnly(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+/** 秒级时分秒，运行详情的时间段用 */
+export function clockSeconds(iso) {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+}
+
+/** token 数：千位以上用 k，百万以上用 M */
+export function kTokens(n) {
+  const v = Number(n) || 0
+  if (v <= 0) return '0'
+  if (v < 1000) return String(v)
+  if (v < 1e6) return `${Math.round(v / 1000)}k`
+  return `${(v / 1e6).toFixed(1)}M`
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text)
@@ -70,7 +103,7 @@ export function initial(name) {
   return /[a-z]/i.test(ch) ? ch.toUpperCase() : ch
 }
 
-/** 名字映射到固定色相，同一成员颜色稳定 */
+/** 名字映射到固定色相，同一个 Bot 颜色稳定 */
 export function hue(name) {
   let h = 0
   for (const ch of String(name || '')) h = (h * 31 + ch.codePointAt(0)) % 360
@@ -83,3 +116,13 @@ export function shortId(id) {
 }
 
 export const pathBase = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
+
+/**
+ * 在飞书里打开一个群聊（docs/product/bot-admin.md §6.8「去飞书」）。
+ * 域名是 lark 时换成国际版 applink。
+ */
+export function chatAppLink(chatId, domain = 'feishu') {
+  if (!chatId) return null
+  const host = domain === 'lark' ? 'applink.larksuite.com' : 'applink.feishu.cn'
+  return `https://${host}/client/chat/open?openChatId=${encodeURIComponent(chatId)}`
+}

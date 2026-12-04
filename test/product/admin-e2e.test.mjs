@@ -1,7 +1,9 @@
 /**
  * 管理页端到端冒烟（Playwright + 真实守护进程静态托管）。
- * 真实后端部分：令牌登录、空状态、成员墙与创建/启动错误（智能体未安装时返回 agent_not_installed）。
- * 模拟层部分（?mock=1）：向导全流程、状态实时更新、详情各区块、设置与导入。
+ *
+ * 真实后端部分：令牌登录、空状态欢迎页，以及创建 Bot（档案 + 新环境）后的左栏、Bot 页与待处理。
+ * 模拟层部分（?mock=1 / ?mock=busy / ?mock=empty）：左栏与列表、活动、运行详情、档案版本、
+ * 环境、协作、账号、待处理、向导五步、设置、深链接与深色模式。
  * 截图写入 docs/product/screenshots/。
  */
 import test from 'node:test'
@@ -17,7 +19,7 @@ const PUBLIC = join(ROOT, 'admin', 'public')
 const SHOTS = join(ROOT, 'docs', 'product', 'screenshots')
 mkdirSync(SHOTS, { recursive: true })
 
-const BANNED = /实例|后端|OAR|运行时|backend|runtime/i
+const BANNED = /实例|后端|OAR|运行时|智体|backend|runtime/i
 
 let browser
 let h
@@ -50,11 +52,10 @@ async function newPage(opts = {}) {
   return page
 }
 const shot = (page, name) => page.screenshot({ path: join(SHOTS, `${name}.png`) })
-// delay 是 mock 自动推进向导/登录等流程的毫秒数。60ms 在慢运行器上会在断言之前就走完中间态
-// （CI 上先后丢过扫码二维码和「登录成功」弹窗），所以统一放慢到 500ms；等待都是按元素出现，不靠固定睡眠
+// delay 是 mock 自动推进向导/登录等流程的毫秒数。500ms 在慢运行器上也不会走完中间态。
 const mockUrl = (q = '1', extra = '') => `${h.daemon.origin}/?mock=${q}&delay=500&latency=0${extra}`
 
-/** 页面可见文字里不得出现旧术语，也不得出现缺失文案的占位符 */
+/** 页面可见文字里不得出现旧术语，也不得出现缺失文案的占位符、标签源码或对象 */
 async function assertClean(page) {
   const text = await page.locator('body').innerText()
   assert.doesNotMatch(text, BANNED, `页面出现旧术语：${text.match(BANNED)?.[0]}`)
@@ -82,69 +83,79 @@ test('令牌登录：未登录显示引导，换取令牌后进入页面；空�
   await page.waitForURL(/#\/welcome/)
   // 真实后端已接入本地智能体目录：显示「可添加」分组；本机没有可用智能体时给出空状态并折叠「更多」安装方法
   await page.locator('.group-title', { hasText: '可添加' }).waitFor()
-  await page.getByText(/本机还没有可添加的本地 agent|添加/).first().waitFor()
-  assert.equal(await page.getByText('功能准备中').count(), 0)
-  await shot(page, '02-welcome')
+  await page.getByText(/本机还没有可添加的本地智能体|添加/).first().waitFor()
+  await shot(page, '50-real-empty-welcome')
   await assertClean(page)
   await page.ctx.close()
 })
 
-test('真实后端：成员墙显示创建的成员，启动失败显示出错状态', skip, async () => {
+test('真实后端：创建 Bot 后左栏与 Bot 页按新形态显示，启动失败显示需配置或出错', skip, async () => {
   const page = await newPage()
   await page.goto(h.daemon.loginUrl())
   await page.waitForURL(/#\/welcome/)
-  const cwd = h.mkdir('work')
+
+  const staged = await h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 's3cret' })
+  assert.equal(staged.status, 200, staged.text)
   const created = await h.api('POST', '/api/members', {
     name: 'Echo',
-    agent: { registryId: 'claude-acp', cwd },
-    feishu: { appId: 'cli_e2e', appSecretRef: 'secret://_flow-s0/feishu.appSecret' },
+    feishu: { appId: 'cli_e2e', appSecretRef: staged.json.ref },
+    environment: { name: 'E2E 环境', dirs: [{ path: h.mkdir('work'), primary: true }] },
+    profile: { agent: { registryId: 'claude-acp', model: null, thoughtLevel: null, role: '冒烟', instructions: '' }, permissions: { kinds: {} }, mcpServers: [] },
     start: false,
   })
-  // 暂存引用不存在时创建被拒绝：先暂存再创建
-  if (created.status !== 201) {
-    const staged = await h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 's3cret' })
-    assert.equal(staged.status, 200)
-    const r = await h.api('POST', '/api/members', { name: 'Echo', agent: { registryId: 'claude-acp', cwd }, feishu: { appId: 'cli_e2e', appSecretRef: staged.json.ref }, start: false })
-    assert.equal(r.status, 201, r.text)
-  }
+  assert.equal(created.status, 201, created.text)
+  const id = created.json.id
+
   await page.goto(`${h.daemon.origin}/#/`)
   await page.reload()
-  const card = page.locator('.member-card', { hasText: 'Echo' })
-  await card.waitFor()
-  assert.equal(await card.getAttribute('data-status'), 'stopped')
-  await card.getByRole('button', { name: /启动/ }).click()
-  // 本机没有安装 claude-acp：启动返回 agent_not_installed，成员墙显示「需配置」并给出提示
-  await page.locator('.member-card[data-status="error"], .member-card[data-status="needsConfig"], .member-card[data-status="needsLogin"]').waitFor()
-  await shot(page, '03-wall-real-error')
-  // 成员详情的各个标签页在真实后端上能加载
-  await card.locator('a.name').click()
-  await page.getByRole('link', { name: '会话' }).click()
-  await page.locator('.state').first().waitFor()
+  const side = page.locator(`.side-bot[data-id="${id}"]`)
+  await side.waitFor()
+  assert.equal(await side.getAttribute('data-status'), 'stopped')
+  await side.click()
+  await page.locator('.bot-head h1', { hasText: 'Echo' }).waitFor()
+  // 本机没有安装 claude-acp：启动返回 agent_not_installed，头部显示「需配置」或「出错」
+  await page.getByTestId('member-toggle').click()
+  await page.waitForFunction(() => /需配置|出错|需登录/.test(document.querySelector('.bot-head .pill')?.textContent || ''))
+  await shot(page, '03-real-bot')
+  // 各标签页在真实后端上都能加载
+  for (const tab of ['profile', 'environment', 'collaborate', 'account', 'activity']) {
+    await page.locator(`nav.tabs a[data-tab="${tab}"]`).click()
+    await page.waitForFunction(() => !document.querySelector('#view .state-loading'))
+  }
+  await page.goto(`${h.daemon.origin}/#/inbox`)
+  await page.getByTestId('inbox-count').waitFor()
   await assertClean(page)
   await page.ctx.close()
 })
 
-test('模拟层：成员墙状态与实时更新、快捷启停', skip, async () => {
+test('模拟层：左栏与 Bot 列表——状态字形、一行活动摘要、待处理角标', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl())
-  await page.locator('.member-card').first().waitFor()
-  const status = (name) => page.locator('.member-card', { hasText: name }).getAttribute('data-status')
-  assert.equal(await status('Atlas'), 'running')
-  assert.equal(await status('Nova'), 'needsLogin')
-  assert.equal(await status('Pixel'), 'stopped')
-  await shot(page, '10-wall')
+  await page.goto(mockUrl('busy'))
+  await page.locator('[data-testid="bot-list"] .side-bot').first().waitFor()
 
-  // SSE：服务端推送状态变化，卡片无需刷新
-  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'start_failed', message: '启动失败' }))
-  await page.locator('.member-card[data-id="pixel"][data-status="error"]').waitFor()
-  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'secret_missing', message: '缺少密钥' }))
-  await page.locator('.member-card[data-id="pixel"][data-status="needsConfig"]').waitFor()
+  // 创建顺序，状态字形与一行摘要
+  const ids = await page.locator('[data-testid="bot-list"] .side-bot').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))
+  assert.deepEqual(ids, ['atlas', 'nova', 'pixel', 'orbit'])
+  assert.equal(await page.locator('.side-bot[data-id="atlas"]').getAttribute('data-status'), 'working')
+  assert.equal(await page.locator('.side-bot[data-id="nova"]').getAttribute('data-status'), 'pending')
+  assert.equal(await page.locator('.side-bot[data-id="pixel"]').getAttribute('data-status'), 'idle')
+  assert.equal(await page.locator('.side-bot[data-id="orbit"]').getAttribute('data-status'), 'needsConfig')
+  assert.match(await page.locator('.side-bot[data-id="atlas"] .side-bot-sub').innerText(), /支付回调报错/)
 
-  // 快捷启停
-  await page.locator('.member-card[data-id="atlas"]').getByRole('button', { name: /停止/ }).click()
-  await page.locator('.member-card[data-id="atlas"][data-status="stopped"]').waitFor()
-  await page.locator('.member-card[data-id="atlas"]').getByRole('button', { name: /启动/ }).click()
-  await page.locator('.member-card[data-id="atlas"][data-status="running"]').waitFor()
+  // 待处理角标 = 四类之和
+  assert.equal(await page.getByTestId('inbox-badge').innerText(), '4')
+
+  // 状态变化：字形与摘要跟着变，但列表顺序不变
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'secret_missing', message: '找不到飞书密钥' }))
+  await page.locator('.side-bot[data-id="pixel"][data-status="needsConfig"]').waitFor()
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'stopped'))
+  await page.locator('.side-bot[data-id="pixel"][data-status="stopped"]').waitFor()
+  const after = await page.locator('[data-testid="bot-list"] .side-bot').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))
+  assert.deepEqual(after, ids, '状态变化不允许重排左栏')
+  await shot(page, '10-bot-list')
+
+  // 列表页（#/）每行与左栏同一个状态
+  await page.locator('[data-testid="bot-rows"] .bot-row[data-id="atlas"]').waitFor()
   await assertClean(page)
   await page.ctx.close()
 })
@@ -170,62 +181,55 @@ test('模拟层：欢迎页三态分组、登录、未安装的安装指引', sk
   await page.ctx.close()
 })
 
-test('模拟层：成员创建向导全流程', skip, async () => {
+test('模拟层：新建向导五步——身份、大脑、环境、GitHub、确认', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('empty'))
   await page.waitForURL(/#\/welcome/)
   await page.locator('.agent-card', { hasText: 'Claude Code' }).getByRole('button', { name: '添加' }).click()
   await page.waitForURL(/#\/new\?agent=claude-acp/)
 
-  // 第一步：扫码创建飞书机器人 → 权限补配 → 就绪
+  // 第一步：扫码创建飞书应用 → 权限补配 → 就绪
   await page.getByTestId('feishu-scan').waitFor()
-  // 二维码由本地 qrcode 库生成 SVG 后注入；CI 上曾经只有这一步失败，所以失败时把现场打出来
   try {
     await page.locator('.qr svg').waitFor({ timeout: 30_000 })
   } catch (err) {
     const dump = await page.evaluate(() => ({
       qr: document.querySelector('.qr')?.outerHTML || null,
-      fallback: document.querySelector('.qr-fallback')?.textContent || null,
       pane: document.querySelector('[data-pane="feishu"]')?.innerText?.slice(0, 800) || null,
     }))
     throw new Error(`二维码没有出现：${JSON.stringify(dump)}；原始错误 ${err.message}`)
   }
-  await shot(page, '06-wizard-feishu-scan')
+  await shot(page, '11-wizard-feishu-scan')
   await page.getByTestId('feishu-permissions').waitFor()
-  await shot(page, '07-wizard-feishu-permissions')
+  await shot(page, '12-wizard-feishu-permissions')
   await page.getByRole('button', { name: '重新检测' }).click()
   await page.getByTestId('feishu-ready').waitFor()
-  await shot(page, '08-wizard-feishu-ready')
+  await shot(page, '13-wizard-feishu-ready')
   await page.getByTestId('wizard-next').click()
 
-  // 第二步：本地智能体 + 工作目录（目录选择器）
-  await page.getByRole('heading', { name: '本地 agent' }).waitFor()
-  await page.getByTestId('dir-pick').click()
+  // 第二步：本地智能体、模型、思考强度、角色与分工
+  await page.locator('#as-model').waitFor()
+  assert.equal(await page.locator('.stepper li[data-step="brain"]').count(), 1)
+  await page.getByTestId('wizard-role').fill('前端审查员')
+  await page.getByTestId('wizard-instructions').fill('只评审前端改动，指出问题但不动手改代码。')
+  // 智能体上报了 thought_level，才出现思考强度下拉
+  await page.getByTestId('wizard-thought').waitFor()
+  await page.getByTestId('wizard-thought').selectOption('high')
+  await shot(page, '14-wizard-brain')
+  await page.getByTestId('wizard-next').click()
+
+  // 第三步：新建环境（目录 + 共享变量）
+  await page.getByRole('button', { name: '新建环境' }).click()
+  await page.getByTestId('wizard-env-name').waitFor()
+  await page.getByTestId('wizard-env-name').fill('工程组')
+  await page.getByTestId('dir-add').click()
   await page.getByTestId('dir-path').waitFor()
   const dirs = page.locator('.dirs-list')
   await dirs.getByRole('button', { name: /projects/ }).click()
   await dirs.getByRole('button', { name: /web-app/ }).click()
-  await shot(page, '09-dir-picker')
+  await shot(page, '15-wizard-dir-picker')
   await page.getByTestId('dir-choose').click()
-  await page.getByTestId('dir-value').filter({ hasText: '/Users/demo/projects/web-app' }).waitFor()
-  // 收藏当前目录
-  await page.getByRole('button', { name: /收藏当前目录/ }).click()
-  await page.getByRole('button', { name: /取消收藏/ }).first().waitFor()
-  await shot(page, '11-wizard-agent')
-  await page.getByTestId('wizard-next').click()
-
-  // 第三步：GitHub App 一键创建
-  await page.getByRole('heading', { name: 'GitHub 身份' }).waitFor()
-  await page.getByRole('button', { name: /一键创建 GitHub App/ }).click()
-  await page.locator('#gh-name').fill('echo-bot')
-  await page.getByRole('button', { name: '创建', exact: true }).click()
-  await page.getByTestId('github-manifest').waitFor()
-  await page.getByTestId('github-install').waitFor()
-  await shot(page, '12-wizard-github-install')
-  await page.getByTestId('github-ready').waitFor()
-  await page.getByTestId('wizard-next').click()
-
-  // 第四步：环境变量
+  await page.getByTestId('dir-row').filter({ hasText: '/Users/demo/projects/web-app' }).waitFor()
   await page.getByTestId('env-add').click()
   await page.fill('#ev-key', 'bad name')
   await page.fill('#ev-val', 'tok')
@@ -234,18 +238,33 @@ test('模拟层：成员创建向导全流程', skip, async () => {
   await page.fill('#ev-key', 'NPM_TOKEN')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByTestId('env-row').waitFor()
-  await shot(page, '13-wizard-env')
+  await shot(page, '16-wizard-environment')
   await page.getByTestId('wizard-next').click()
 
-  // 第五步：确认并启动
-  assert.equal(await page.inputValue('#wz-name'), '新机器人')
-  await shot(page, '14-wizard-confirm')
+  // 第四步：GitHub App 一键创建
+  await page.getByRole('heading', { name: 'GitHub' }).first().waitFor()
+  await page.getByRole('button', { name: /一键创建 GitHub App/ }).click()
+  await page.locator('#gh-name').fill('echo-bot')
+  await page.getByRole('button', { name: '创建', exact: true }).click()
+  await page.getByTestId('github-manifest').waitFor()
+  await page.getByTestId('github-install').waitFor()
+  await shot(page, '17-wizard-github')
+  await page.getByTestId('github-ready').waitFor()
+  await page.getByTestId('wizard-next').click()
+
+  // 第五步：名称、摘要、创建
+  assert.equal(await page.inputValue('#wz-name'), '新 Bot')
+  await shot(page, '18-wizard-confirm')
   await page.fill('#wz-name', 'Echo')
   await page.getByTestId('wizard-create').click()
-  await page.waitForURL(/#\/m\/echo\/chats/)
-  await page.getByRole('heading', { name: 'Echo' }).waitFor()
-  await page.locator('[data-testid="chat-list"]').waitFor()
-  await shot(page, '15-after-create-chats')
+  await page.waitForURL(/#\/m\/echo\/?$/)
+  await page.locator('.bot-head h1', { hasText: 'Echo' }).waitFor()
+  await page.getByTestId('activity-status').waitFor()
+  // 摘要里的环境、思考强度进入创建载荷
+  const made = await page.evaluate(() => window.__ocbMock.members.get('echo'))
+  assert.ok(made.environmentId, '新建环境应当与 Bot 一起创建并引用')
+  assert.equal(await page.evaluate(() => window.__ocbMock.profiles.get('echo').versions.get(1).profile.agent.role), '前端审查员')
+  await shot(page, '19-after-create')
   await assertClean(page)
   await page.ctx.close()
 })
@@ -268,200 +287,324 @@ test('模拟层：向导的已有应用入口与验证失败', skip, async () =>
   await page.ctx.close()
 })
 
-test('模拟层：成员详情各区块', skip, async () => {
+test('模拟层：活动页四块、运行详情事实头与时间线、实时追加', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('1', '#/m/atlas'))
-  await page.getByRole('heading', { name: /Atlas/ }).waitFor()
+  await page.goto(mockUrl('busy', '#/m/atlas'))
+  await page.getByTestId('activity-status').waitFor()
 
-  // 身份
-  await page.getByText('atlas-bot[bot]').first().waitFor()
-  await page.getByTestId('env-row').waitFor()
-  await shot(page, '20-member-identity')
-  await page.getByTestId('env-add').click()
-  await page.fill('#ev-key', 'PYPI_TOKEN')
-  await page.fill('#ev-val', 'tok')
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await page.getByText('重启智体后生效').first().waitFor()
+  // 状态条：一个 Bot 一行事实
+  const bar = await page.getByTestId('activity-status').innerText()
+  assert.match(bar, /工作中/)
+  assert.match(bar, /会话有活/)
+  assert.match(bar, /token/)
 
-  // 工作目录
-  await page.getByRole('link', { name: '工作目录' }).click()
-  await page.getByTestId('dir-value').waitFor()
-  assert.match(await page.getByTestId('dir-value').innerText(), /web-app/)
-  await page.getByTestId('dir-pick').click()
-  await page.getByRole('button', { name: /上一级/ }).click()
-  await page.locator('.dirs-list').getByRole('button', { name: /api-server/ }).click()
-  await page.getByTestId('dir-choose').click()
-  await page.getByTestId('dir-save').click()
-  await page.getByText('改动需要重启智体后生效').waitFor()
-  await shot(page, '21-member-directory')
+  // 正在运行：一行一个任务，带来源、耗时、打开与中止
+  const running = page.getByTestId('running-row')
+  await running.first().waitFor()
+  assert.match(await running.first().innerText(), /工程群/)
+  await running.first().getByRole('button', { name: '中止' }).waitFor()
 
-  // 派活范围（用户）：自定义名单 + 人员选择器
-  await page.getByRole('link', { name: '权限' }).click()
-  await page.getByTestId('access-mode-custom').waitFor()
-  assert.equal(await page.getByTestId('access-mode-custom').isChecked(), true, '示例智体用的是自定义名单')
-  await page.getByTestId('people').getByText('陈琳').waitFor()
-  await page.getByTestId('people-add').click()
-  await page.getByTestId('pp-chat').waitFor()
-  await page.getByText('王越').click()
-  await shot(page, '22-member-people-picker')
-  await page.getByTestId('pp-ok').click()
-  await page.getByTestId('people').getByText('王越').waitFor()
-  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.access.allowFrom), ['ou_me', 'ou_lin', 'ou_wang'])
-
-  // 仅创建者：显示创建者是谁；为空时给出警告并可以指定
-  await page.getByTestId('access-mode-owner').click()
-  await page.getByTestId('owner-name').waitFor()
-  assert.equal(await page.getByTestId('owner-name').textContent(), '林夕')
-  await page.evaluate(() => { window.__ocbMock.members.get('atlas').feishu.ownerOpenId = null })
-  await page.getByTestId('access-mode-custom').click()
-  await page.getByTestId('access-mode-owner').click()
-  await page.getByTestId('owner-empty').waitFor()
-  await shot(page, '28-member-owner-empty')
-  await page.getByTestId('owner-bind').click()
-  await page.getByTestId('pp-chat').waitFor()
-  await page.getByText('王越').click()
-  await page.getByText('周宁').click()
-  assert.equal(await page.locator('.check-list input:checked').count(), 1, '单选：只保留最后一次勾选')
-  await page.getByTestId('pp-ok').click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="owner-name"]')?.textContent === '周宁')
-  assert.equal(await page.evaluate(() => window.__ocbMock.members.get('atlas').feishu.ownerOpenId), 'ou_zhou')
-  await page.getByTestId('access-mode-custom').click()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'custom')
-
-  // 智体之间：默认互通，关掉即全部不响应；不响应的智体从已识别列表里勾
-  await page.getByTestId('bots-enabled').uncheck()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === false)
-  await page.getByTestId('bots-enabled').check()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === true)
-  await page.getByTestId('ext-bots').getByText('值班助手').waitFor()
-  await page.getByTestId('ext-bots').getByText('值班助手').click()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.blockedAppIds.includes('cli_ext_ops'))
-  // 切到「群内所有人」后名单不再展示，也不再保留
-  await page.getByTestId('access-mode-chat').click()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'chat')
-  await page.getByTestId('access-mode-custom').click()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.access.mode === 'custom')
-  // 提示气泡：默认不显示，点击问号后出现说明
-  assert.equal(await page.locator('[data-hint] [popover]:popover-open').count(), 0)
-  await page.locator('[data-hint] button').first().click()
-  await page.locator('[data-hint] [popover]:popover-open').waitFor()
-  // 气泡必须贴着问号出现（曾经因为丢了 .hint-pop 的样式，气泡飘到视口右下角）
-  const gap = await measureGap(page)
-  assert.ok(gap.dx <= 24, `气泡水平方向与问号相距 ${gap.dx}px，超过 24px：${JSON.stringify(gap.rects)}`)
-  assert.ok(gap.dy <= 24, `气泡垂直方向与问号相距 ${gap.dy}px，超过 24px：${JSON.stringify(gap.rects)}`)
-  await shot(page, '27-hint-popover')
-  await page.keyboard.press('Escape')
-  await page.waitForFunction(() => !document.querySelector('[data-hint] [popover]:popover-open'))
-  await shot(page, '23-member-access')
-
-  // 提示不堆叠：连点几次以上最多留 3 条，相同内容只重置计时
-  assert.ok((await page.locator('#toasts .toast').count()) <= 3, '顶部提示超过 3 条')
-
-  // 加入群聊
-  await page.getByRole('link', { name: '加入群聊' }).click()
-  await page.getByTestId('chat-list').getByText('前端小组').waitFor()
-  await page.getByText('点击右上角「设置」，选择「群机器人」').waitFor()
-  await page.locator('.qr svg').waitFor()
-  await shot(page, '24-member-chats')
-
-  // 会话：话题与消息
-  await page.getByRole('link', { name: '会话' }).click()
+  // 会话与最近运行
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').waitFor()
-  await page.getByTestId('session-list').getByRole('button', { name: /发布协调/ }).click()
-  await page.getByTestId('messages').getByText(/深色模式下按钮看不清/).waitFor()
-  await shot(page, '25-member-sessions')
+  const rows = page.locator('[data-testid="run-list"] tbody tr')
+  await rows.first().waitFor()
+  assert.match(await rows.first().innerText(), /完成 · 送达不明|完成 · 已送达/)
+  await shot(page, '20-bot-activity')
 
-  // 日志
-  await page.getByRole('link', { name: '日志' }).click()
-  await page.getByTestId('log-box').waitFor()
-  await shot(page, '26-member-logs')
-
-  // 已停止的成员：群聊页引导先启动
-  await page.goto(mockUrl('1', '#/m/pixel/chats'))
-  await page.getByRole('button', { name: '启动智体' }).first().waitFor()
+  // 运行详情：事实头 + 时间线；run.updated 到达后增量追加
+  await running.first().getByRole('link', { name: '打开' }).click()
+  await page.waitForURL(/#\/runs\/r_live/)
+  await page.getByTestId('run-facts').waitFor()
+  const facts = await page.getByTestId('run-facts').innerText()
+  assert.match(facts, /触发/)
+  assert.match(facts, /档案/)
+  assert.match(facts, /时间/)
+  assert.match(facts, /交付/)
+  const before = await page.locator('[data-testid="run-timeline"] .tl').count()
+  await page.evaluate(() => window.__ocbMock.advanceRun('r_live', 2))
+  await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-timeline"] .tl').length > n, before)
+  assert.match(await page.getByTestId('run-timeline').innerText(), /run_tests|修改|支付/)
+  await shot(page, '21-run-detail')
   await assertClean(page)
   await page.ctx.close()
 })
 
-test('模拟层：删除成员后回到成员墙；成员不存在显示空状态', skip, async () => {
+test('模拟层：会话详情与「在飞书里打开这个话题」', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('1', '#/m/pixel'))
+  await page.goto(mockUrl('busy', '#/m/atlas'))
+  await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
+  await page.waitForURL(/#\/m\/atlas\/sessions\//)
+  await page.getByTestId('messages').getByText(/深色模式下按钮看不清/).waitFor()
+  const link = page.getByTestId('session-open-chat')
+  assert.match(await link.getAttribute('href'), /applink\.feishu\.cn\/client\/chat\/open\?openChatId=oc_1/)
+  await shot(page, '22-session-detail')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：档案——保存后版本 +1、历史出现新条目、回退再 +1', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/m/atlas/profile'))
+  await page.getByTestId('profile-version').waitFor()
+  assert.equal(await page.getByTestId('profile-version').inputValue(), 'current')
+  assert.match(await page.getByTestId('profile-version').locator('option').first().innerText(), /v1/)
+
+  // 职责与权限都在档案里：改模型、把 execute 改成拒绝，保存生成新版本
+  await page.getByTestId('profile-model').selectOption('claude-sonnet-5')
+  await page.getByTestId('persona-role').fill('审查组长')
+  await page.getByTestId('perm-deny-execute').click()
+  await page.getByTestId('profile-save').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="profile-version"] option')?.textContent.includes('v2'))
+  const v2 = await page.evaluate(() => {
+    const p = window.__ocbMock.profiles.get('atlas')
+    return p.versions.get(p.current).profile
+  })
+  assert.equal(v2.agent.model, 'claude-sonnet-5')
+  assert.equal(v2.agent.role, '审查组长')
+  assert.equal(v2.permissions.kinds.execute, 'deny')
+  await shot(page, '23-bot-profile')
+
+  // 历史：每个版本一行，带改了哪些字段
+  await page.getByTestId('profile-history').click()
+  await page.locator('dialog [data-testid="version-row"]').first().waitFor()
+  assert.equal(await page.locator('dialog [data-testid="version-row"]').count(), 2)
+  assert.match(await page.locator('dialog [data-testid="version-row"]').first().innerText(), /v2/)
+  await shot(page, '24-profile-history')
+  await page.locator('dialog .dlg-actions').getByRole('button', { name: '关闭' }).click()
+
+  // 回退：以 v1 的内容生成 v3
+  await page.getByTestId('profile-version').selectOption('1')
+  await page.getByTestId('profile-rollback').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="profile-version"] option')?.textContent.includes('v3'))
+  const v3 = await page.evaluate(() => {
+    const p = window.__ocbMock.profiles.get('atlas')
+    return p.versions.get(p.current).profile
+  })
+  assert.equal(v3.agent.model, 'claude-opus-5-5')
+  assert.equal(await page.getByTestId('profile-version').inputValue(), 'current')
+
+  // 比较：任选两版，逐字段列出差异
+  await page.getByTestId('profile-compare').click()
+  await page.locator('dialog [data-testid="profile-diff"]').waitFor()
+  assert.match(await page.locator('dialog [data-testid="profile-diff"]').innerText(), /模型|角色|权限策略/)
+  await shot(page, '25-profile-compare')
+  await page.locator('dialog .dlg-actions').getByRole('button', { name: '关闭' }).click()
+
+  // MCP 服务器：一行一个，可以删
+  assert.equal(await page.getByTestId('mcp-row').count(), 2)
+  await page.getByTestId('mcp-row').first().getByRole('button', { name: '移除' }).click()
+  await page.getByTestId('mcp-add').waitFor()
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：环境——改动目录后提示受影响的 Bot，删除被引用的环境列出 Bot', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/envs'))
+  await page.getByTestId('env-list').waitFor()
+  await page.getByTestId('env-list').getByText('工程组').click()
+  await page.waitForURL(/#\/envs\/pay/)
+
+  // 共享环境等于共享密钥：引用的 Bot 派活范围不同时先提示
+  await page.getByTestId('env-audience').waitFor()
+  await page.getByTestId('env-used-by').getByText('小K').waitFor()
+  await shot(page, '30-env-edit')
+
+  // 改目录 → 保存 → 列出需要重启的 Bot，并可「全部重启」
+  await page.getByTestId('dir-add').click()
+  await page.getByTestId('dir-path').waitFor()
+  const dirs = page.locator('.dirs-list')
+  await page.locator('dialog').getByRole('button', { name: '上一级' }).click()
+  await dirs.getByRole('button', { name: /docs-site/ }).click()
+  await page.getByTestId('dir-choose').click()
+  await page.getByTestId('dir-row').filter({ hasText: 'docs-site' }).waitFor()
+  await page.getByTestId('env-save').click()
+  await page.getByTestId('env-restart').waitFor()
+  assert.match(await page.getByTestId('env-restart').innerText(), /小K/)
+  await shot(page, '31-env-restart')
+  await page.getByTestId('env-restart-all').click()
+  await page.waitForFunction(() => !document.querySelector('[data-testid="env-restart"]'))
+
+  // 删除被引用的环境：报错并列出 Bot，不删
+  await page.getByTestId('env-delete').click()
+  await page.locator('dialog').getByRole('button', { name: '删除环境' }).click()
+  await page.locator('dialog').getByText('这些 Bot 还在用它').waitFor()
+  await page.locator('dialog').getByText('小K').waitFor()
+  await shot(page, '32-env-in-use')
+  await page.locator('dialog .dlg-actions').getByRole('button', { name: '关闭' }).click()
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：协作——默认接手只读、接力上限、群规则、提示气泡', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/m/atlas/collaborate'))
+  await page.getByTestId('chat-list').getByText('工程群').waitFor()
+  // 每个群的行上有该群当前的默认接手人
+  assert.match(await page.getByTestId('chat-list').innerText(), /默认接手：小K（本机）/)
+  assert.match(await page.getByTestId('chat-list').innerText(), /默认接手：未指定/)
+
+  // 群规则
+  await page.getByTestId('chat-rules-oc_1').click()
+  await page.getByTestId('rules-text').fill('这个群只讨论发布流程')
+  await page.getByTestId('rules-save').click()
+  await page.waitForFunction(() => window.__ocbMock.groupRules('atlas').oc_1 === '这个群只讨论发布流程')
+  await page.getByTestId('chat-list').getByText(/群规则 ✓/).waitFor()
+
+  // 谁能派活：自定义名单 + 人员选择器
+  assert.equal(await page.getByTestId('access-mode-custom').isChecked(), true)
+  await page.getByTestId('people').getByText('陈琳').waitFor()
+  await page.getByTestId('people-add').click()
+  await page.getByTestId('pp-chat').waitFor()
+  await page.getByText('王越').click()
+  await shot(page, '33-people-picker')
+  await page.getByTestId('pp-ok').click()
+  await page.getByTestId('people').getByText('王越').waitFor()
+
+  // 与其它 Bot：互助开关、黑名单、接力上限 1-20
+  await page.getByTestId('bots-enabled').uncheck()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === false)
+  await page.getByTestId('bots-enabled').check()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.enabled === true)
+  await page.getByTestId('ext-bots').getByText('值班助手').click()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.blockedAppIds.includes('cli_ext_ops'))
+  await page.getByTestId('chain-max').fill('12')
+  await page.getByTestId('chain-max').blur()
+  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').feishu.bots.maxChain === 12)
+  assert.equal(await page.getByTestId('chain-max').getAttribute('max'), '20')
+
+  // 提示气泡：默认不显示，点击问号后出现说明
+  assert.equal(await page.locator('[data-hint] [popover]:popover-open').count(), 0)
+  await page.locator('[data-hint] button').first().click()
+  await page.locator('[data-hint] [popover]:popover-open').waitFor()
+  const gap = await measureGap(page)
+  assert.ok(gap.dx <= 24, `气泡水平方向与问号相距 ${gap.dx}px，超过 24px：${JSON.stringify(gap.rects)}`)
+  assert.ok(gap.dy <= 24, `气泡垂直方向与问号相距 ${gap.dy}px，超过 24px：${JSON.stringify(gap.rects)}`)
+  await shot(page, '34-hint-popover')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-hint] [popover]:popover-open'))
+
+  // 提示不堆叠：最多 3 条
+  assert.ok((await page.locator('#toasts .toast').count()) <= 3, '顶部提示超过 3 条')
+  await shot(page, '35-bot-collaborate')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：账号页只有外部身份，环境变量不在这一页', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/m/atlas/account'))
+  await page.getByTestId('feishu-section').getByText('cli_atlas').waitFor()
+  await page.getByText('atlas-bot[bot]').first().waitFor()
+  assert.equal(await page.getByTestId('env-add').count(), 0, '环境变量应当只在「环境」页')
+  await page.getByTestId('replace-feishu').waitFor()
+  await page.getByTestId('replace-github').waitFor()
+  await shot(page, '36-bot-account')
+
+  // 日志页仍在
+  await page.locator('nav.tabs a[data-tab="logs"]').click()
+  await page.getByTestId('log-box').waitFor()
+  await shot(page, '37-bot-logs')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：待处理四类各有一条，批准与已知悉都在页面里完成', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/inbox'))
+  await page.getByTestId('inbox-count').waitFor()
+  assert.match(await page.getByTestId('inbox-count').innerText(), /4 项需要你/)
+  for (const type of ['approval', 'attention', 'uncertain', 'chain']) {
+    assert.equal(await page.locator(`.inbox-group[data-type="${type}"][data-count="1"]`).count(), 1, `${type} 应当有一条`)
+  }
+  await shot(page, '40-inbox')
+
+  // 批准：在管理页作答
+  await page.getByTestId('approval-allow').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="inbox-badge"]')?.textContent === '3')
+  assert.equal(await page.evaluate(() => window.__ocbMock.inbox().counts.approval), 0)
+  assert.equal(await page.evaluate(() => window.__ocbMock.approvals[0].decision), 'allow')
+
+  // 已知悉：送达不明与被接力上限
+  await page.locator('.inbox-group[data-type="uncertain"] [data-testid="inbox-ack"]').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="inbox-badge"]')?.textContent === '2')
+  await page.locator('.inbox-group[data-type="chain"] [data-testid="inbox-ack"]').click()
+  await page.waitForFunction(() => document.querySelector('[data-testid="inbox-badge"]')?.textContent === '1')
+
+  // 需要处理：直达修复位置
+  const fix = page.getByTestId('inbox-fix')
+  assert.match(await fix.getAttribute('href'), /#\/m\/orbit\/profile$/)
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：删除 Bot 后回到列表；Bot 不存在显示空状态', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('busy', '#/m/pixel'))
+  await page.getByTestId('bot-menu').click()
   await page.getByTestId('member-delete').click()
-  await page.locator('dialog').getByRole('button', { name: '删除智体' }).click()
+  await page.locator('dialog').getByRole('button', { name: '删除 Bot' }).click()
   await page.waitForURL(/#\/$/)
-  await page.waitForFunction(() => !document.querySelector('.member-card[data-id="pixel"]'))
-  await page.goto(mockUrl('1', '#/m/ghost'))
-  await page.getByText('没有找到这个智体').waitFor()
+  await page.waitForFunction(() => !document.querySelector('.side-bot[data-id="pixel"]'))
+  await page.goto(mockUrl('busy', '#/m/ghost'))
+  await page.getByText('没有找到这个 Bot').waitFor()
+  await page.ctx.close()
+})
+
+test('模拟层：旧深链接换成新标签页，刷新后落在同一页', skip, async () => {
+  const page = await newPage()
+  const cases = [
+    ['#/m/atlas/identity', /#\/m\/atlas\/account$/],
+    ['#/m/atlas/directory', /#\/m\/atlas\/profile$/],
+    ['#/m/atlas/access', /#\/m\/atlas\/collaborate$/],
+    ['#/m/atlas/chats', /#\/m\/atlas\/collaborate$/],
+    ['#/m/atlas/sessions', /#\/m\/atlas\/activity$/],
+  ]
+  await page.goto(mockUrl('busy', cases[0][0]))
+  await page.waitForFunction(() => location.hash === '#/m/atlas/account')
+  for (const [from, to] of cases.slice(1)) {
+    await page.evaluate((hash) => {
+      location.hash = hash
+    }, from)
+    await page.waitForFunction((re) => new RegExp(re).test(location.hash), to.source)
+  }
+  // 刷新深链接仍在同一页
+  await page.goto(mockUrl('busy', '#/m/atlas/profile'))
+  await page.reload()
+  await page.getByTestId('profile-version').waitFor()
+  await page.goto(mockUrl('busy', '#/envs/pay'))
+  await page.reload()
+  await page.getByTestId('env-name').waitFor()
+  await assertClean(page)
   await page.ctx.close()
 })
 
 test('模拟层：设置页与开机自启', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('1', '#/settings'))
+  await page.goto(mockUrl('busy', '#/settings'))
   await page.getByTestId('system-info').getByText('0.1.0').waitFor()
   await page.getByTestId('autostart-switch').check()
   await page.waitForFunction(() => document.querySelector('[data-testid="autostart-switch"]')?.checked && !document.querySelector('[data-testid="autostart-switch"]').disabled)
-  await shot(page, '31-settings')
+  await shot(page, '41-settings')
   await assertClean(page)
   await page.ctx.close()
 })
 
-test('模拟层：权限请求——默认全部放行，勾中的 ACP 类别才发卡片', skip, async () => {
-  const page = await newPage()
-  await page.goto(mockUrl('1', '#/m/atlas/access'))
-  await page.getByTestId('permission-section').waitFor()
-  // 默认全放行
-  assert.deepEqual(await page.evaluate(() => window.__ocbMock.members.get('atlas').permissions.askKinds), [])
-  await page.getByTestId('perm-kind-execute').check()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.askKinds.includes('execute'))
-  await page.getByTestId('perm-kind-edit').check()
-  await page.waitForFunction(() => window.__ocbMock.members.get('atlas').permissions.askKinds.includes('edit'))
-  await page.getByTestId('perm-kind-execute').uncheck()
-  await page.waitForFunction(() => !window.__ocbMock.members.get('atlas').permissions.askKinds.includes('execute'))
-  // 类别名直接用 ACP 的 ToolKind
-  assert.equal(await page.getByTestId('perm-kind-switch_mode').getAttribute('value'), 'switch_mode')
-  assert.equal(await page.locator('[data-testid="perm-kind-switch_mode"]').locator('xpath=..').innerText(), 'switch_mode')
-  // 热生效：不出现「需要重启」
-  assert.equal(await page.getByText('改动需要重启智体后生效').isVisible(), false)
-  await shot(page, '28-member-permissions')
-  await assertClean(page)
-  await page.ctx.close()
-})
-
-test('模拟层：迁移导入后未选择智能体的成员——成员墙显示需配置并引导选择，选择后可启动', skip, async () => {
-  const page = await newPage()
-  await page.goto(mockUrl('1', '&legacy=1'))
-  const card = page.locator('.member-card', { hasText: 'Legacy' })
-  await card.waitFor()
-  assert.equal(await card.getAttribute('data-status'), 'needsConfig')
-  await shot(page, '16-wall-unmapped')
-  await card.getByTestId('pick-agent').click()
-  await page.getByTestId('agent-select').waitFor()
-  assert.equal(await page.getByTestId('dir-save').isDisabled(), true, '没选智能体时不能保存')
-  await page.getByText('选择本地 agent').first().waitFor()
-  await page.getByTestId('agent-select').selectOption('pi-acp')
-  await page.getByTestId('dir-save').click()
-  await page.waitForFunction(() => window.__ocbMock.members.get('legacy').agent.registryId === 'pi-acp')
-  // 选择后状态回到「已停止」，成员墙上的按钮变回「启动」
-  await page.goto(mockUrl('1', '&legacy=1#/'))
-  const again = page.locator('.member-card', { hasText: 'Legacy' })
-  await again.waitFor()
-  assert.equal(await again.getAttribute('data-status'), 'stopped')
-  await again.getByRole('button', { name: /启动/ }).waitFor()
-  await page.ctx.close()
-})
-
-test('模拟层：状态对照——密钥缺失引导到身份，未登录引导去登录，表外错误码显示出错', skip, async () => {
+test('模拟层：状态对照——密钥缺失去账号，未登录去登录，表外错误码显示出错', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('1', '#/m/pixel'))
   await page.getByTestId('member-toggle').waitFor()
   await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'secret_missing', message: '找不到飞书密钥' }))
   await page.getByTestId('member-fix').waitFor()
-  assert.match(await page.getByTestId('member-fix').getAttribute('href'), /#\/m\/pixel\/identity$/)
+  assert.match(await page.getByTestId('member-fix').getAttribute('href'), /#\/m\/pixel\/account$/)
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'mcp_env_missing', message: 'MCP 里引用的变量不存在' }))
+  await page.waitForFunction(() => document.querySelector('[data-testid="member-fix"]')?.getAttribute('href').endsWith('#/m/pixel/profile'))
+  await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'env_not_found', message: '引用的环境被删了' }))
+  await page.waitForFunction(() => document.querySelector('[data-testid="member-fix"]')?.getAttribute('href').endsWith('#/m/pixel/environment'))
   await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'auth_required', message: '请先登录' }))
   await page.getByRole('button', { name: '去登录' }).first().waitFor()
   await page.evaluate(() => window.__ocbMock.setStatus('pixel', 'error', { code: 'future_code', message: '新错误' }))
-  await page.waitForFunction(() => document.querySelector('.member-head .pill')?.textContent.includes('出错'))
+  await page.waitForFunction(() => document.querySelector('.bot-head .pill')?.textContent.includes('出错'))
   assert.equal(await page.getByTestId('member-fix').count(), 0)
   await page.ctx.close()
 })
@@ -469,29 +612,24 @@ test('模拟层：状态对照——密钥缺失引导到身份，未登录引�
 test('模拟层：常用目录保存在设置里，并把浏览器里旧的常用目录一次性迁移过去', skip, async () => {
   const page = await newPage()
   await page.addInitScript(() => localStorage.setItem('ocb.favDirs', JSON.stringify(['/Users/demo/old-fav'])))
-  await page.goto(mockUrl('1', '#/m/atlas/directory'))
-  await page.getByTestId('dir-value').waitFor()
+  await page.goto(mockUrl('busy', '#/m/atlas/environment'))
+  await page.getByTestId('env-select').waitFor()
   await page.waitForFunction(() => window.__ocbMock.settings.favoriteDirs.length === 1)
   assert.deepEqual(await page.evaluate(() => window.__ocbMock.settings.favoriteDirs), ['/Users/demo/old-fav'])
   assert.equal(await page.evaluate(() => localStorage.getItem('ocb.favDirs')), null, '迁移后删除本地副本')
-  await page.locator('.dir-chip', { hasText: 'old-fav' }).waitFor()
-  // 收藏当前目录 → 写入设置
-  await page.getByRole('button', { name: /收藏当前目录/ }).click()
-  await page.waitForFunction(() => window.__ocbMock.settings.favoriteDirs.length === 2)
-  assert.match((await page.evaluate(() => window.__ocbMock.settings.favoriteDirs))[0], /web-app/)
   await page.ctx.close()
 })
 
 test('深色模式跟随系统', skip, async () => {
   const page = await newPage({ colorScheme: 'dark' })
-  await page.goto(mockUrl())
-  await page.locator('.member-card').first().waitFor()
+  await page.goto(mockUrl('busy'))
+  await page.locator('[data-testid="bot-list"] .side-bot').first().waitFor()
   const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor)
   assert.notEqual(bg, 'rgb(246, 247, 249)')
-  await shot(page, '40-wall-dark')
+  await shot(page, '50-bot-list-dark')
   await page.goto(mockUrl('empty', '#/new?agent=claude-acp'))
   await page.getByTestId('feishu-scan').waitFor()
-  await shot(page, '41-wizard-dark')
+  await shot(page, '51-wizard-dark')
   await page.ctx.close()
 })
 

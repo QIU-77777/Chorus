@@ -165,6 +165,8 @@ function permissionRequestOf(sid, d) {
   return {
     id: d.id,
     sessionID: sid,
+    // 工具类别（ACP ToolKind）：待办里要说清在等的是哪一类操作
+    kind: d.kind || null,
     action: d.title || d.kind || '工具调用',
     resources: (d.locations || []).map((l) => l.path).filter(Boolean),
     message: d.description || '',

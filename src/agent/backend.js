@@ -5,7 +5,7 @@
  * 会话索引与消息历史归 SessionIndex；ACP 会话 id 存在索引里，智能体重启后按它恢复。
  * prompt() 只负责把回合发出去就返回，进度与终态都经 subscribe 的事件送达（与卡片流式刷新的节奏一致）。
  */
-import { createEventTranslator } from './events.js'
+import { createEventTranslator, toolContentText, toolNameOf } from './events.js'
 import { modelRefOf } from './sessions.js'
 import { TOOL_KINDS } from '../daemon/member-schema.js'
 
@@ -16,11 +16,72 @@ const DECISION_KINDS = {
   reject: ['reject_once', 'reject_always'],
 }
 
+/** 一次运行的时间线最多留这么多条；后面的丢掉，运行详情看的是最近发生了什么 */
+const MAX_RUN_EVENTS = 300
+/** 单条事件文本的上限：思考与工具输出可能几千字，全文进 jsonl 会让运行详情打不开 */
+const MAX_EVENT_TEXT = 4000
+
+const nowIso = () => new Date().toISOString()
+
+/** 工具参数或输出的人读摘要 */
+function briefOf(value, max = 300) {
+  if (value == null || value === '') return null
+  const s = typeof value === 'string' ? value : JSON.stringify(value)
+  return s.length > max ? s.slice(0, max) + '…' : s
+}
+
+/** 往这次运行的时间线追加一条；连续的同类增量并进同一条，避免一行一条 */
+function recordEvent(events, ev) {
+  const d = ev.data || {}
+  const push = (item) => {
+    events.push(item)
+    if (events.length > MAX_RUN_EVENTS) events.splice(0, events.length - MAX_RUN_EVENTS)
+  }
+  const append = (type, delta, messageId = null) => {
+    const last = events.at(-1)
+    if (last?.type === type && last.messageId === messageId) {
+      last.text = (last.text + (delta || '')).slice(-MAX_EVENT_TEXT)
+      return
+    }
+    push({ at: nowIso(), type, text: String(delta || '').slice(-MAX_EVENT_TEXT), messageId })
+  }
+  switch (ev.type) {
+    case 'text':
+      append('text', d.delta, d.messageId || null)
+      break
+    case 'thought':
+      append('thought', d.delta)
+      break
+    case 'tool_call':
+    case 'tool_update': {
+      // 第一次出现记一条 tool_call（名称与参数）；跑完或失败再记一条 tool_update（结果摘要）
+      const called = events.find((e) => e.type === 'tool_call' && e.id === d.id)
+      if (!called) {
+        push({ at: nowIso(), type: 'tool_call', id: d.id || null, name: toolNameOf(d.kind, d.title), title: d.title || null, kind: d.kind || null, input: briefOf(d.input) })
+      } else if (!called.input && d.input) {
+        called.input = briefOf(d.input)
+      }
+      if (d.status === 'completed' || d.status === 'failed') {
+        push({ at: nowIso(), type: 'tool_update', id: d.id || null, status: d.status, output: briefOf(toolContentText(d.content), MAX_EVENT_TEXT) })
+      }
+      break
+    }
+    case 'permission_request':
+      push({ at: nowIso(), type: 'permission', id: d.id || null, title: d.title || d.kind || null, kind: d.kind || null, description: d.description || null, decision: null })
+      break
+    case 'plan':
+      push({ at: nowIso(), type: 'plan', entries: (d.entries || []).map((e) => briefOf(e, 200)) })
+      break
+    default:
+      break
+  }
+}
+
 export class AcpBackend {
   /**
    * @param {{driver:import('./driver.js').AgentDriver & {status():any}, sessions:import('./sessions.js').SessionIndex,
    *   defaultDirectory:string, registryId:string, label:string, getModel?:()=>string|null,
-   *   getPermissions?:()=>({askKinds:string[]}|null), onSessionReset?:(sessionId:string)=>void, logger?:any}} o
+   *   getPermissions?:()=>({kinds:Record<string,'allow'|'ask'|'deny'>}|null), onSessionReset?:(sessionId:string)=>void, logger?:any}} o
    */
   constructor({ driver, sessions, defaultDirectory, registryId, label, getModel = () => null, getPermissions = () => null, onSessionReset = null, logger = console }) {
     this.driver = driver
@@ -117,6 +178,8 @@ export class AcpBackend {
     this.permOptions.delete(requestId)
     const kinds = DECISION_KINDS[decision] || DECISION_KINDS.reject
     const opt = kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean)
+    const asked = this.acc.get(sessionId)?.events.find((e) => e.type === 'permission' && e.id === requestId)
+    if (asked) asked.decision = opt?.kind || 'cancelled'
     // 拒绝但智能体没给拒绝选项：按取消处理
     return this.driver.answerPermission(requestId, opt ? opt.optionId : null)
   }
@@ -125,15 +188,16 @@ export class AcpBackend {
    * 发出一个回合，不等它结束。
    * @param {string} sessionId
    * @param {string} body 发给模型的完整正文（含来源前缀）
-   * @param {{userText?:string, senderName?:string|null}} [opts] 写入历史的原文与发言人
+   * @param {{userText?:string, senderName?:string|null, turnId?:string, runId?:string|null}} [opts]
+   *   写入历史的原文与发言人；runId 记在这一轮的消息上（规格 §9.5）
    */
   async prompt(sessionId, body, opts = {}) {
     const entry = this.sessions.get(sessionId)
     if (!entry) throw new Error(`会话 ${sessionId} 不存在`)
-    this.sessions.appendMessage(sessionId, { role: 'user', text: opts.userText ?? body, senderName: opts.senderName || null })
+    this.sessions.appendMessage(sessionId, { role: 'user', text: opts.userText ?? body, senderName: opts.senderName || null, runId: opts.runId || null })
     this.priorAcp.set(sessionId, entry.acpId)
     this.busy.add(sessionId)
-    this.acc.set(sessionId, { text: '', tools: [], lastMessageId: null, turnId: opts.turnId })
+    this.acc.set(sessionId, { text: '', tools: [], lastMessageId: null, turnId: opts.turnId, runId: opts.runId || null, events: [] })
     this.driver
       .prompt({
         sessionKey: sessionId,
@@ -142,7 +206,6 @@ export class AcpBackend {
         cwd: entry.location?.directory || this.defaultDirectory,
         resume: Boolean(entry.acpId),
         acpSessionId: entry.acpId,
-        model: this.getModel(),
         onBusy: 'queue',
       })
       .catch((err) => this.log.warn?.(`回合失败（${sessionId}）: ${err.message}`))
@@ -155,6 +218,12 @@ export class AcpBackend {
   }
 
   noteRunEnded() {}
+
+  /** 正在跑的这一轮的事件时间线（运行详情用）；runId 对不上说明这一轮已经结束 */
+  runEvents(sessionId, runId) {
+    const acc = this.acc.get(sessionId)
+    return acc && acc.runId === runId ? acc.events.map((e) => ({ ...e })) : null
+  }
 
   async close() {
     this.driver.events.off('event', this.onEvent)
@@ -172,6 +241,8 @@ export class AcpBackend {
     const d = ev.data || {}
     const acc = this.acc.get(sid)
     if (ev.turnId && ev.turnId !== acc?.turnId) return
+    if (ev.runId && ev.runId !== acc?.runId) return
+    if (acc) recordEvent(acc.events, ev)
     switch (ev.type) {
       case 'session': {
         const prior = this.priorAcp.get(sid)
@@ -199,15 +270,25 @@ export class AcpBackend {
         if (acc && d.title) acc.tools.push(d.title)
         break
       case 'permission_request': {
-        // 成员设置每次现读（热生效）：默认全部放行，只有勾中的高风险类别才发卡片。
-        // 认不出类别的按 other 处理，跟界面上的「其他未知操作」对齐。
-        // 没有「允许一次」选项（只给 allow_always）时不替用户做永久授权，仍然发卡片
-        const pm = this.getPermissions?.()
-        const once = (d.options || []).find((o) => o.kind === 'allow_once')
+        // 档案里的三态策略每次申请现读（热生效）：未出现的类别按「放行」。
+        // 放行：直接选「允许一次」。智能体只给 allow_always 时不替用户做永久授权，仍然发卡片。
+        // 拒绝：选它的拒绝选项；连拒绝选项都没有就按取消回答，回合以 cancelled 收尾。
+        // 确认：发卡片等人点。
+        const kinds = this.getPermissions?.()?.kinds || {}
         const kind = TOOL_KINDS.includes(d.kind) ? d.kind : 'other'
-        if (!(pm?.askKinds || []).includes(kind) && once) {
-          this.log.info?.(`权限请求按成员设置自动放行（${kind}）：${d.title || d.id}`)
+        const decision = kinds[kind] || 'allow'
+        const once = (d.options || []).find((o) => o.kind === 'allow_once')
+        if (decision === 'allow' && once) {
+          this.log.info?.(`权限请求按档案策略自动放行（${kind}）：${d.title || d.id}`)
           this.driver.answerPermission(d.id, once.optionId)
+          const asked = acc?.events.findLast((e) => e.type === 'permission' && e.id === d.id)
+          if (asked) asked.decision = 'auto_allow'
+          return
+        }
+        if (decision === 'deny') {
+          const reject = (d.options || []).find((o) => o.kind === 'reject_once') || (d.options || []).find((o) => o.kind === 'reject_always')
+          this.log.info?.(`权限请求按档案策略拒绝（${kind}）：${d.title || d.id}`)
+          this.driver.answerPermission(d.id, reject ? reject.optionId : null)
           return
         }
         this.permOptions.set(d.id, d.options || [])
@@ -235,6 +316,8 @@ export class AcpBackend {
       role: 'assistant',
       text,
       toolSummary: acc.tools.length ? acc.tools.slice(-8).join('；') : null,
+      runId: acc.runId,
+      events: acc.events,
     })
   }
 }

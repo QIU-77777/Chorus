@@ -25,7 +25,8 @@ test('环境变量 CRUD：值进入智体作用域，member.json 只存引用，
     assert.equal(await h.secrets.get('secret://alice/env.NPM_TOKEN'), 'npm_secret_1')
     const disk = readFileSync(h.daemon.ctx.layout.memberJson('alice'), 'utf8')
     assert.ok(!disk.includes('npm_secret_1'))
-    assert.deepEqual((await h.api('GET', '/api/members/alice')).json.env, [{ key: 'NPM_TOKEN', valueRef: 'secret://alice/env.NPM_TOKEN' }])
+    // 成员视图只回变量名与「已配置」，引用属于实现细节
+    assert.deepEqual((await h.api('GET', '/api/members/alice')).json.env, [{ key: 'NPM_TOKEN', configured: true }])
 
     // 校验
     const bad = (body, status, code) => h.api('POST', '/api/members/alice/env', body).then((r) => { assert.equal(r.status, status, JSON.stringify(body)); if (code) assert.equal(r.json.error, code); return r })
@@ -65,7 +66,7 @@ test('环境变量 CRUD：值进入智体作用域，member.json 只存引用，
 test('通过守护进程构造环境：环境变量值现取现注入，删除成员后其密钥一并清除', async () => {
   await withMember(async (h) => {
     await h.api('POST', '/api/members/alice/env', { key: 'NPM_TOKEN', value: 'npm_secret_live' })
-    const m = h.daemon.ctx.members.get('alice')
+    const m = h.daemon.ctx.members.runtime('alice')
     const { env, redactions } = await h.daemon.ctx.modules.identity.identity.buildEnv(m)
     assert.equal(env.NPM_TOKEN, 'npm_secret_live')
     assert.ok(redactions.includes('npm_secret_live'))

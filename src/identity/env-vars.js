@@ -1,9 +1,12 @@
 /**
- * 环境变量：API 密钥、基础 URL 与其他 CLI 设置，注入智体的本地 agent 子进程。
- * 值写入 secret://<智体>/env.<KEY>，member.json 只存引用。
+ * 环境变量：API 密钥、基础 URL 与其他 CLI 设置，注入成员的本地 agent 子进程。
+ *
+ * 两个作用域：环境（共享，作用域 `env-<环境 id>`）与成员（专属，作用域 `<成员 id>`）。
+ * 值都只写在密钥存储里，member.json 与 environment.json 只存引用；同名时成员专属变量覆盖环境的。
  */
 import { ApiError } from '../daemon/api-error.js'
 import { ENV_KEY_RE, isReservedEnvKey } from '../daemon/member-schema.js'
+import { envScopeOf } from '../layout.js'
 import { makeSecretRef } from '../platform/common.js'
 
 const invalid = (field, message) => new ApiError(400, 'invalid_member', message, { field })
@@ -65,5 +68,39 @@ export function createEnvVars(ctx, { secrets }) {
     return { ok: true, restartRequired: restartRequired(memberId) }
   }
 
-  return { add, update, remove }
+  // —— 环境的共享变量：值进 env-<环境 id> 作用域，引用该环境的成员都能拿到 ——
+  async function addToEnvironment(envId, body) {
+    const environment = ctx.environments.require(envId)
+    const key = String(body?.key ?? '').trim()
+    checkKey(key, environment.env.length)
+    if (environment.env.some((v) => v.key === key)) throw new ApiError(409, 'env_key_exists', `共享变量已存在：${key}`, { field: 'key' })
+    checkValue(body?.value)
+    const valueRef = makeSecretRef(envScopeOf(envId), envSecretKey(key))
+    await secrets.set(valueRef, body.value)
+    try {
+      ctx.environments.addVar(envId, { key, valueRef })
+    } catch (err) {
+      await secrets.delete(valueRef).catch(() => {})
+      throw err
+    }
+    return ctx.environments.get(envId)
+  }
+
+  async function updateInEnvironment(envId, key, body) {
+    const environment = ctx.environments.require(envId)
+    const cur = environment.env.find((v) => v.key === key)
+    if (!cur) throw new ApiError(404, 'env_not_found', `共享变量不存在：${key}`)
+    checkValue(body?.value)
+    await secrets.set(cur.valueRef, body.value)
+    return environment
+  }
+
+  async function removeFromEnvironment(envId, key) {
+    const environment = ctx.environments.require(envId)
+    const { environment: next, removed } = ctx.environments.removeVar(envId, key)
+    await secrets.delete(removed.valueRef).catch((err) => ctx.logger?.warn?.(`删除共享变量密钥失败 ${removed.valueRef}: ${err.message}`))
+    return next
+  }
+
+  return { add, update, remove, addToEnvironment, updateInEnvironment, removeFromEnvironment }
 }

@@ -69,14 +69,15 @@ export class MemberSupervisor {
       const ctx = this.ctx()
       const r = this.#rec(id)
       if (r.state === 'running') return this.status(id)
-      const member = ctx.members.require(id)
       this.#set(id, 'starting')
       const { modules } = ctx
       try {
+        // 运行时视图：成员 + 当前档案 + 环境。环境缺失在这里就报 env_not_found，页面直接引导去修
+        const member = ctx.members.runtime(id)
         await modules.identity.identity.prepareSandbox(member)
-        const { env } = await modules.identity.identity.buildEnv(member)
+        const { env, redactions, vars } = await modules.identity.identity.buildEnv(member)
         r.driver = await modules.agent.createDriver(member)
-        await r.driver.start(member, { env })
+        await r.driver.start(member, { env, redactions, vars })
         r.bridge = await modules.agent.createBridge({ member, driver: r.driver, transport: modules.feishuHub.hub.transport(id) })
         await modules.feishuHub.hub.connect(member, r.bridge.handlers)
       } catch (err) {

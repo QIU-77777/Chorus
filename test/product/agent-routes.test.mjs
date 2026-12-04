@@ -39,8 +39,13 @@ test('POST /api/agents/scan 返回 202 与 scanId；GET 单个、install-guide�
     assert.equal(g2.json.command, 'ocb agent install fake-acp')
     assert.equal(g2.json.packageCommand, 'npm install -g fake-acp-agent@1.0.0')
     const models = await d.api('GET', '/api/agents/fake-acp/models')
-    assert.deepEqual(models.json, { models: [{ id: 'fake-small', name: 'Fake Small' }, { id: 'fake-large', name: 'Fake Large' }], default: 'fake-small' })
-    assert.deepEqual((await d.api('GET', '/api/agents/other-bin/models')).json, { models: [], default: null })
+    assert.deepEqual(models.json, {
+      models: [{ id: 'fake-small', name: 'Fake Small' }, { id: 'fake-large', name: 'Fake Large' }],
+      default: 'fake-small',
+      thoughtLevel: { configId: 'thought_level', options: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], current: 'low' },
+      mcp: { http: false },
+    })
+    assert.deepEqual((await d.api('GET', '/api/agents/other-bin/models')).json, { models: [], default: null, thoughtLevel: null, mcp: { http: false } })
     assert.equal((await d.api('GET', '/api/agents/nope/models')).status, 404)
   } finally { await d.close() }
 })
@@ -88,7 +93,12 @@ test('成员启动：智能体未安装时成员进入 error 状态并带错误�
   try {
     const cwd = d.mkdir('w')
     const stage = await d.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'sec-123456' })
-    const r = await d.api('POST', '/api/members', { name: 'N', id: 'noinst', agent: { registryId: 'fake-acp', cwd }, feishu: { appId: 'cli_a', appSecretRef: stage.json.ref } })
+    const r = await d.api('POST', '/api/members', {
+      name: 'N', id: 'noinst',
+      environment: { name: 'N 的环境', dirs: [{ path: cwd }] },
+      profile: { agent: { registryId: 'fake-acp' } },
+      feishu: { appId: 'cli_a', appSecretRef: stage.json.ref },
+    })
     assert.equal(r.status, 201)
     const st = await waitFor(async () => { const s = (await d.api('GET', '/api/members/noinst/status')).json; return s.state === 'error' ? s : null }, { what: '成员 error 状态' })
     assert.equal(st.error.code, 'agent_not_installed')

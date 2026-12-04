@@ -65,7 +65,8 @@ export function createRoutes(flows) {
 
     'GET /api/members/:id/chats': async (req, ctx) => {
       runningMember(ctx, req.params.id)
-      return { chats: await hubOf(ctx).listChats(req.params.id) }
+      // 每一项带本群当前的默认接手人（取自群 Pin，§10.7），界面上只读展示
+      return { chats: await hubOf(ctx).listChatsWithHandoff(req.params.id) }
     },
 
     'GET /api/members/:id/chats/:chatId/members': async (req, ctx) => {

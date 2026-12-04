@@ -6,9 +6,10 @@
  * 子进程环境只由本模块构造并返回，不读取也不修改守护进程自己的 process.env。
  *
  * @typedef {object} IdentityEnv
- * @property {(member:import('../daemon/member-schema.js').Member) => Promise<{env:Record<string,string>, redactions:string[], warnings:string[]}>} buildEnv
- *   返回子进程完整环境（不含守护进程自身环境里的凭证）；redactions 是需要从日志里抹掉的明文值。
- *   密钥读取失败抛出带 code 的错误（如 secret_missing），不降级。
+ * @property {(member:import('../daemon/member-schema.js').Member) => Promise<{env:Record<string,string>, redactions:string[], warnings:string[], vars:Record<string,string>}>} buildEnv
+ *   返回子进程完整环境（不含守护进程自身环境里的凭证）；redactions 是需要从日志里抹掉的明文值；
+ *   vars 是成员专属与环境共享的变量（档案里 MCP 的 {{env.KEY}} 只能引用它们）。
+ *   密钥读取失败抛出带 code 的错误（如 secret_missing），不降级；引用的环境不存在抛 env_not_found。
  * @property {(member:import('../daemon/member-schema.js').Member) => Promise<{home:string, created:string[], links:object[]}>} prepareSandbox
  *   幂等地建立 <OCB_HOME>/members/<id>/home、lark-cli 配置、gh 包装脚本与白名单链接。
  * @property {(member:import('../daemon/member-schema.js').Member) => Promise<object>} describe
@@ -54,9 +55,10 @@ const MIN_REDACTION_LENGTH = 4
  * @param {typeof nodeFs} [deps.fs]
  * @param {string} [deps.nodePath]
  * @param {()=>string|null} [deps.getLarkCliPath] 当前设置中的自定义 CLI 路径
+ * @param {(envId:string)=>object|null} [deps.getEnvironment] 读环境（工作目录与共享变量），见 src/daemon/environments.js
  * @returns {IdentityEnv}
  */
-export function createIdentityEnv({ platform, layout, secrets, logger, realEnv = process.env, passthrough = loadPassthrough(), github = {}, fs = nodeFs, nodePath = process.execPath, getLarkCliPath = () => null }) {
+export function createIdentityEnv({ platform, layout, secrets, logger, realEnv = process.env, passthrough = loadPassthrough(), github = {}, fs = nodeFs, nodePath = process.execPath, getLarkCliPath = () => null, getEnvironment = null }) {
   const platformId = platform.id
   const win = platformId === 'win32'
   const delim = win ? ';' : ':'
@@ -109,6 +111,14 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     return { name, email }
   }
 
+  /** 成员引用的环境；环境不存在时 buildEnv 给 env_not_found（页面引导去环境标签页），describe 只是少列几项 */
+  function environmentOf(member, strict) {
+    if (!member.environmentId || !getEnvironment) return null
+    const env = getEnvironment(member.environmentId)
+    if (!env && strict) throw Object.assign(new Error(`成员引用的环境不存在：${member.environmentId}`), { code: 'env_not_found' })
+    return env
+  }
+
   /** GH_TOKEN：网络不通时不阻止成员启动（包装脚本与凭证助手会在使用时重试），其余错误向上抛 */
   async function ghToken(member, warnings) {
     try {
@@ -127,7 +137,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
    * 环境变量计划：每项带来源与取值函数。buildEnv 逐项取值，describe 只看键与来源。
    * @returns {{key:string, source:string, secret:boolean, get:(ctx:{warnings:string[]})=>Promise<string|undefined>|string|undefined}[]}
    */
-  function plan(member) {
+  function plan(member, { strict = true } = {}) {
     const p = paths(member.id)
     const out = []
     const add = (key, source, secret, get) => out.push({ key, source, secret, get })
@@ -181,7 +191,15 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       lit('GIT_CONFIG_VALUE_1', 'github', credentialHelperValue({ platformId, nodePath, ocbHome, memberId: member.id, realHome, apiBase: github.apiBase }))
     }
 
-    // 智体环境变量：密钥现取现注入
+    // 环境（共享变量）与本成员专属变量：密钥现取现注入，同名时成员专属变量覆盖环境的。
+    // 顺序体现在 buildEnv 的分层里：环境在前，成员在后
+    for (const t of environmentOf(member, strict)?.env || []) {
+      add(t.key, 'environment', true, async () => {
+        const v = await secrets.get(t.valueRef)
+        if (v == null) throw secretMissing(t.valueRef)
+        return v
+      })
+    }
     for (const t of member.env) {
       add(t.key, 'env', true, async () => {
         const v = await secrets.get(t.valueRef)
@@ -191,7 +209,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     }
 
     // 智能体登录用的环境变量：守护进程环境里存在才透传
-    const pt = passthroughFor(passthrough, member.agent.registryId, platformId)
+    const pt = passthroughFor(passthrough, member.agent?.registryId, platformId)
     for (const k of pt.env) {
       if (envGet(k) !== undefined) add(k, 'passthrough', true, () => envGet(k))
     }
@@ -229,7 +247,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     return writeGhShim({ binDir: p.bin, realGh, platformId, nodePath, ocbHome, memberId: member.id, realHome, apiBase: github.apiBase })
   }
 
-  const linksFor = (member) => passthroughFor(passthrough, member.agent.registryId, platformId).links
+  const linksFor = (member) => passthroughFor(passthrough, member.agent?.registryId, platformId).links
 
   async function prepareSandbox(member) {
     const r = prepareSandboxDirs({ home: layout.memberHome(member.id), platformId, realHome, links: linksFor(member), protectedDir: ocbHome, fs })
@@ -250,29 +268,34 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       if (v === undefined) continue
       resolved.push({ ...e, value: String(v) })
     }
-    // 优先级：基线 < 智能体登录变量 < 智体环境变量 < 身份层控制的变量。
-    // 智体环境变量不能使用保留变量名（schema 已拦截），身份层变量最后写入，进一步保证隔离不被覆盖
-    for (const tier of ['passthrough', 'env', 'identity']) {
+    // 优先级：基线 < 智能体登录变量 < 环境共享变量 < 成员专属变量 < 身份层控制的变量。
+    // 成员专属变量覆盖同名共享变量；两者都不能使用保留变量名（schema 已拦截），
+    // 身份层变量最后写入，进一步保证隔离不被覆盖
+    for (const tier of ['passthrough', 'environment', 'env', 'identity']) {
       for (const e of resolved) {
-        const t = e.source === 'passthrough' ? 'passthrough' : e.source === 'env' ? 'env' : 'identity'
+        const t = e.source === 'passthrough' ? 'passthrough' : e.source === 'environment' ? 'environment' : e.source === 'env' ? 'env' : 'identity'
         if (t === tier) env[e.key] = e.value
       }
     }
     for (const e of resolved) if (e.secret && e.value.length >= MIN_REDACTION_LENGTH) redactions.add(e.value)
+    // 档案里 MCP 的 {{env.KEY}} 只能引用成员专属与环境共享的变量，身份层变量不对档案开放
+    const vars = {}
+    for (const e of resolved) if (e.source === 'environment') vars[e.key] = e.value
+    for (const e of resolved) if (e.source === 'env') vars[e.key] = e.value
     // gh 包装脚本目录前置：gh 的每次调用现取令牌
     if (member.github.mode !== 'off') {
       const shimDir = fs.existsSync(p.bin) ? p.bin : ''
       if (shimDir && fs.readdirSync(shimDir).some((f) => f === 'gh' || f === 'gh.cmd')) env.PATH = `${shimDir}${delim}${env.PATH}`
     }
-    return { env, redactions: [...redactions], warnings }
+    return { env, redactions: [...redactions], warnings, vars }
   }
 
   async function describe(member) {
     const p = paths(member.id)
-    const entries = plan(member).map(({ key, source, secret }) => ({ key, source, secret }))
+    const entries = plan(member, { strict: false }).map(({ key, source, secret }) => ({ key, source, secret }))
     const shimExists = member.github.mode !== 'off' && fs.existsSync(join(p.bin, win ? 'gh.cmd' : 'gh'))
     entries.push({ key: 'PATH', source: shimExists ? 'github' : 'sandbox', secret: false })
-    const pt = passthroughFor(passthrough, member.agent.registryId, platformId)
+    const pt = passthroughFor(passthrough, member.agent?.registryId, platformId)
     const links = pt.links.map((l) => {
       let state = 'pending'
       try {

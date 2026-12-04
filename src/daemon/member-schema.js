@@ -1,14 +1,19 @@
 /**
  * Member 数据模型的校验、默认值与合并补丁。契约见 docs/product/contract.md §3。
  * 只校验结构与引用格式；不访问网络，不读取密钥。
+ *
+ * v2：工作目录与共享变量移到环境（src/daemon/environments.js），本地智能体、权限策略、
+ * MCP 服务器移到档案（src/daemon/profiles.js）。member.json 只剩身份与启停，另加两个引用：
+ * environmentId（在哪跑）与 profileVersion（按哪一版档案跑）。
  */
-import { statSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
-import { MEMBER_ID_RE } from '../layout.js'
+import { MEMBER_ID_RE, ENV_ID_RE, ENV_SCOPE_PREFIX, envScopeOf } from '../layout.js'
 import { ApiError } from './api-error.js'
 import { isSecretRef, parseSecretRef, isInternalScope } from '../platform/common.js'
 
-export const MEMBER_SCHEMA_VERSION = 1
+export const MEMBER_SCHEMA_VERSION = 2
+
+/** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先选 */
+export const UNMAPPED_AGENT = 'unmapped'
 
 /** 由身份层统一控制的环境变量：智体环境变量不得覆盖，否则可绕过沙盒隔离 */
 export const RESERVED_ENV_KEYS = new Set([
@@ -20,13 +25,12 @@ export const RESERVED_ENV_KEYS = new Set([
 const RESERVED_ENV_PREFIXES = ['XDG_', 'GIT_AUTHOR_', 'GIT_COMMITTER_', 'GIT_CONFIG_', 'OCB_']
 
 /**
- * 权限请求：本地 agent 经 ACP session/request_permission 申请操作时，桥接如何处理。
- * 默认全部放行；勾中的类别发卡片等人点。类别直接用 ACP 的 ToolKind 取值，
- * 不另起一套中文名，界面上照原样显示。
+ * 权限策略：本地 agent 经 ACP session/request_permission 申请操作时，桥接如何处理。
+ * 每个类别三态：放行（allow）、确认（ask）、拒绝（deny），未出现的类别按放行。
+ * 类别直接用 ACP 的 ToolKind 取值，不另起一套中文名，界面上照原样显示。策略存在档案里。
  */
 export const TOOL_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
-/** 默认不拦任何类别 */
-export const DEFAULT_ASK_KINDS = []
+export const PERMISSION_STATES = ['allow', 'ask', 'deny']
 
 export const ENV_KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 const bad = (field, message) => new ApiError(400, 'invalid_member', message, { field })
@@ -54,12 +58,15 @@ export function makeMemberId(name, exists) {
   throw new ApiError(500, 'id_exhausted', '无法生成成员 id')
 }
 
-function checkRef(field, ref, memberId) {
+function checkRef(field, ref, memberId, { envScope = null } = {}) {
   if (!isSecretRef(ref)) throw bad(field, `${field} 必须是密钥引用（secret://…）`)
   const { scope } = parseSecretRef(ref)
-  // 引用只能指向本成员或向导暂存区，防止成员 A 的配置偷读成员 B 的密钥
-  if (scope !== memberId && !(isInternalScope(scope) && scope.startsWith('_flow-')))
-    throw bad(field, `${field} 引用了其他成员的密钥`)
+  // 引用只能指向本成员、本成员所引用环境的作用域，或向导暂存区：
+  // 否则成员 A 的配置能偷读成员 B 或另一个环境的密钥
+  const own = scope === memberId
+  const staging = isInternalScope(scope) && scope.startsWith('_flow-')
+  const sameEnvironment = envScope !== null && scope === envScope
+  if (!own && !staging && !sameEnvironment) throw bad(field, `${field} 引用了其他成员或环境的密钥`)
 }
 
 /**
@@ -97,8 +104,11 @@ export function normalizeAccess(f, ownerOpenId) {
  * 负责按 app_id 挡住具体几个。智体按 app_id 识别——同一台机器上的智体在成员表里
  * 能直接对出来，其他机器上的只能从群消息里认出来，白名单无法事先登记。
  *
+ * maxChain 是同一话题里连续由智体触发的轮次上限：两个智体礼貌互谢就能把额度
+ * 烧完，人不在场时无人止血。超过上限的那一轮不受理（见 src/handler.js）。
+ *
  * @param {object} f  member.feishu
- * @returns {{enabled:boolean, blockedAppIds:string[]}}
+ * @returns {{enabled:boolean, blockedAppIds:string[], maxChain:number}}
  */
 export function normalizeBots(f) {
   const raw = f?.bots ?? null
@@ -107,9 +117,14 @@ export function normalizeBots(f) {
   if (!Array.isArray(blocked) || blocked.some((x) => typeof x !== 'string' || !x.startsWith('cli_'))) {
     throw bad('feishu.bots.blockedAppIds', 'blockedAppIds 必须是 cli_ 开头的 app_id 数组')
   }
+  const maxChain = raw?.maxChain ?? 5
+  if (!Number.isInteger(maxChain) || maxChain < 1 || maxChain > 20) {
+    throw bad('feishu.bots.maxChain', 'maxChain 必须是 1 到 20 之间的整数')
+  }
   const out = {
     enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : legacyEnabled(raw),
     blockedAppIds: [...new Set(blocked)],
+    maxChain,
   }
   return out
 }
@@ -123,7 +138,7 @@ function legacyEnabled(raw) {
   return raw.external === 'allow' || raw.members === 'allow'
 }
 
-export function normalizeMember(input, { id, checkCwd = true, now = new Date().toISOString() } = {}) {
+export function normalizeMember(input, { id, now = new Date().toISOString() } = {}) {
   if (!isPlainObject(input)) throw bad('', '成员必须是 JSON 对象')
   const mid = id || input.id
   if (!MEMBER_ID_RE.test(mid || '')) throw bad('id', 'id 只能包含小写字母、数字和连字符，最长 32 位')
@@ -131,27 +146,18 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
   const name = str(input.name)
   if (!name || name.length > 40) throw bad('name', '名称必填，最长 40 个字符')
 
-  const a = input.agent
-  if (!isPlainObject(a)) throw bad('agent', '缺少本地智能体')
-  const registryId = str(a.registryId)
-  if (!registryId) throw bad('agent.registryId', '缺少本地智能体类型')
-  const cwd = str(a.cwd)
-  if (!cwd || !isAbsolute(cwd)) throw bad('agent.cwd', '工作目录必须是绝对路径')
-  if (checkCwd) {
-    try {
-      if (!statSync(cwd).isDirectory()) throw new Error()
-    } catch {
-      throw bad('agent.cwd', `工作目录不存在：${cwd}`)
+  // 环境 id 只校验格式；存在性由 MemberRegistry 查环境存储（schema 不访问磁盘以外的状态）
+  const rawEnvironmentId = input.environmentId ?? null
+  let environmentId = null
+  if (rawEnvironmentId !== null) {
+    if (typeof rawEnvironmentId !== 'string' || !ENV_ID_RE.test(rawEnvironmentId)) {
+      throw bad('environmentId', '环境 id 只能包含小写字母、数字和连字符，最长 27 位')
     }
+    if (rawEnvironmentId.startsWith(ENV_SCOPE_PREFIX)) throw bad('environmentId', `环境 id 不能以 ${ENV_SCOPE_PREFIX} 开头`)
+    environmentId = rawEnvironmentId
   }
-  const extraArgs = a.extraArgs ?? []
-  if (!Array.isArray(extraArgs) || extraArgs.some((x) => typeof x !== 'string')) throw bad('agent.extraArgs', 'extraArgs 必须是字符串数组')
-  // 分工：写给模型看的两段个性化文本，每回合拼进 <profile>，不进启动参数
-  const role = str(a.role)
-  if (role.length > 12) throw bad('agent.role', '角色最长 12 个字')
-  const instructions = str(a.instructions)
-  if (instructions.length > 4000) throw bad('agent.instructions', '分工与要求最长 4000 个字')
-  const agent = { registryId, model: str(a.model) || null, cwd, extraArgs, role, instructions }
+  // 档案版本：内容在 profile.json 里，member.json 只记当前用哪一版
+  const profileVersion = Number.isInteger(input.profileVersion) && input.profileVersion >= 1 ? input.profileVersion : 1
 
   const f = input.feishu
   if (!isPlainObject(f)) throw bad('feishu', '缺少飞书身份')
@@ -203,6 +209,7 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
   // 旧版的 toolAccounts [{name, envKey, valueRef}] 读入时换成 env [{key, valueRef}]
   const rawEnv = input.env ?? (Array.isArray(input.toolAccounts) ? input.toolAccounts.map((t) => ({ key: t?.envKey, valueRef: t?.valueRef })) : [])
   if (!Array.isArray(rawEnv)) throw bad('env', 'env 必须是数组')
+  const envScope = environmentId ? envScopeOf(environmentId) : null
   const seen = new Set()
   const env = rawEnv.map((v, i) => {
     const f2 = `env[${i}]`
@@ -212,25 +219,9 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     if (isReservedEnvKey(key)) throw bad(`${f2}.key`, `${key} 由身份层保留，不能使用`)
     if (seen.has(key)) throw bad(`${f2}.key`, `变量名重复：${key}`)
     seen.add(key)
-    checkRef(`${f2}.valueRef`, v.valueRef, mid)
+    checkRef(`${f2}.valueRef`, v.valueRef, mid, { envScope })
     return { key, valueRef: v.valueRef }
   })
-
-  const pm = input.permissions ?? {}
-  if (!isPlainObject(pm)) throw bad('permissions', 'permissions 必须是对象')
-  let kinds
-  if (pm.askKinds !== undefined) kinds = pm.askKinds
-  else if (pm.autoAllowKinds !== undefined) {
-    // 旧模型记的是「自动放行了哪些」，换过来就是「剩下的类别需要确认」
-    kinds = TOOL_KINDS.filter((k) => k !== 'other' && !pm.autoAllowKinds.includes(k))
-  } else if (pm.mode === 'ask') {
-    // 曾被明确要求逐次确认的，换成「全勾」，语义一致
-    kinds = TOOL_KINDS
-  } else kinds = DEFAULT_ASK_KINDS
-  if (!Array.isArray(kinds) || kinds.some((k) => !TOOL_KINDS.includes(k))) {
-    throw bad('permissions.askKinds', `askKinds 只能包含：${TOOL_KINDS.join(' ')}`)
-  }
-  const permissions = { askKinds: [...new Set(kinds)] }
 
   return {
     schemaVersion: MEMBER_SCHEMA_VERSION,
@@ -239,11 +230,11 @@ export function normalizeMember(input, { id, checkCwd = true, now = new Date().t
     createdAt: input.createdAt || now,
     updatedAt: now,
     enabled: input.enabled !== false,
-    agent,
+    profileVersion,
+    environmentId,
     feishu,
     github,
     env,
-    permissions,
   }
 }
 
@@ -269,17 +260,17 @@ export function collectSecretRefs(obj, out = new Set()) {
 
 /**
  * @typedef {object} Member
- * @property {1} schemaVersion
+ * @property {2} schemaVersion
  * @property {string} id
  * @property {string} name
  * @property {string} createdAt
  * @property {string} updatedAt
  * @property {boolean} enabled
- * @property {{registryId:string, model:string|null, cwd:string, extraArgs:string[], role:string, instructions:string}} agent
+ * @property {number} profileVersion 当前使用的档案版本，内容见 members/<id>/profile.json
+ * @property {string|null} environmentId 环境 id；null 表示没有可用环境（迁移前的残缺数据）
  * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null,
  *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
  *   bots:{enabled:boolean, blockedAppIds:string[]}}} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
- * @property {{key:string, valueRef:string}[]} env
- * @property {{askKinds:string[]}} permissions
+ * @property {{key:string, valueRef:string}[]} env 本成员专属变量，同名时覆盖环境的
  */

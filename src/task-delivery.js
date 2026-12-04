@@ -60,8 +60,10 @@ export class TaskDelivery {
     record.status = state.status
     record.phase = 'pending'
     // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把 Get 换成 DONE。
-    // 只裁掉文本：失败与中止的说明照旧发，那两句话用户必须看到
-    if (state.status === 'done' && String(state.finalText || '').trim() === '[PASS]') {
+    // 只裁掉文本：失败与中止的说明照旧发，那两句话用户必须看到。
+    // 比较不区分大小写：提示词仍只写 [PASS]，但模型偶尔写成 [pass] 或 [Pass]，
+    // 认不出来就会把这三个字发进群里。
+    if (state.status === 'done' && String(state.finalText || '').trim().toLowerCase() === '[pass]') {
       record.pieces = []
       this.store.saveDelivery(record)
       return

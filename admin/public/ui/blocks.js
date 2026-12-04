@@ -1,19 +1,17 @@
 /**
- * 通用界面块：头像、状态标签、二维码、转圈、空/加载/错误三态。
+ * 通用界面块：头像、状态标签、状态字形、运行结果、二维码、转圈、空/加载/错误三态。
  *
- * class 名与文案与迁移前完全一致，样式仍然由 styles.css 决定。
+ * class 名与文案沿用迁移前的约定，样式仍然由 styles.css 决定。
  */
 import { html } from './html.js'
 import { t } from './i18n.js'
 import { qrSvg } from '../core/qr.js'
 import { brandOf } from '../core/brands.js'
 import { initial, hue } from '../core/util.js'
+import { outcomeText, outcomeKind } from '../core/runfmt.js'
 
 /**
  * 头像。有官方头像的品牌用 LobeHub 头像（整张图即头像），其余一律用名字首字。
- *
- * 为什么不叠注册表单色图标：那个图标是 16px 的简笔字形，缩到圆形头像里既看不清，
- * 又和首字叠成两层。有官方头像的显示头像，没有的显示首字，只有这两种。
  */
 export function Avatar({ name, size = 40, brand = null }) {
   const vars = `--h:${hue(name)};--s:${size}px`
@@ -28,16 +26,39 @@ export function Avatar({ name, size = 40, brand = null }) {
 /** 本地智能体头像：按注册表 id 取官方头像，没有就用首字 */
 export const AgentIcon = ({ agent, size = 40 }) => html`<${Avatar} name=${agent?.name || ''} size=${size} brand=${brandOf(agent?.registryId)} />`
 
-/** 成员头像：用这个成员运行的那个本地智能体的品牌图标 */
+/** Bot 头像：用这个 Bot 运行的那个本地智能体的品牌图标 */
 export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${member?.name} size=${size} brand=${brandOf(member?.agent?.registryId)} />`
+
+/**
+ * Bot 头像 + 右下角的本地智能体角标（16px）。悬停显示本地智能体名与版本。
+ */
+export function BotAvatar({ member, agent, size = 44 }) {
+  const label = agent ? `${agent.name}${agent.version ? ` ${agent.version}` : ''}` : null
+  return html`<span class="bot-avatar" style=${`--s:${size}px`} title=${label || undefined}>
+    <${Avatar} name=${member?.name} size=${size} brand=${brandOf(member?.agent?.registryId)} />
+    ${agent
+      ? html`<span class="bot-avatar-badge" aria-hidden="true"><${Avatar} name=${agent.name || ''} size=${16} brand=${brandOf(agent.registryId)} /></span>`
+      : null}
+  </span>`
+}
 
 /** 运行状态标签；title 给出错误原因 */
 export function StatusPill({ status, title }) {
   const label = t.status[status] || status
-  const pulse = status === 'starting' || status === 'stopping'
+  const pulse = status === 'starting' || status === 'stopping' || status === 'working'
   return html`<span class=${`pill pill-${status}`} title=${title || undefined}
     ><i class=${`dot${pulse ? ' pulse' : ''}`}></i>${label}</span
   >`
+}
+
+/** 左栏的状态字形：只有一个带颜色的点，不抢视线 */
+export function StatusGlyph({ status, title }) {
+  return html`<span class=${`glyph glyph-${status}`} title=${title || t.status[status] || undefined} aria-hidden="true"></span>`
+}
+
+/** 运行结果标签：完成 · 已送达 / 完成 · [PASS] / 失败 · … */
+export function OutcomeTag({ run }) {
+  return html`<span class=${`outcome outcome-${outcomeKind(run)}`}>${outcomeText(run)}</span>`
 }
 
 export const Spinner = ({ label }) => html`<span class="spinner" role="status" aria-label=${label || t.common.loading}></span>`

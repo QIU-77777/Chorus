@@ -94,7 +94,12 @@ export class SessionIndex {
     return true
   }
 
-  /** @param {{role:'user'|'assistant'|'system', text:string, senderName?:string|null, toolSummary?:string|null, at?:number}} m */
+  /**
+   * @param {{role:'user'|'assistant'|'system', text:string, senderName?:string|null, toolSummary?:string|null,
+   *   runId?:string|null, events?:object[]|null, at?:number}} m
+   *   runId   这条消息属于哪一次运行（规格 §9.5）；旧记录没有这个字段，运行详情对旧运行不显示时间线
+   *   events  该次运行的事件时间线，只挂在助手消息上，供运行结束后的运行详情读取
+   */
   appendMessage(id, m) {
     const entry = this.get(id)
     if (!entry || !m.text) return null
@@ -105,6 +110,8 @@ export class SessionIndex {
       senderName: m.senderName || null,
       at: new Date(m.at || Date.now()).toISOString(),
       toolSummary: m.toolSummary || null,
+      ...(m.runId ? { runId: m.runId } : {}),
+      ...(m.events?.length ? { events: m.events } : {}),
     }
     mkdirSync(this.dir, { recursive: true })
     appendFileSync(this.#msgPath(id), JSON.stringify(msg) + '\n')

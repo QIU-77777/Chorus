@@ -91,7 +91,7 @@ export const api = {
   recheckFlow: (id) => post(`/api/flows/${enc(id)}/recheck`),
   flowInput: (id, body) => post(`/api/flows/${enc(id)}/input`, body),
 
-  // 成员
+  // Bot
   members: () => get('/api/members'),
   member: (id) => get(`/api/members/${enc(id)}`),
   createMember: (body) => post('/api/members', body),
@@ -102,6 +102,33 @@ export const api = {
   restartMember: (id) => post(`/api/members/${enc(id)}/restart`),
   memberStatus: (id) => get(`/api/members/${enc(id)}/status`),
   memberLogs: (id, lines = 200) => get(`/api/members/${enc(id)}/logs`, { lines }),
+
+  // 档案（版本只增不改，回退生成新版本）
+  profile: (id) => get(`/api/members/${enc(id)}/profile`),
+  saveProfile: (id, profile) => put(`/api/members/${enc(id)}/profile`, { profile }),
+  profileVersion: (id, n) => get(`/api/members/${enc(id)}/profile/versions/${n}`),
+  rollbackProfile: (id, n) => post(`/api/members/${enc(id)}/profile/rollback/${n}`),
+
+  // 运行记录
+  runs: (id, cursor) => get(`/api/members/${enc(id)}/runs`, { limit: 30, cursor }),
+  run: (id, runId) => get(`/api/members/${enc(id)}/runs/${enc(runId)}`),
+  cancelRun: (id, runId) => post(`/api/members/${enc(id)}/runs/${enc(runId)}/cancel`),
+  usage: (id, days = 7) => get(`/api/members/${enc(id)}/usage`, { days }),
+
+  // 待处理
+  inbox: () => get('/api/inbox'),
+  ackInbox: (itemId) => post('/api/inbox/ack', { itemId }),
+  answerApproval: (requestId, decision) => post(`/api/inbox/approvals/${enc(requestId)}`, { decision }),
+
+  // 环境
+  environments: () => get('/api/environments'),
+  environment: (envId) => get(`/api/environments/${enc(envId)}`),
+  createEnvironment: (b) => post('/api/environments', b),
+  patchEnvironment: (envId, b) => patch(`/api/environments/${enc(envId)}`, b),
+  deleteEnvironment: (envId) => del(`/api/environments/${enc(envId)}`),
+  addEnvValue: (envId, b) => post(`/api/environments/${enc(envId)}/env`, b),
+  updateEnvValue: (envId, key, b) => put(`/api/environments/${enc(envId)}/env/${enc(key)}`, b),
+  deleteEnvValue: (envId, key) => del(`/api/environments/${enc(envId)}/env/${enc(key)}`),
 
   // 本地智能体与会话
   agents: () => get('/api/agents'),

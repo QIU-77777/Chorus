@@ -6,11 +6,13 @@ import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { watchFlow } from '../core/flow.js'
-import { loadAgents } from '../core/store.js'
-import { AgentIcon, Spinner } from '../ui/blocks.js'
+import { loadAgents, store } from '../core/store.js'
+import { AgentIcon, Spinner, StateBlock, ErrorBlock } from '../ui/blocks.js'
 import { showDialog, useDialogClose } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
 import { copyText } from '../core/util.js'
+import { navigate } from '../core/router.js'
+import { useStore } from '../core/hooks.js'
 
 /** 登录流程：按能力走 ACP 登录 flow，或提示去终端登录 */
 export function AgentLogin({ agent }) {
@@ -125,4 +127,120 @@ export function AgentCard({ agent, onPick, selected = false }) {
       ><span class="t">${agent.name}</span><br /><span class="d ellipsis">${agent.description || ''}</span></span
     >
   </button>`
+}
+
+const groupOfAgent = (a) => {
+  if (a.state === 'ready') return 'available'
+  if (a.state === 'needs_login') return 'login'
+  return 'more'
+}
+
+/**
+ * 本地智能体目录：可添加 / 去登录 / 更多 三组。
+ * 「添加」与「去登录」的动作交给调用方，向导与目录页各自决定点完之后去哪。
+ */
+export function AgentCatalog({ onAdd }) {
+  const [scanning, setScanning] = useState(false)
+  useStore(() => JSON.stringify(store.agents.map((a) => [a.registryId, a.name, a.state, a.group || groupOfAgent(a), a.version, a.description])))
+
+  useEffect(() => {
+    if (!store.agentsLoaded) loadAgents()
+  }, [])
+
+  const rescan = async () => {
+    setScanning(true)
+    try {
+      await api.scanAgents()
+    } catch {
+      // 扫描失败也要复位按钮；结果还会经 agents.updated 推送
+    }
+    setTimeout(async () => {
+      await loadAgents()
+      setScanning(false)
+    }, 1500)
+  }
+
+  if (!store.agentsLoaded) return html`<${StateBlock} kind="loading" />`
+  if (store.agentsError) return html`<${ErrorBlock} error=${store.agentsError} onRetry=${() => loadAgents()} />`
+
+  const by = (g) => store.agents.filter((a) => (a.group || groupOfAgent(a)) === g)
+  const ready = by('available')
+  const login = by('login')
+  const more = by('more')
+
+  return html`<div class="stack">
+    <div class="row">
+      <span class="grow muted">${t.welcome.pick}</span>
+      <button class="btn" onClick=${rescan} disabled=${scanning}>
+        ${scanning ? html`<${Spinner} />` : null}${scanning ? t.welcome.scanning : t.welcome.rescan}
+      </button>
+    </div>
+    <div class="group-title">${t.welcome.groupReady}</div>
+    ${ready.length
+      ? html`<div class="agents">
+          ${ready.map(
+            (a) => html`<div class="agent-card" key=${a.registryId}>
+              <${AgentIcon} agent=${a} />
+              <span class="meta"
+                ><span class="t">${a.name}</span><br /><span class="d ellipsis"
+                  >${a.version ? `${t.welcome.version} ${a.version}` : a.description || ''}</span
+                ></span
+              >
+              <button class="btn btn-primary btn-sm" onClick=${() => onAdd(a)} data-testid=${`add-${a.registryId}`}>${t.welcome.add}</button>
+            </div>`,
+          )}
+        </div>`
+      : html`<${StateBlock} kind="empty" title=${t.welcome.noneReady} text=${t.welcome.noneReadyText} />`}
+    ${login.length
+      ? html`<div class="group-title">${t.welcome.groupLogin}</div>
+          <div class="agents">
+            ${login.map(
+              (a) => html`<div class="agent-card" key=${a.registryId}>
+                <${AgentIcon} agent=${a} />
+                <span class="meta"
+                  ><span class="t">${a.name}</span><br /><span class="d ellipsis">${a.description || ''}</span></span
+                >
+                <button
+                  class="btn btn-sm"
+                  onClick=${async () => {
+                    await openAgentLogin(a)
+                    loadAgents()
+                  }}
+                  >${t.welcome.login}</button
+                >
+              </div>`,
+            )}
+          </div>`
+      : null}
+    ${more.length
+      ? html`<details class="fold" style="margin-top:22px">
+          <summary>${t.welcome.groupMore} · ${more.length}</summary>
+          <div class="fold-body stack">
+            ${more.map(
+              (a) => html`<div class="stack-sm" key=${a.registryId}>
+                <div class="row">
+                  <${AgentIcon} agent=${a} />
+                  <div class="grow">
+                    <div class="t">${a.name}</div>
+                    <div class="agent-desc">
+                      <span class="muted ellipsis" title=${a.description || undefined}>${a.description || ''}</span>
+                      <${OfficialLink} agent=${a} class="agent-link" />
+                    </div>
+                  </div>
+                </div>
+                <${InstallBlock} agent=${a} />
+              </div>`,
+            )}
+          </div>
+        </details>`
+      : null}
+  </div>`
+}
+
+/** 本地智能体目录页（#/agents）：登录、安装与「用它建一个 Bot」都在这里 */
+export function AgentsPage() {
+  return html`<div class="page page-narrow">
+    <div class="page-head"><h1>${t.agent.title}</h1></div>
+    <${AgentCatalog} onAdd=${(a) => navigate(`/new?agent=${encodeURIComponent(a.registryId)}`)} />
+  </div>`
 }
