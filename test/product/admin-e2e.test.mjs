@@ -361,6 +361,7 @@ test('模拟层：工作台同时展示本地对话与活动摘要', skip, async
   await page.getByTestId('workspace-back').click()
   await page.getByTestId('chat-panel').waitFor()
   assert.equal(await page.getByTestId('chat-input').inputValue(), '尚未发送的草稿')
+  await page.waitForFunction(() => document.querySelector('.workspace-activity')?.scrollTop === 0)
   await page.getByTestId('chat-input').fill('')
   await page.getByTestId('running-row').first().waitFor()
   const chatBox = await page.locator('.workspace-chat .chat-composer').boundingBox()
@@ -368,6 +369,19 @@ test('模拟层：工作台同时展示本地对话与活动摘要', skip, async
   assert.ok(chatBox && activityBox)
   assert.ok(Math.abs(chatBox.y + chatBox.height - (activityBox.y + activityBox.height)) <= 1, '对话输入框底部应与右侧活动列底部齐平')
   await shot(page, '20-bot-workspace')
+  await page.locator('.chat-body').evaluate((body) => {
+    for (let i = 0; i < 100; i++) {
+      const item = document.createElement('article')
+      item.className = 'msg user'
+      item.textContent = `长历史消息 ${i + 1}`
+      body.append(item)
+    }
+  })
+  const longChatBox = await page.locator('.workspace-chat .chat-composer').boundingBox()
+  const chatBodyBox = await page.locator('.chat-body').boundingBox()
+  assert.ok(longChatBox && chatBodyBox)
+  assert.ok(longChatBox.y + longChatBox.height <= 800, '长历史下输入框仍应留在首屏')
+  assert.ok(await page.locator('.chat-body').evaluate((body) => body.scrollHeight > body.clientHeight), '长历史应在对话区域内滚动')
   await assertClean(page)
   await page.ctx.close()
 })

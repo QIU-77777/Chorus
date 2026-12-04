@@ -385,17 +385,19 @@ details.inbox-group[data-count='0'] > summary { color: var(--muted); }
 .msg .tool { font-size: 12px; color: var(--muted); font-family: var(--mono); }
 
 /* Bot 工作台 */
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); gap: 16px; align-items: stretch; }
-.workspace-chat, .workspace-activity { min-width: 0; }
-.workspace-chat { display: flex; min-height: 0; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); grid-template-rows: minmax(0, 1fr); gap: 16px; align-items: stretch; block-size: clamp(420px, calc(100dvh - 220px), 900px); }
+.workspace-chat, .workspace-activity { min-width: 0; min-height: 0; }
+.workspace-chat { display: flex; }
 .workspace-chat .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.workspace-chat .chat-body { flex: 1; min-height: 0; max-height: none; }
+.workspace-chat .chat-head, .workspace-chat .chat-composer, .workspace-chat .chat-error { flex-shrink: 0; }
+.workspace-chat .chat-body { flex: 1; min-height: 0; overflow: auto; }
+.workspace-activity { overflow: auto; overscroll-behavior: contain; }
 .workspace-activity .section { padding: 14px; }
 .workspace-activity .section + .section { border-top: 1px solid var(--border); }
 .workspace-activity .status-bar { flex-wrap: wrap; }
 .runs-compact th:nth-child(3), .runs-compact td:nth-child(3), .runs-compact th:nth-child(5), .runs-compact td:nth-child(5), .runs-compact th:nth-child(6), .runs-compact td:nth-child(6), .runs-compact th:nth-child(7), .runs-compact td:nth-child(7) { display: none; }
 .runs-compact th:nth-child(4) { width: 120px; }
-@media (max-width: 1100px) { .workspace-grid { grid-template-columns: 1fr; } .workspace-chat .chat-body { max-height: 62vh; } }
+@media (max-width: 1100px) { .workspace-grid { grid-template-columns: 1fr; grid-template-rows: auto; block-size: auto; } .workspace-chat .chat-body { max-height: 62vh; } .workspace-activity { overflow: visible; } }
 
 /* 本地对话 */
 .chat { overflow: hidden; }
