@@ -211,6 +211,8 @@ export const routes = {
     const out = listMessages({ layout: ctx.layout, live }, id, req.params.key, {
       limit: req.query.get('limit') || 100,
       before: req.query.get('before'),
+      // 会话详情按时间线展示，助手消息要带上这次运行的事件
+      withEvents: true,
     })
     if (!out) throw notFound(`会话不存在：${req.params.key}`)
     return out

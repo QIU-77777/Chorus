@@ -1,12 +1,12 @@
 /**
- * Bot 页外壳：头部（头像、名称、职责、状态、本地智能体·模型·思考强度、启停与更多操作）+ 六个标签页。
+ * Bot 页外壳：头部（头像、名称、职责、状态、本地智能体·模型·思考强度、启停与更多操作）+ 五个标签页。
  * 标签页内容在 bot-*.js；这里只管头部、重启提示与切换。
  */
 import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
-import { navigate, botHref } from '../core/router.js'
+import { navigate, botHref, BOT_TABS, DEFAULT_TAB } from '../core/router.js'
 import { store, loadMembers, loadAgents, getMember, getAgent, setStatus, refreshMember } from '../core/store.js'
 import { botStatus, isActive } from '../core/status.js'
 import { BotAvatar, StatusPill, StateBlock } from '../ui/blocks.js'
@@ -22,10 +22,8 @@ import { ProfilePanel } from './bot-profile.js'
 import { EnvironmentPanel } from './bot-environment.js'
 import { CollaboratePanel } from './bot-collaborate.js'
 import { AccountPanel } from './bot-account.js'
-import { LogsPanel } from './bot-logs.js'
 
-const TABS = ['workspace', 'profile', 'environment', 'collaborate', 'account', 'logs']
-const PANELS = { workspace: WorkspacePanel, profile: ProfilePanel, environment: EnvironmentPanel, collaborate: CollaboratePanel, account: AccountPanel, logs: LogsPanel }
+const PANELS = { workspace: WorkspacePanel, profile: ProfilePanel, environment: EnvironmentPanel, collaborate: CollaboratePanel, account: AccountPanel }
 
 /** 头部会显示的全部字段 */
 const headSig = (id) => {
@@ -37,7 +35,7 @@ const headSig = (id) => {
 
 export function MemberPage({ route }) {
   const id = route.params.id
-  const tab = TABS.includes(route.params.tab) ? route.params.tab : 'workspace'
+  const tab = BOT_TABS.includes(route.params.tab) ? route.params.tab : DEFAULT_TAB
   useStore(() => headSig(id))
   const [loaded, setLoaded] = useState(false)
   const [missing, setMissing] = useState(false)
@@ -197,7 +195,7 @@ export function MemberPage({ route }) {
       ><button class="btn btn-sm" onClick=${restartNow}>${t.bot.restartNow}</button>
     </div>
     <nav class="tabs" aria-label=${m.name}>
-      ${TABS.map(
+      ${BOT_TABS.map(
         (k) => html`<a key=${k} href=${botHref(m.id, k)} data-tab=${k} aria-current=${tab === k ? 'page' : undefined}>${t.bot.tabs[k]}</a>`,
       )}
     </nav>

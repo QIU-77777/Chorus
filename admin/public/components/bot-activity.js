@@ -1,21 +1,23 @@
 /**
- * 活动（Bot 页默认标签页，docs/product/bot-admin.md §6.2）：状态条、正在运行、会话、最近运行。
- * 运行详情与会话详情也在这里：两者都是「从活动进去」的下一层。
+ * 活动（Bot 页「工作台」右栏，docs/product/bot-admin.md §6.2）：状态条、正在运行、会话。
+ * 会话详情也在这里：它是「从工作台进去」的下一层，版式与运行详情相同
+ * （顶部基本信息 + 下部时间线），所以不再单独维护一份「最近运行」列表。
  */
-import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
+import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { onEvent } from '../core/events.js'
 import { getMember } from '../core/store.js'
 import { botStatus, runCounts } from '../core/status.js'
-import { StateBlock, ErrorBlock, StatusPill, OutcomeTag } from '../ui/blocks.js'
+import { StateBlock, ErrorBlock, StatusPill } from '../ui/blocks.js'
 import { IconBack } from '../ui/icons.js'
 import { toast } from '../ui/toast.js'
-import { botHref, runHref, sessionHref, navigate } from '../core/router.js'
-import { relTime, clockTime, shortDuration, kTokens, chatAppLink } from '../core/util.js'
-import { triggerText, sourceText, elapsedMs, tokensText, startClock } from '../core/runfmt.js'
+import { botHref, runHref, sessionHref } from '../core/router.js'
+import { relTime, clockSeconds, shortDuration, kTokens, chatAppLink } from '../core/util.js'
+import { sourceText, tokensText } from '../core/runfmt.js'
 import { useStore } from '../core/hooks.js'
+import { EventRow } from './run-detail.js'
 
 /** 一起运行的任务：每秒刷新一次耗时 */
 function useNow(active) {
@@ -104,9 +106,7 @@ export function ActivityPanel({ memberId, agent, compact = false, onExpand }) {
   const today = runs.runs.filter((r) => Date.parse(r.startedAt) >= day)
   const tokens24 = today.reduce((n, r) => n + (r.tokens ? (r.tokens.input || 0) + (r.tokens.output || 0) + (r.tokens.cacheRead || 0) : 0), 0)
   const s = botStatus(m, m?.status, agent)
-  const done = runs.runs.filter((r) => r.outcome)
   const visibleSessions = compact ? (sessions.sessions || []).slice(0, 3) : sessions.sessions
-  const visibleRuns = compact ? done.slice(0, 5) : done
 
   return html`<div class="stack">
     <div class="status-bar" data-testid="activity-status">
@@ -153,45 +153,9 @@ export function ActivityPanel({ memberId, agent, compact = false, onExpand }) {
                   )}
                 </div>`
               : html`<div class="muted">${t.activity.emptySessions}</div>`}
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="section">
-        <h2>${t.activity.recent}</h2>
-        ${visibleRuns.length
-          ? html`<table class=${`runs${compact ? ' runs-compact' : ''}`} data-testid="run-list">
-              <thead>
-                <tr>
-                  <th>${t.run.cols.time}</th>
-                  <th>${t.run.cols.trigger}</th>
-                  <th>${t.run.cols.source}</th>
-                  <th>${t.run.cols.outcome}</th>
-                  <th>${t.run.cols.duration}</th>
-                  <th class="num">${t.run.cols.steps}</th>
-                  <th class="num">${t.run.cols.tokens}</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${visibleRuns.map(
-                  (r) => html`<tr key=${r.runId} class="run-row" data-run-id=${r.runId} onClick=${() => navigate(runHref(memberId, r.runId).replace(/^#/, ''))}>
-                    <td class="mono">${startClock(r.startedAt)}</td>
-                    <td class="ellipsis">${triggerText(r)}</td>
-                    <td class="ellipsis">${sourceText(r)}</td>
-                    <td><${OutcomeTag} run=${r} /></td>
-                    <td class="mono">${shortDuration(elapsedMs(r))}</td>
-                    <td class="num mono">${r.steps}</td>
-                    <td class="num mono">${tokensText(r)}</td>
-                  </tr>`,
-                )}
-              </tbody>
-            </table>`
-          : html`<div class="muted">${t.activity.emptyRuns}</div>`}
         ${compact && onExpand
           ? html`<div><button class="btn btn-sm" data-testid="workspace-expand" onClick=${onExpand}>${t.workspace.viewAll}</button></div>`
-          : runs.next
-            ? html`<div><button class="btn btn-sm" onClick=${() => runs.reload(runs.next)} disabled=${runs.loading}>${t.activity.more}</button></div>`
-            : null}
+          : null}
       </div>
     </section>
   </div>`
@@ -223,28 +187,11 @@ function RunningRow({ run, memberId, now, sessions, onCancelled }) {
 }
 
 /**
- * 中间过程概括：一行文本，放在标题与最终答复之间。
+ * 会话详情：版式与运行详情一致 —— 顶部会话基本信息 + 下部时间线。
  *
- * 只给概括（几次工具调用 · 耗时），不展开明细 —— 逐条看工具调用与思考在 OCB
- * 页面里信息过载，要看细节去飞书或运行详情。
- *
- * 新消息带 events 时间线（每条有 at），据此数次数、算耗时；旧消息只有
- * toolSummary 字符串（后端用「；」拼的工具名），按分隔符数出次数，没有耗时。
+ * 时间线由消息摊平而来：助手消息带 events 就按事件逐条排（思考、工具调用、答复），
+ * 旧消息没有 events 就退化成一条正文。user / system 消息只有正文，标出是谁说的。
  */
-function MessageProcess({ msg }) {
-  const events = msg.events || []
-  const calls = events.filter((e) => e.type === 'tool_call')
-  if (!calls.length) {
-    const names = (msg.toolSummary || '').split('；').map((s) => s.trim()).filter(Boolean)
-    return names.length ? html`<span class="process-summary">${names.length} ${t.sessions.toolCount}</span>` : null
-  }
-  const span = events.length > 1 ? Date.parse(events[events.length - 1].at) - Date.parse(events[0].at) : 0
-  const parts = [`${calls.length} ${t.sessions.toolCount}`]
-  if (span > 0) parts.push(shortDuration(span))
-  return html`<span class="process-summary">${parts.join(' · ')}</span>`
-}
-
-/** 会话详情：顶部一行「在飞书里打开这个话题」，下面是消息 */
 export function SessionPage({ route }) {
   const memberId = route.params.id
   const key = route.params.session
@@ -253,7 +200,6 @@ export function SessionPage({ route }) {
   const [msgs, setMsgs] = useState(null)
   const [nextBefore, setNextBefore] = useState(null)
   const [error, setError] = useState(null)
-  const boxRef = useRef(null)
 
   const loadMessages = async (before) => {
     try {
@@ -284,37 +230,63 @@ export function SessionPage({ route }) {
 
   const m = getMember(memberId)
   const link = session?.chatId ? chatAppLink(session.chatId, m?.feishu?.domain) : null
+  const back = botHref(memberId, 'workspace')
+  const title = session?.title || session?.chatName || t.sessions.untitled
+  const kindLabel = session?.kind === 'thread' ? t.sessions.thread : session?.kind === 'admin' ? t.sessions.admin : session?.chatName ? t.sessions.chat : null
+  const where = [session?.chatName, kindLabel].filter(Boolean).join(' / ') || t.run.dm
+  const first = msgs?.[0]?.at
+  const last = msgs?.at(-1)?.at
+  const span = first && last ? Math.max(0, Date.parse(last) - Date.parse(first)) : 0
+  const timeLine = first && last ? `${clockSeconds(first)} – ${clockSeconds(last)}${span ? `（${shortDuration(span)}）` : ''}` : '—'
+  const rows = (msgs || []).flatMap((msg) => {
+    const who = msg.role === 'user' ? msg.senderName || t.sessions.you : msg.role === 'system' ? t.sessions.system : m?.name || ''
+    const events = Array.isArray(msg.events) && msg.events.length ? msg.events : []
+    // 事件里的 text 是增量正文；没有覆盖到最终答复时补一行，避免答复丢在详情外。
+    // 旧记录没有 events，也退化成一条正文。
+    const out = events.map((e) => ({ ...e, who, id: `${msg.id}:${e.at || ''}:${e.type}` }))
+    if (!events.some((e) => e.type === 'text' && e.text?.includes(msg.text || '\u0000'))) {
+      out.push({ at: msg.at, type: 'text', text: msg.text, who, id: `${msg.id}:text` })
+    }
+    return out
+  })
+
+  if (missing) {
+    return html`<div class="page">
+      <p style="margin-bottom:12px"><a class="back-link" href=${back}><${IconBack} /> ${t.sessions.back}</a></p>
+      <${StateBlock} kind="empty" title=${t.sessions.notFound} />
+    </div>`
+  }
 
   return html`<div class="page">
-    <p style="margin-bottom:12px"><a class="back-link" href=${botHref(memberId, 'activity')}><${IconBack} /> ${t.sessions.back}</a></p>
-    ${missing
-      ? html`<${StateBlock} kind="empty" title=${t.sessions.notFound} />`
-      : html`<div class="card">
-          <div class="section">
-            <div class="row">
-              <h2 class="grow ellipsis">${session?.title || session?.chatName || t.sessions.untitled}</h2>
-              ${link ? html`<a class="btn btn-sm" href=${link} target="_blank" rel="noopener noreferrer" data-testid="session-open-chat">${t.sessions.openInFeishu}</a>` : null}
-            </div>
-            <div class="muted">${session?.chatName || ''}${session?.kind === 'thread' ? ` · ${t.sessions.thread}` : ''}${session ? ` · ${session.messageCount} ${t.sessions.messages} · ${relTime(session.updatedAt)}` : ''}</div>
-          </div>
-          <div class="section">
-            ${error
-              ? html`<${ErrorBlock} error=${error} onRetry=${() => loadMessages()} />`
-              : msgs == null
-                ? html`<${StateBlock} kind="loading" />`
-                : html`<div class="messages" data-testid="messages" ref=${boxRef}>
-                    ${nextBefore ? html`<button class="btn btn-sm" onClick=${() => loadMessages(nextBefore)}>${t.sessions.older}</button>` : null}
-                    ${msgs.length
-                      ? msgs.map(
-                          (msg) => html`<div class=${`msg ${msg.role}`} key=${msg.id}
-                            ><span class="who"
-                              >${msg.role === 'user' ? msg.senderName || '' : msg.role === 'system' ? t.sessions.system : m?.name || ''} · ${clockTime(msg.at)}</span
-                            >${msg.role === 'assistant' ? html`<${MessageProcess} msg=${msg} />` : null}<div class="bubble">${msg.text}</div></div
-                          >`,
-                        )
-                      : html`<div class="muted">${t.sessions.noMessages}</div>`}
-                  </div>`}
-          </div>
-        </div>`}
+    <p style="margin-bottom:12px"><a class="back-link" href=${back} data-testid="session-back"><${IconBack} /> ${m ? m.name : t.sessions.back}</a></p>
+    <div class="run-head">
+      <div class="row" style="gap:12px">
+        <h1 class="grow ellipsis">${title}</h1>
+        ${link ? html`<a class="btn btn-sm" href=${link} target="_blank" rel="noopener noreferrer" data-testid="session-open-chat">${t.sessions.openInFeishu}</a>` : null}
+      </div>
+      <dl class="kv run-facts" data-testid="session-facts">
+        <dt>${t.sessions.facts.source}</dt>
+        <dd>${where}</dd>
+        <dt>${t.sessions.facts.time}</dt>
+        <dd>${timeLine}</dd>
+        <dt>${t.sessions.facts.messages}</dt>
+        <dd>${session ? `${session.messageCount} ${t.sessions.messages}` : '—'}${session ? ` · ${relTime(session.updatedAt)}` : ''}</dd>
+      </dl>
+    </div>
+    <section class="card">
+      <div class="section">
+        <h2>${t.sessions.timeline}</h2>
+        ${error
+          ? html`<${ErrorBlock} error=${error} onRetry=${() => loadMessages()} />`
+          : msgs == null
+            ? html`<${StateBlock} kind="loading" />`
+            : rows.length
+              ? html`<div class="timeline" data-testid="session-timeline">
+                  ${nextBefore ? html`<div><button class="btn btn-sm" onClick=${() => loadMessages(nextBefore)}>${t.sessions.older}</button></div>` : null}
+                  ${rows.map((e, i) => html`<${EventRow} key=${e.id} event=${e} who=${e.who} last=${i === rows.length - 1} />`)}
+                </div>`
+              : html`<div class="muted">${t.sessions.noMessages}</div>`}
+      </div>
+    </section>
   </div>`
 }

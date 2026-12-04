@@ -51,8 +51,13 @@ export function listSessions({ layout, live }, id, { limit = 50, cursor = null }
   return { sessions: page, nextCursor: start + n < items.length ? String(start + n) : null }
 }
 
-/** @returns {{messages:object[], nextBefore:string|null}|null} 找不到该 key 返回 null */
-export function listMessages({ layout, live }, id, key, { limit = 100, before = null } = {}) {
+/**
+ * @param {boolean} [withEvents] 连助手消息上的事件时间线一起返回。
+ *   会话详情要按时间线展示（与运行详情同一套版式），所以需要 events；
+ *   admin 本地对话只要正文，不带。
+ * @returns {{messages:object[], nextBefore:string|null}|null} 找不到该 key 返回 null
+ */
+export function listMessages({ layout, live }, id, key, { limit = 100, before = null, withEvents = false } = {}) {
   const idx = sessionsOf(layout, id, live)
   const b = bindingsOf(layout, id, live).find((x) => x.key === key)
   if (!b?.sessionId || !idx.get(b.sessionId)) return null
@@ -60,8 +65,10 @@ export function listMessages({ layout, live }, id, key, { limit = 100, before = 
   const end = before === null || before === undefined || before === '' ? all.length : Math.min(all.length, Math.max(0, Number.parseInt(before, 10) || 0))
   const n = Math.min(Math.max(1, Number(limit) || 100), 500)
   const start = Math.max(0, end - n)
-  // 运行时间线挂在助手消息上，只给运行详情用；会话历史的对外形状保持不变
-  return { messages: all.slice(start, end).map(({ events: _events, ...m }) => m), nextBefore: start > 0 ? String(start) : null }
+  return {
+    messages: all.slice(start, end).map((m) => (withEvents ? m : (({ events: _events, ...rest }) => rest)(m))),
+    nextBefore: start > 0 ? String(start) : null,
+  }
 }
 
 /**

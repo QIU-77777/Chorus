@@ -159,7 +159,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .muted { color: var(--body-mid); }
 .grow { flex: 1; min-width: 0; }
 /* 数值用等宽数字：计数、耗时、token 变化时不左右抖 */
-.side-count, .badge, table.runs .num, .tl-time, .big-code, .crumb .path { font-variant-numeric: tabular-nums; }
+.side-count, .badge, .tl-time, .big-code, .crumb .path { font-variant-numeric: tabular-nums; }
 
 /* 图标：细线 SVG，跟随文字颜色与字号 */
 .icon { flex: none; display: block; }
@@ -180,7 +180,6 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .group-head,
 .group-title,
 .kv dt,
-table.runs th,
 .stepper .n,
 .label-eyebrow {
   font-family: var(--mono);
@@ -575,17 +574,6 @@ details.menu > summary::-webkit-details-marker { display: none; }
 .status-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--canvas-card); }
 .list-link { color: inherit; padding-left: var(--sp-xs); padding-right: var(--sp-xs); border-radius: var(--radius); }
 .list-link:hover { background: var(--canvas-soft); text-decoration: none; }
-table.runs { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
-table.runs th { text-align: left; padding: var(--sp-md) var(--sp-sm); border-bottom: 1px solid var(--hairline); background: var(--canvas-soft); }
-table.runs td { padding: 10px var(--sp-sm); border-bottom: 1px solid var(--hairline); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--body); }
-table.runs tr:last-child td { border-bottom: 0; }
-table.runs .num { text-align: right; font-family: var(--mono); font-size: 12px; }
-table.runs tbody tr { cursor: pointer; }
-table.runs tbody tr:hover { background: var(--canvas-soft); }
-table.runs th:nth-child(1) { width: 64px; }
-table.runs th:nth-child(4) { width: 150px; }
-table.runs th:nth-child(5) { width: 96px; }
-table.runs th:nth-child(6), table.runs th:nth-child(7) { width: 64px; }
 .outcome { color: var(--body); }
 .outcome-ok { color: var(--ok); }
 .outcome-pass { color: var(--body-mid); }
@@ -642,15 +630,8 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .check-list label:hover { background: var(--canvas-soft); }
 
 /* ── 会话 ── */
-.split { display: grid; grid-template-columns: 320px 1fr; gap: var(--sp-lg); min-height: 420px; }
-@media (max-width: 800px) { .split { grid-template-columns: 1fr; } }
-.session-list { display: flex; flex-direction: column; overflow: auto; max-height: 600px; }
-.session-item { display: flex; flex-direction: column; gap: 3px; padding: var(--sp-md) var(--sp-lg); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: background 0.15s; }
-.session-item:hover { background: var(--canvas-soft); }
-.session-item[aria-current='true'] { background: var(--canvas-soft); color: var(--ink); }
-/* 消息区只纵向滚。overflow: auto 会同时给出横向滚动条，但往右滚没有任何多余内容
-   ——长文本靠 .bubble 的 overflow-wrap: anywhere 换行，概括文本靠 .process-summary 换行。 */
-.messages { display: flex; flex-direction: column; gap: var(--sp-md); padding: 18px; overflow-x: hidden; overflow-y: auto; max-height: 600px; }
+/* 会话详情与运行详情共用 .timeline / .tl；这里只补「谁说的」 */
+.tl-who { color: var(--body-mid); font-size: 12px; margin-right: 6px; }
 /* min-width: 0：flex item 默认 min-width: auto，内容会把整条消息撑宽，绕过 max-width: 86% */
 .msg { display: flex; flex-direction: column; gap: var(--sp-xs); max-width: 86%; min-width: 0; }
 .msg.assistant { align-self: flex-start; }
@@ -660,9 +641,6 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 /* 用户气泡反色：白底黑字 */
 .msg.user .bubble { background: var(--ink); border-color: var(--ink); color: var(--canvas); }
 .msg.system .bubble { background: transparent; color: var(--body-mid); border: 1px dashed var(--canvas-mid); }
-
-/* ── 中间过程概括：一行文本，不展开明细 ── */
-.process-summary { font-size: 12px; color: var(--body-mid); font-family: var(--mono); overflow-wrap: anywhere; }
 
 /* ── Bot 工作台：本地对话与活动摘要并排 ── */
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); grid-template-rows: minmax(0, 1fr); gap: var(--sp-lg); align-items: stretch; block-size: clamp(420px, calc(100dvh - 220px), 900px); }
@@ -676,9 +654,6 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .workspace-activity .section { padding: 14px; }
 .workspace-activity .section + .section { border-top: 1px solid var(--hairline); }
 .workspace-activity .status-bar { flex-wrap: wrap; }
-/* 紧凑表格只留时间、触发者、结果三列 */
-.runs-compact th:nth-child(3), .runs-compact td:nth-child(3), .runs-compact th:nth-child(5), .runs-compact td:nth-child(5), .runs-compact th:nth-child(6), .runs-compact td:nth-child(6), .runs-compact th:nth-child(7), .runs-compact td:nth-child(7) { display: none; }
-.runs-compact th:nth-child(4) { width: 120px; }
 @media (max-width: 1100px) {
   .workspace-grid { grid-template-columns: 1fr; grid-template-rows: auto; block-size: auto; }
   .workspace-chat .chat-body { max-height: 62vh; }

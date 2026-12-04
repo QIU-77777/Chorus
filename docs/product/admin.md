@@ -32,7 +32,7 @@
 | `core/runfmt.js` `core/profile.js` | 运行记录的排版；权限三态的取值 |
 | `components/shell.js` | 左栏 + 主区 |
 | `components/wall.js` `member.js` | Bot 列表；Bot 页头部与标签页 |
-| `components/bot-*.js` | 工作台、活动摘要、本地对话、当前档案、环境、协作、账号、日志 |
+| `components/bot-*.js` | 工作台、会话详情、本地对话、当前档案、环境、协作、账号 |
 | `components/run-detail.js` `inbox.js` `envs.js` | 运行详情、待处理、环境库 |
 | `components/wizard.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步与本地智能体目录 |
 | `components/dirs.js` `env-vars.js` | 目录选择（单目录 / 环境多目录）与环境变量编辑 |

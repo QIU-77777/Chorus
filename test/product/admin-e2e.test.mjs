@@ -122,7 +122,7 @@ test('真实后端：创建 Bot 后左栏与 Bot 页按新形态显示，启动�
   await page.waitForFunction(() => /需配置|出错|需登录/.test(document.querySelector('.bot-head .pill')?.textContent || ''))
   await shot(page, '03-real-bot')
   // 各标签页在真实后端上都能加载
-  for (const tab of ['workspace', 'profile', 'environment', 'collaborate', 'account', 'logs']) {
+  for (const tab of ['profile', 'environment', 'collaborate', 'account', 'workspace']) {
     await page.locator(`nav.tabs a[data-tab="${tab}"]`).click()
     await page.waitForFunction(() => !document.querySelector('#view .state-loading'))
   }
@@ -276,6 +276,9 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   await page.getByTestId('wizard-create').click()
   await page.waitForURL(/#\/m\/echo\/?$/)
   await page.locator('.bot-head h1', { hasText: 'Echo' }).waitFor()
+  // 默认落在第一个标签页（档案）；工作台在最后
+  await page.getByTestId('profile-save-state').waitFor()
+  await page.locator('nav.tabs a[data-tab="workspace"]').click()
   await page.getByTestId('activity-status').waitFor()
   const made = await page.evaluate(() => window.__ocbMock.members.get('echo'))
   assert.deepEqual(made.avatar, { preset: 'fox-orange', background: '#FFE3CC' })
@@ -311,6 +314,10 @@ test('模拟层：跳过飞书与 GitHub 创建 Bot，本地对话可用', skip,
   assert.equal(made.enabled, true)
   assert.equal(await page.locator('nav.tabs a[data-tab="chat"]').count(), 0)
   assert.equal(await page.locator('nav.tabs a[data-tab="activity"]').count(), 0)
+  assert.equal(await page.locator('nav.tabs a[data-tab="logs"]').count(), 0)
+  // 工作台排在最后
+  assert.equal(await page.locator('nav.tabs a').last().getAttribute('data-tab'), 'workspace')
+  await page.locator('nav.tabs a[data-tab="workspace"]').click()
   await page.getByTestId('workspace-panel').waitFor()
   await page.getByTestId('chat-input').waitFor()
   await page.getByTestId('chat-input').fill('你好')
@@ -391,9 +398,9 @@ test('模拟层：工作台同时展示本地对话与活动摘要', skip, async
   await page.ctx.close()
 })
 
-test('模拟层：活动页四块、运行详情事实头与时间线、实时追加', skip, async () => {
+test('模拟层：工作台右栏三块、运行详情事实头与时间线、实时追加', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('busy', '#/m/atlas'))
+  await page.goto(mockUrl('busy', '#/m/atlas/workspace'))
   await page.getByTestId('activity-status').waitFor()
 
   // 状态条：一个 Bot 一行事实
@@ -408,11 +415,9 @@ test('模拟层：活动页四块、运行详情事实头与时间线、实时�
   assert.match(await running.first().innerText(), /工程群/)
   await running.first().getByRole('button', { name: '中止' }).waitFor()
 
-  // 会话与最近运行
+  // 只有会话列表，不再有「最近运行」表
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').waitFor()
-  const rows = page.locator('[data-testid="run-list"] tbody tr')
-  await rows.first().waitFor()
-  assert.match(await rows.first().innerText(), /完成 · 送达不明|完成 · 已送达/)
+  assert.equal(await page.locator('[data-testid="run-list"]').count(), 0)
   await shot(page, '20-bot-activity')
 
   // 运行详情：事实头 + 时间线；run.updated 到达后增量追加
@@ -434,17 +439,25 @@ test('模拟层：活动页四块、运行详情事实头与时间线、实时�
   await page.ctx.close()
 })
 
-test('模拟层：会话详情与「在飞书里打开这个话题」', skip, async () => {
+test('模拟层：会话详情与运行详情同一版式（事实头 + 时间线），可回工作台', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('busy', '#/m/atlas'))
+  await page.goto(mockUrl('busy', '#/m/atlas/workspace'))
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
   await page.waitForURL(/#\/m\/atlas\/sessions\//)
-  await page.locator('a.back-link svg').waitFor()
-  await page.getByTestId('messages').getByText(/深色模式下按钮看不清/).waitFor()
+  await page.getByTestId('session-back').locator('svg').waitFor()
+  const facts = await page.getByTestId('session-facts').innerText()
+  assert.match(facts, /来源/)
+  assert.match(facts, /时间/)
+  assert.match(facts, /消息/)
+  // 时间线：用户与助手的消息都在，助手那次运行展开成思考与工具调用
+  const timeline = page.getByTestId('session-timeline')
+  await timeline.getByText(/深色模式下按钮看不清/).waitFor()
+  await timeline.getByText(/我先查看了登录页的样式文件/).waitFor()
+  assert.ok((await timeline.locator('.tl-tool').count()) > 0, '助手那次运行的工具调用应当出现在时间线里')
   const link = page.getByTestId('session-open-chat')
   assert.match(await link.getAttribute('href'), /applink\.feishu\.cn\/client\/chat\/open\?openChatId=oc_1/)
-  await shot(page, '22-session-detail')
-  await page.locator('a.back-link').click()
+  await shotForDocs(page, '22-session-detail')
+  await page.getByTestId('session-back').click()
   await page.waitForURL(/#\/m\/atlas\/workspace$/)
   await assertClean(page)
   await page.ctx.close()
@@ -602,10 +615,8 @@ test('模拟层：账号页只有外部身份，环境变量不在这一页', sk
   await page.getByTestId('replace-github').waitFor()
   await shot(page, '36-bot-account')
 
-  // 日志页仍在
-  await page.locator('nav.tabs a[data-tab="logs"]').click()
-  await page.getByTestId('log-box').waitFor()
-  await shot(page, '37-bot-logs')
+  // 日志标签页已经取消：会话与运行都在工作台里
+  assert.equal(await page.locator('nav.tabs a[data-tab="logs"]').count(), 0)
   await assertClean(page)
   await page.ctx.close()
 })
@@ -662,6 +673,7 @@ test('模拟层：旧深链接换成新标签页，刷新后落在同一页', sk
     ['#/m/atlas/chat', /#\/m\/atlas\/workspace$/],
     ['#/m/atlas/activity', /#\/m\/atlas\/workspace$/],
     ['#/m/atlas/sessions', /#\/m\/atlas\/workspace$/],
+    ['#/m/atlas/logs', /#\/m\/atlas\/workspace$/],
   ]
   await page.goto(mockUrl('busy', cases[0][0]))
   await page.waitForFunction(() => location.hash === '#/m/atlas/account')

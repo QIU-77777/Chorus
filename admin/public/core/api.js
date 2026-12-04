@@ -101,7 +101,6 @@ export const api = {
   stopMember: (id) => post(`/api/members/${enc(id)}/stop`),
   restartMember: (id) => post(`/api/members/${enc(id)}/restart`),
   memberStatus: (id) => get(`/api/members/${enc(id)}/status`),
-  memberLogs: (id, lines = 200) => get(`/api/members/${enc(id)}/logs`, { lines }),
 
   // 当前档案
   profile: (id) => get(`/api/members/${enc(id)}/profile`),

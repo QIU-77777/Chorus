@@ -68,10 +68,9 @@ test('运行记录：一次运行写成一条，结果、触发者、token 与�
     assert.equal((await s.d.api('GET', '/api/members/fakebot/runs/r_nope')).status, 404)
     assert.equal((await s.d.api('GET', '/api/members/nobody/runs')).status, 404)
 
-    // 会话历史的对外形状不变：运行时间线不进 messages
+    // 会话详情按时间线展示；这个假智能体没有把事件写进历史消息，正文至少要在
     const msgs = await s.d.api('GET', '/api/members/fakebot/sessions/oc_p2p/messages')
     assert.deepEqual(msgs.json.messages.map((m) => m.role), ['user', 'assistant'])
-    assert.ok(msgs.json.messages.every((m) => !('events' in m)))
 
     // 用量：按天汇总，今天的数字与运行记录一致
     const usage = await s.d.api('GET', '/api/members/fakebot/usage?days=3')

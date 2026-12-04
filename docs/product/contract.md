@@ -714,7 +714,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 | 文件 | 内容 |
 |---|---|
 | `index.json` | `{version:1, sessions:{ <桥接会话 id>: {id, title, location:{directory}, model:{providerID,id}\|null, registryId, acpId\|null, messageCount, time:{created,updated}} }}`。桥接会话 id 形如 `acp-xxxxxxxx`；`acpId` 是智能体自己的会话 id，智能体重启后按它 `session/resume`（或 `session/load`）恢复 |
-| `<桥接会话 id>.jsonl` | 每行一条消息 `{id, role:'user'\|'assistant'\|'system', text, senderName\|null, at(ISO), toolSummary\|null, runId?, events?}`。`runId` 是这条消息所属的运行；`events` 只挂在助手消息上，是那次运行的事件时间线，`GET .../messages` 不返回它。旧消息没有这两个字段 |
+| `<桥接会话 id>.jsonl` | 每行一条消息 `{id, role:'user'\|'assistant'\|'system', text, senderName\|null, at(ISO), toolSummary\|null, runId?, events?}`。`runId` 是这条消息所属的运行；`events` 只挂在助手消息上，是那次运行的事件时间线；`GET .../sessions/:key/messages` 返回它供会话详情按时间线展示，`GET .../admin/messages` 不返回。旧消息没有这两个字段 |
 
 `GET /api/members/:id/sessions` 的列表项 = `state.json.chats` 里有会话的绑定，按 `updatedAt` 倒序；`cursor` 是不透明字符串（当前实现为偏移量）。`GET .../messages` 的 `before` 同样不透明，`nextBefore` 为 null 表示已到最早。智体停止时这两个端点直接读盘，仍然可用。
 

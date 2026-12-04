@@ -5,12 +5,15 @@
  * 路径（docs/product/bot-admin.md §5）：
  *   #/  #/welcome  #/new  #/inbox  #/envs  #/envs/:envId  #/agents  #/settings
  *   #/m/:id  #/m/:id/:tab  #/m/:id/sessions/:key  #/runs/:runId?m=<id>
- * 旧的深链接（#/m/:id/identity|directory|access|chats|sessions）换成新标签页。
+ * 旧的深链接（#/m/:id/identity|directory|access|chats|sessions|logs）换成新标签页。
  */
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 
-export const BOT_TABS = ['workspace', 'profile', 'environment', 'collaborate', 'account', 'logs']
-const LEGACY_TABS = { identity: 'account', directory: 'profile', access: 'collaborate', chats: 'collaborate', chat: 'workspace', activity: 'workspace', sessions: 'workspace' }
+/** Bot 页的标签页顺序：配置在前，工作台（本地对话与会话）在最后 */
+export const BOT_TABS = ['profile', 'environment', 'collaborate', 'account', 'workspace']
+/** 打开一个 Bot 时落在哪个标签页：跟第一个标签页走 */
+export const DEFAULT_TAB = BOT_TABS[0]
+const LEGACY_TABS = { identity: 'account', directory: 'profile', access: 'collaborate', chats: 'collaborate', chat: 'workspace', activity: 'workspace', sessions: 'workspace', logs: 'workspace' }
 
 export function parseHash(hash = location.hash) {
   const raw = hash.replace(/^#/, '') || '/'
@@ -38,9 +41,9 @@ export function parseHash(hash = location.hash) {
       if (!seg[1]) return r('wall')
       const id = seg[1]
       if (seg[2] === 'sessions' && seg[3]) return r('member', { id, tab: 'workspace', session: seg[3] })
-      const tab = seg[2] || 'workspace'
+      const tab = seg[2] || DEFAULT_TAB
       if (LEGACY_TABS[tab]) return { ...r('member', { id, tab: LEGACY_TABS[tab] }), redirect: `/m/${encodeURIComponent(id)}/${LEGACY_TABS[tab]}` }
-      return r('member', { id, tab: BOT_TABS.includes(tab) ? tab : 'workspace' })
+      return r('member', { id, tab: BOT_TABS.includes(tab) ? tab : DEFAULT_TAB })
     }
     default:
       return r('wall')

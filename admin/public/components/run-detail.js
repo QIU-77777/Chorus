@@ -197,7 +197,8 @@ const summary = (v) => {
   }
 }
 
-function EventRow({ event, last }) {
+/** 时间线的一行。会话详情复用它：多一个 who（谁说的），运行详情不传。 */
+export function EventRow({ event, last, who }) {
   const type = event?.type || 'text'
   const at = event?.at ? clockSeconds(event.at) : ''
   if (type === 'thought') {
@@ -239,6 +240,6 @@ function EventRow({ event, last }) {
   return html`<div class=${`tl tl-text${last ? ' is-last' : ''}`}>
     <span class="tl-time mono">${at}</span>
     <span class="tl-dot" aria-hidden="true"></span>
-    <div class="tl-body text">${event.text || ''}</div>
+    <div class="tl-body text">${who ? html`<span class="tl-who">${who}</span>` : null}${event.text || ''}</div>
   </div>`
 }
