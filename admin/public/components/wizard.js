@@ -311,7 +311,7 @@ export function Wizard({ route }) {
     navigate(store.members.length ? '/' : '/welcome')
   }
 
-  return html`<div class="page">
+  return html`<div class="page wizard-page">
     <div class="page-head">
       <h1>${t.wizard.title}</h1>
     </div>

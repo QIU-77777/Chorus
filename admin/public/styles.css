@@ -490,6 +490,20 @@ dialog.dlg { overscroll-behavior: contain; }
 .wizard-main { min-width: 0; }
 .wizard-body { padding: var(--sp-xl); display: flex; flex-direction: column; gap: 18px; }
 .wizard-foot { display: flex; align-items: center; gap: var(--sp-sm); padding: var(--sp-lg) var(--sp-xl); border-top: 1px solid var(--hairline); }
+/* 向导：标题与步骤条固定，只有右侧内容在自己的卡片里滚动 */
+.wizard-page { height: 100vh; padding-bottom: var(--sp-xl); display: flex; flex-direction: column; overflow: hidden; }
+.wizard-page .page-head { flex: none; }
+.wizard-page .wizard { flex: 1; min-height: 0; align-items: stretch; }
+.wizard-page .stepper { position: static; align-self: start; }
+.wizard-page .wizard-main { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.wizard-page .wizard-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.wizard-page .wizard-foot { flex: none; }
+@media (max-width: 760px) {
+  .wizard-page { height: auto; overflow: visible; }
+  .wizard-page .wizard { display: block; }
+  .wizard-page .wizard-main { display: block; overflow: visible; }
+  .wizard-page .wizard-body { overflow: visible; }
+}
 .scan-box { display: flex; gap: var(--sp-xl); align-items: center; flex-wrap: wrap; padding: 18px; border-radius: var(--radius); background: var(--canvas-soft); border: 1px solid var(--hairline); }
 .scan-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; flex: 1; }
 .big-code { font-family: var(--mono); font-size: 20px; letter-spacing: 1.4px; color: var(--ink); }

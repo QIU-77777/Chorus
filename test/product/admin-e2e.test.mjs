@@ -244,6 +244,13 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   await page.getByTestId('wizard-thought').waitFor()
   await chooseOption(page, 'wizard-thought', 'high')
   await shotForDocs(page, '14-wizard-brain')
+  // 标题与步骤条固定，右侧表单在卡片内滚动
+  const titleY = (await page.locator('.page-head h1').boundingBox()).y
+  await page.locator('.wizard-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  assert.ok(await page.locator('.wizard-body').evaluate((el) => el.scrollTop > 0), '右侧内容应可在卡片内滚动')
+  assert.equal(await page.evaluate(() => window.scrollY), 0, '页面本身不应滚动')
+  assert.equal((await page.locator('.page-head h1').boundingBox()).y, titleY, '标题应固定')
+  await page.locator('.wizard-body').evaluate((el) => { el.scrollTop = 0 })
   await page.getByTestId('wizard-next').click()
 
   // 第三步：新建环境（目录 + 共享变量）
