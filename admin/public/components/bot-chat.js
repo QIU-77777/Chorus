@@ -22,6 +22,16 @@ export function BotChat({ memberId, agent }) {
   const [sending, setSending] = useState(false)
   const [cardBusy, setCardBusy] = useState('')
   const endRef = useRef(null)
+  const inputRef = useRef(null)
+
+  // 输入框没有拉伸手柄，高度跟着内容走：先归零再量 scrollHeight，拿到的是内容真实高度。
+  // 放在 effect 里而不是 onInput，这样发送后清空、失败回填都能回到正确高度。
+  useEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight}px`
+  }, [text])
 
   const reload = async () => {
     setError(null)
@@ -121,6 +131,7 @@ export function BotChat({ memberId, agent }) {
       }}
     >
       <textarea
+        ref=${inputRef}
         class="input"
         rows="2"
         data-testid="chat-input"
