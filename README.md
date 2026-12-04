@@ -59,6 +59,33 @@ ocb start
 
 ---
 
+## 管理页展示
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/product/screenshots/10-bot-list.png" alt="Bot 列表">
+      <p align="center">Bot 列表与实时状态</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/product/screenshots/20-bot-activity.png" alt="Bot 活动页">
+      <p align="center">活动、会话与最近运行</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/product/screenshots/40-inbox.png" alt="待处理页面">
+      <p align="center">待处理集中入口</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/product/screenshots/30-env-edit.png" alt="环境编辑页面">
+      <p align="center">共享环境与变量</p>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Bot
 
 一个 Bot 由四块组成：
