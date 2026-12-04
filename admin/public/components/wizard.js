@@ -10,7 +10,7 @@ import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { navigate } from '../core/router.js'
 import { store, loadMembers, loadAgents, loadEnvironments, getAgent, getEnvironment } from '../core/store.js'
-import { StateBlock, Avatar, avatarPresets } from '../ui/blocks.js'
+import { StateBlock, Avatar, avatarPresets, DefaultAvatarMark } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
 import { confirmDialog } from '../ui/dialog.js'
 import { useStore } from '../core/hooks.js'
@@ -56,8 +56,8 @@ function IdentityStep({ name, onName, avatar, onAvatar }) {
             data-testid=${`avatar-${item.preset}`}
             onClick=${() => onAvatar({ preset: item.preset, background: item.background })}
           >${item.preset === 'default'
-            ? html`<${Avatar} name=${name || 'Bot'} avatar=${{ preset: item.preset, background: item.background }} size=${40} fallback="default" />`
-            : item.glyph}</button>`,
+            ? html`<span class="avatar-choice-default"><${DefaultAvatarMark} /></span>`
+            : item.glyph}</button`,
         )}
       </div>
     </div>
