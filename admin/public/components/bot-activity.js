@@ -222,6 +222,45 @@ function RunningRow({ run, memberId, now, sessions, onCancelled }) {
   </div>`
 }
 
+/**
+ * 中间过程：工具调用与思考，折叠成一条带耗时的胶囊，放在标题与最终答复之间。
+ *
+ * 新消息带 events 时间线（每条有 at），按顺序渲染；旧消息只有 toolSummary
+ * 字符串（后端用「；」拼的工具名），退回成一行文本。
+ */
+function MessageProcess({ msg }) {
+  const events = msg.events || []
+  const tools = events.filter((e) => e.type === 'tool_call' || e.type === 'tool_update')
+  const thoughts = events.filter((e) => e.type === 'thought' && e.text)
+  const calls = tools.filter((e) => e.type === 'tool_call')
+  // 耗时：首事件到末事件；没有事件时退回消息时间到末事件
+  const span = events.length > 1 ? Date.parse(events[events.length - 1].at) - Date.parse(events[0].at) : 0
+  if (!calls.length && !thoughts.length) {
+    return msg.toolSummary ? html`<span class="tool">${msg.toolSummary}</span>` : null
+  }
+  const parts = []
+  if (calls.length) parts.push(`${calls.length} ${t.sessions.toolCount}`)
+  if (thoughts.length) parts.push(`${thoughts.length} ${t.sessions.thoughtCount}`)
+  return html`<details class="process">
+    <summary class="process-head">
+      <span class="pill process-pill">${t.sessions.process}</span>
+      <span class="process-meta">${parts.join(' · ')}${span > 0 ? ` · ${shortDuration(span)}` : ''}</span>
+    </summary>
+    <div class="process-body">
+      ${thoughts.map((e, i) => html`<div class="process-row" key=${`t${i}`}>
+        <span class="process-kind">${t.sessions.thinking}</span>
+        <span class="process-text">${e.text}</span>
+      </div>`)}
+      ${tools.map((e, i) => html`<div class="process-row" key=${`c${i}`}>
+        <span class=${`process-kind ${e.type === 'tool_update' ? (e.status === 'failed' ? 'is-error' : 'is-ok') : ''}`}
+          >${e.type === 'tool_update' ? (e.status === 'failed' ? '✗' : '✓') : '›'}</span
+        >
+        <span class="process-text">${e.type === 'tool_call' ? e.title || e.name || '' : e.output || ''}</span>
+      </div>`)}
+    </div>
+  </details>`
+}
+
 /** 会话详情：顶部一行「在飞书里打开这个话题」，下面是消息 */
 export function SessionPage({ route }) {
   const memberId = route.params.id
@@ -287,7 +326,7 @@ export function SessionPage({ route }) {
                           (msg) => html`<div class=${`msg ${msg.role}`} key=${msg.id}
                             ><span class="who"
                               >${msg.role === 'user' ? msg.senderName || '' : msg.role === 'system' ? t.sessions.system : m?.name || ''} · ${clockTime(msg.at)}</span
-                            ><div class="bubble">${msg.text}</div>${msg.toolSummary ? html`<span class="tool">${msg.toolSummary}</span>` : null}</div
+                            >${msg.role === 'assistant' ? html`<${MessageProcess} msg=${msg} />` : null}<div class="bubble">${msg.text}</div></div
                           >`,
                         )
                       : html`<div class="muted">${t.sessions.noMessages}</div>`}

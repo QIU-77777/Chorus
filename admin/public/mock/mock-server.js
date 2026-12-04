@@ -548,7 +548,16 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   ]
   const messages = (key) => [
     { id: 'm1', role: 'user', text: '登录页在深色模式下按钮看不清，能看看吗？', senderName: '陈琳', at: iso(-3600e3), toolSummary: null },
-    { id: 'm2', role: 'assistant', text: '我先查看了登录页的样式文件。按钮的文字颜色写死了，我改成使用主题变量。', senderName: null, at: iso(-3500e3), toolSummary: '读取 src/login.css · 修改 1 个文件' },
+    { id: 'm2', role: 'assistant', text: '我先查看了登录页的样式文件。按钮的文字颜色写死了，我改成使用主题变量。', senderName: null, at: iso(-3500e3), toolSummary: '读取 src/login.css · 修改 1 个文件',
+      events: [
+        { at: iso(-3590e3), type: 'thought', text: '先看登录页的样式，确认按钮文字颜色是怎么写的。', messageId: null },
+        { at: iso(-3585e3), type: 'tool_call', id: 'c1', name: 'Read', title: '读取 src/login.css', kind: 'read', input: 'src/login.css' },
+        { at: iso(-3570e3), type: 'tool_update', id: 'c1', status: 'completed', output: '142 行' },
+        { at: iso(-3560e3), type: 'tool_call', id: 'c2', name: 'Edit', title: '修改 src/login.css', kind: 'edit', input: 'color: var(--ink)' },
+        { at: iso(-3540e3), type: 'tool_update', id: 'c2', status: 'completed', output: '已替换 1 处' },
+        { at: iso(-3520e3), type: 'tool_call', id: 'c3', name: 'Bash', title: '运行 npm test', kind: 'execute', input: 'npm test' },
+        { at: iso(-3505e3), type: 'tool_update', id: 'c3', status: 'failed', output: '1 项失败：断言颜色值' },
+      ] },
     { id: 'm3', role: 'user', text: '好的，改完跑一下测试。', senderName: '陈琳', at: iso(-3400e3), toolSummary: null },
     { id: 'm4', role: 'assistant', text: `测试全部通过（会话 ${key}）。`, senderName: null, at: iso(-3300e3), toolSummary: '运行 npm test · 32 项通过' },
   ]

@@ -622,8 +622,11 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .session-item { display: flex; flex-direction: column; gap: 3px; padding: var(--sp-md) var(--sp-lg); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: background 0.15s; }
 .session-item:hover { background: var(--canvas-soft); }
 .session-item[aria-current='true'] { background: var(--canvas-soft); color: var(--ink); }
-.messages { display: flex; flex-direction: column; gap: var(--sp-md); padding: 18px; overflow: auto; max-height: 600px; }
-.msg { display: flex; flex-direction: column; gap: var(--sp-xs); max-width: 86%; }
+/* 消息区只纵向滚。overflow: auto 会同时给出横向滚动条，但往右滚没有任何多余内容
+   ——长文本靠 .bubble 的 overflow-wrap: anywhere 换行，工具名靠 .process-text 换行。 */
+.messages { display: flex; flex-direction: column; gap: var(--sp-md); padding: 18px; overflow-x: hidden; overflow-y: auto; max-height: 600px; }
+/* min-width: 0：flex item 默认 min-width: auto，内容会把整条消息撑宽，绕过 max-width: 86% */
+.msg { display: flex; flex-direction: column; gap: var(--sp-xs); max-width: 86%; min-width: 0; }
 .msg.assistant { align-self: flex-start; }
 .msg.user { align-self: flex-end; align-items: flex-end; }
 .msg .who { font-size: 12px; color: var(--body-mid); }
@@ -631,7 +634,21 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 /* 用户气泡反色：白底黑字 */
 .msg.user .bubble { background: var(--ink); border-color: var(--ink); color: var(--canvas); }
 .msg.system .bubble { background: transparent; color: var(--body-mid); border: 1px dashed var(--canvas-mid); }
-.msg .tool { font-size: 12px; color: var(--body-mid); font-family: var(--mono); }
+.msg .tool { font-size: 12px; color: var(--body-mid); font-family: var(--mono); overflow-wrap: anywhere; }
+
+/* ── 中间过程：折叠在标题与最终答复之间 ── */
+.process { min-width: 0; max-width: 100%; }
+.process-head { display: flex; align-items: center; gap: var(--sp-sm); cursor: pointer; list-style: none; width: fit-content; max-width: 100%; }
+.process-head::-webkit-details-marker { display: none; }
+.process-pill { font-size: 12px; color: var(--body-mid); border-color: var(--hairline); }
+.process-head:hover .process-pill { color: var(--ink); border-color: var(--outline-hover); }
+.process-meta { font-size: 12px; color: var(--body-mid); font-family: var(--mono); overflow-wrap: anywhere; }
+.process-body { display: flex; flex-direction: column; gap: 6px; margin-top: var(--sp-sm); padding: 10px var(--sp-md); border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--canvas-soft); }
+.process-row { display: flex; gap: var(--sp-sm); font-size: 12px; line-height: 1.5; min-width: 0; }
+.process-kind { flex: none; min-width: 2.5em; color: var(--body-mid); font-family: var(--mono); }
+.process-kind.is-ok { color: var(--ok); }
+.process-kind.is-error { color: var(--danger); }
+.process-text { color: var(--body); font-family: var(--mono); overflow-wrap: anywhere; white-space: pre-wrap; min-width: 0; }
 
 /* ── Bot 工作台：本地对话与活动摘要并排 ── */
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); grid-template-rows: minmax(0, 1fr); gap: var(--sp-lg); align-items: stretch; block-size: clamp(420px, calc(100dvh - 220px), 900px); }
