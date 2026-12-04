@@ -667,7 +667,9 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .chat-body { display: flex; flex-direction: column; gap: var(--sp-lg); min-height: 360px; max-height: 62vh; overflow: auto; padding: var(--sp-xl); background: var(--canvas); }
 .chat-body .msg { max-width: min(78%, 720px); }
 .chat-composer { display: flex; align-items: flex-end; gap: 10px; padding: var(--sp-lg); border-top: 1px solid var(--hairline); }
-.chat-composer textarea { flex: 1; resize: vertical; min-height: 52px; max-height: 160px; }
+/* 工作台输入框：不要右下角的拉伸手柄。
+   高度跟随内容自动增长（见 bot-chat.js 的 adjustHeight），长文本不用手动拖。 */
+.chat-composer textarea { flex: 1; resize: none; min-height: 52px; max-height: 160px; overflow-y: auto; }
 .chat-error { padding: 0 18px; }
 /* 权限卡片：整圈细描边 + 头部状态胶囊，不再用左侧竖条。
    border-left 加粗在 8px 圆角上会被切成上下两个小钩，很难看；
