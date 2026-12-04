@@ -30,6 +30,27 @@ function normSenderType(t) {
 }
 /** 归一后的发送者类型也给飞书层以外的调用方用（同伴发言、接手判定） */
 export { normSenderType }
+
+/** 剥开命令开头的 @ 占位符或已还原的 @姓名；姓名含空格时也按完整前缀匹配。 */
+function stripLeadingMentions(text, mentions) {
+  const prefixes = mentions
+    .flatMap((mt) => [mt?.key, mt?.name ? `@${mt.name}` : ''])
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+  let out = String(text || '').trim()
+  for (let prev = ''; prev !== out; ) {
+    prev = out
+    for (const prefix of prefixes) {
+      if (!out.startsWith(prefix)) continue
+      const rest = out.slice(prefix.length)
+      if (!rest || /^\s/.test(rest)) {
+        out = rest.trimStart()
+        break
+      }
+    }
+  }
+  return out
+}
 async function withTimeout(promise, label) {
   let timer
   try {
@@ -389,17 +410,21 @@ export class FeishuTransport {
       if (!pass) return
     }
 
-    if (m.message_type !== 'text') {
+    if (m.message_type !== 'text' && m.message_type !== 'post') {
       const replyTo = isGroup ? m.root_id || m.message_id : null
       await this.sendText(m.chat_id, `暂不支持 ${m.message_type} 类型消息，请发送文本。`, { replyTo })
       return
     }
 
-    let raw = ''
-    try {
-      raw = JSON.parse(m.content || '{}').text || ''
-    } catch {
-      raw = ''
+    const flat = flattenContent(m.message_type, m.content, mentions)
+    if (!flat) return
+    let raw = flat.text
+    if (m.message_type === 'text') {
+      try {
+        raw = JSON.parse(m.content || '{}').text || ''
+      } catch {
+        raw = ''
+      }
     }
 
     // 所有 @ 占位符都还原成 @姓名，包括 @我自己的。
@@ -414,21 +439,13 @@ export class FeishuTransport {
     text = text.trim()
     if (!text) return
 
-    // 命令判定文本：先在原文里剥掉开头的 @ 占位符（@_user_N），再还原剩余的 @。
-    // 不能在还原成名字之后再剥：机器人名带空格（如「Alice Bot」）时，按空白切分会把名字剥一半，
-    // 「@Alice Bot /help」就认不出命令
-    let cmdRaw = raw.trim()
-    for (let prev = ''; prev !== cmdRaw; ) {
-      prev = cmdRaw
-      const lead = mentions.find((mt) => mt?.key && cmdRaw.startsWith(mt.key))
-      if (lead) cmdRaw = cmdRaw.slice(lead.key.length).trimStart()
-    }
-    let cmdText = cmdRaw
+    // 命令判定文本：先剥开开头的 @，再还原其余占位符。
+    let cmdText = stripLeadingMentions(raw, mentions)
     for (const mt of mentions) {
       if (!mt?.key) continue
       cmdText = cmdText.split(mt.key).join(`@${mt.name || '某人'}`)
     }
-    cmdText = cmdText.trim().replace(/^(@\S+\s+)+/, '')
+    cmdText = cmdText.trim()
 
     /**
      * 群里一条话题 = 一个会话。话题的「根」就是那条被回复的消息：
