@@ -305,7 +305,6 @@ export function Wizard({ route }) {
   return html`<div class="page">
     <div class="page-head">
       <h1>${t.wizard.title}</h1>
-      <button class="btn btn-ghost" onClick=${leave}>${t.wizard.leave}</button>
     </div>
     <div class="wizard">
       <ol class="stepper" aria-label=${t.wizard.title}>
@@ -330,6 +329,7 @@ export function Wizard({ route }) {
           <div id="wz-error">${error ? html`<div class="banner banner-error" role="alert">${error}</div>` : null}</div>
         </div>
         <div class="wizard-foot">
+          <button class="btn btn-ghost" onClick=${leave}>${t.wizard.leave}</button>
           ${step > 0 ? html`<button class="btn" onClick=${() => go(step - 1)}>${t.common.back}</button>` : null}
           <span class="grow"></span>
           ${key === 'connections' ? html`<span class="muted">${t.wizard.optional}</span>` : null}
