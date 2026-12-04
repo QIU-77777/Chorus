@@ -653,8 +653,11 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .chat-composer { display: flex; align-items: flex-end; gap: 10px; padding: var(--sp-lg); border-top: 1px solid var(--hairline); }
 .chat-composer textarea { flex: 1; resize: vertical; min-height: 52px; max-height: 160px; }
 .chat-error { padding: 0 18px; }
-.admin-card { align-self: stretch; max-width: min(92%, 760px); border: 1px solid var(--hairline); border-left: 2px solid var(--warn); border-radius: var(--radius); background: var(--canvas-card); padding: var(--sp-lg); }
-.admin-card-queue { border-left-color: var(--info); }
+/* 权限卡片：整圈细描边 + 头部状态胶囊，不再用左侧竖条。
+   border-left 加粗在 8px 圆角上会被切成上下两个小钩，很难看；
+   语义交给头部的状态胶囊（需要批准 / 排队中），描边只做整圈淡色提示。 */
+.admin-card { align-self: stretch; max-width: min(92%, 760px); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); border-radius: var(--radius); background: var(--canvas-card); padding: var(--sp-lg); }
+.admin-card-queue { border-color: color-mix(in srgb, var(--info) 35%, transparent); }
 .admin-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .admin-card-title { color: var(--ink); margin-bottom: 6px; }
 .admin-card-detail { color: var(--body-mid); line-height: 1.55; margin-bottom: 10px; }
