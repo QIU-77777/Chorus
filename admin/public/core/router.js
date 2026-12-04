@@ -9,8 +9,8 @@
  */
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 
-export const BOT_TABS = ['activity', 'chat', 'profile', 'environment', 'collaborate', 'account', 'logs']
-const LEGACY_TABS = { identity: 'account', directory: 'profile', access: 'collaborate', chats: 'collaborate', sessions: 'activity' }
+export const BOT_TABS = ['workspace', 'profile', 'environment', 'collaborate', 'account', 'logs']
+const LEGACY_TABS = { identity: 'account', directory: 'profile', access: 'collaborate', chats: 'collaborate', chat: 'workspace', activity: 'workspace', sessions: 'workspace' }
 
 export function parseHash(hash = location.hash) {
   const raw = hash.replace(/^#/, '') || '/'
@@ -37,10 +37,10 @@ export function parseHash(hash = location.hash) {
     case 'm': {
       if (!seg[1]) return r('wall')
       const id = seg[1]
-      if (seg[2] === 'sessions' && seg[3]) return r('member', { id, tab: 'activity', session: seg[3] })
-      const tab = seg[2] || 'activity'
+      if (seg[2] === 'sessions' && seg[3]) return r('member', { id, tab: 'workspace', session: seg[3] })
+      const tab = seg[2] || 'workspace'
       if (LEGACY_TABS[tab]) return { ...r('member', { id, tab: LEGACY_TABS[tab] }), redirect: `/m/${encodeURIComponent(id)}/${LEGACY_TABS[tab]}` }
-      return r('member', { id, tab: BOT_TABS.includes(tab) ? tab : 'activity' })
+      return r('member', { id, tab: BOT_TABS.includes(tab) ? tab : 'workspace' })
     }
     default:
       return r('wall')

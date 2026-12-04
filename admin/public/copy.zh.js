@@ -110,7 +110,7 @@ const zh = {
     restartNow: '立即重启',
     stopped: 'Bot 已停止',
     startNow: '启动 Bot',
-    tabs: { activity: '活动', chat: '对话', profile: '档案', environment: '环境', collaborate: '协作', account: '账号', logs: '日志' },
+    tabs: { workspace: '工作台', profile: '档案', environment: '环境', collaborate: '协作', account: '账号', logs: '日志' },
     fix: {
       login: '去登录',
       account: '检查账号',
@@ -121,6 +121,10 @@ const zh = {
     },
     unmappedTip: '这个 Bot 还没有选择本地智能体。选择一个后才能启动',
     envInUse: '删除后不能再被引用',
+  },
+  workspace: {
+    viewAll: '查看全部活动',
+    back: '返回工作台',
   },
   activity: {
     running: '正在运行',

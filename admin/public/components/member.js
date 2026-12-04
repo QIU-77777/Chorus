@@ -1,5 +1,5 @@
 /**
- * Bot 页外壳：头部（头像、名称、职责、状态、本地智能体·模型·思考强度、启停与更多操作）+ 七个标签页。
+ * Bot 页外壳：头部（头像、名称、职责、状态、本地智能体·模型·思考强度、启停与更多操作）+ 六个标签页。
  * 标签页内容在 bot-*.js；这里只管头部、重启提示与切换。
  */
 import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
@@ -16,16 +16,15 @@ import { useStore } from '../core/hooks.js'
 import { copyText } from '../core/util.js'
 import { harnessLine, thoughtName, subscribeActivity } from '../core/activity.js'
 import { openAgentLogin } from './agents.js'
-import { ActivityPanel } from './bot-activity.js'
-import { BotChat } from './bot-chat.js'
+import { WorkspacePanel } from './bot-workspace.js'
 import { ProfilePanel } from './bot-profile.js'
 import { EnvironmentPanel } from './bot-environment.js'
 import { CollaboratePanel } from './bot-collaborate.js'
 import { AccountPanel } from './bot-account.js'
 import { LogsPanel } from './bot-logs.js'
 
-const TABS = ['activity', 'chat', 'profile', 'environment', 'collaborate', 'account', 'logs']
-const PANELS = { activity: ActivityPanel, chat: BotChat, profile: ProfilePanel, environment: EnvironmentPanel, collaborate: CollaboratePanel, account: AccountPanel, logs: LogsPanel }
+const TABS = ['workspace', 'profile', 'environment', 'collaborate', 'account', 'logs']
+const PANELS = { workspace: WorkspacePanel, profile: ProfilePanel, environment: EnvironmentPanel, collaborate: CollaboratePanel, account: AccountPanel, logs: LogsPanel }
 
 /** 头部会显示的全部字段 */
 const headSig = (id) => {
@@ -37,7 +36,7 @@ const headSig = (id) => {
 
 export function MemberPage({ route }) {
   const id = route.params.id
-  const tab = TABS.includes(route.params.tab) ? route.params.tab : 'activity'
+  const tab = TABS.includes(route.params.tab) ? route.params.tab : 'workspace'
   useStore(() => headSig(id))
   const [loaded, setLoaded] = useState(false)
   const [missing, setMissing] = useState(false)

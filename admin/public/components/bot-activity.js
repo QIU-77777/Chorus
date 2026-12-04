@@ -10,6 +10,7 @@ import { onEvent } from '../core/events.js'
 import { getMember } from '../core/store.js'
 import { botStatus, runCounts } from '../core/status.js'
 import { StateBlock, ErrorBlock, StatusPill, OutcomeTag } from '../ui/blocks.js'
+import { IconBack } from '../ui/icons.js'
 import { toast } from '../ui/toast.js'
 import { botHref, runHref, sessionHref, navigate } from '../core/router.js'
 import { relTime, clockTime, shortDuration, kTokens, chatAppLink } from '../core/util.js'
@@ -79,7 +80,7 @@ function useSessions(memberId) {
   return state
 }
 
-export function ActivityPanel({ memberId, agent }) {
+export function ActivityPanel({ memberId, agent, compact = false, onExpand }) {
   useStore(() =>
     JSON.stringify([
       getMember(memberId)?.status?.state,
@@ -104,6 +105,8 @@ export function ActivityPanel({ memberId, agent }) {
   const tokens24 = today.reduce((n, r) => n + (r.tokens ? (r.tokens.input || 0) + (r.tokens.output || 0) + (r.tokens.cacheRead || 0) : 0), 0)
   const s = botStatus(m, m?.status, agent)
   const done = runs.runs.filter((r) => r.outcome)
+  const visibleSessions = compact ? (sessions.sessions || []).slice(0, 3) : sessions.sessions
+  const visibleRuns = compact ? done.slice(0, 5) : done
 
   return html`<div class="stack">
     <div class="status-bar" data-testid="activity-status">
@@ -135,9 +138,9 @@ export function ActivityPanel({ memberId, agent }) {
           ? html`<${ErrorBlock} error=${sessions.error} />`
           : sessions.sessions == null
             ? html`<${StateBlock} kind="loading" />`
-            : sessions.sessions.length
+            : visibleSessions.length
               ? html`<div class="list" data-testid="session-list">
-                  ${sessions.sessions.map(
+                  ${visibleSessions.map(
                     (x) => html`<a class="list-item list-link" key=${x.key} href=${sessionHref(memberId, x.key)}>
                       <div class="grow">
                         <div class="ellipsis">${x.title || x.chatName || t.sessions.untitled}</div>
@@ -156,8 +159,8 @@ export function ActivityPanel({ memberId, agent }) {
     <section class="card">
       <div class="section">
         <h2>${t.activity.recent}</h2>
-        ${done.length
-          ? html`<table class="runs" data-testid="run-list">
+        ${visibleRuns.length
+          ? html`<table class=${`runs${compact ? ' runs-compact' : ''}`} data-testid="run-list">
               <thead>
                 <tr>
                   <th>${t.run.cols.time}</th>
@@ -170,7 +173,7 @@ export function ActivityPanel({ memberId, agent }) {
                 </tr>
               </thead>
               <tbody>
-                ${done.map(
+                ${visibleRuns.map(
                   (r) => html`<tr key=${r.runId} class="run-row" data-run-id=${r.runId} onClick=${() => navigate(runHref(memberId, r.runId).replace(/^#/, ''))}>
                     <td class="mono">${startClock(r.startedAt)}</td>
                     <td class="ellipsis">${triggerText(r)}</td>
@@ -184,9 +187,11 @@ export function ActivityPanel({ memberId, agent }) {
               </tbody>
             </table>`
           : html`<div class="muted">${t.activity.emptyRuns}</div>`}
-        ${runs.next
-          ? html`<div><button class="btn btn-sm" onClick=${() => runs.reload(runs.next)} disabled=${runs.loading}>${t.activity.more}</button></div>`
-          : null}
+        ${compact && onExpand
+          ? html`<div><button class="btn btn-sm" data-testid="workspace-expand" onClick=${onExpand}>${t.workspace.viewAll}</button></div>`
+          : runs.next
+            ? html`<div><button class="btn btn-sm" onClick=${() => runs.reload(runs.next)} disabled=${runs.loading}>${t.activity.more}</button></div>`
+            : null}
       </div>
     </section>
   </div>`
@@ -259,7 +264,7 @@ export function SessionPage({ route }) {
   const link = session?.chatId ? chatAppLink(session.chatId, m?.feishu?.domain) : null
 
   return html`<div class="page">
-    <p style="margin-bottom:12px"><a href=${botHref(memberId, 'activity')}>← ${t.sessions.back}</a></p>
+    <p style="margin-bottom:12px"><a class="back-link" href=${botHref(memberId, 'activity')}><${IconBack} /> ${t.sessions.back}</a></p>
     ${missing
       ? html`<${StateBlock} kind="empty" title=${t.sessions.notFound} />`
       : html`<div class="card">

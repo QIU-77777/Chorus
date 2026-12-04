@@ -9,6 +9,7 @@ import { api } from '../core/api.js'
 import { onEvent } from '../core/events.js'
 import { loadMembers, getMember, getAgent } from '../core/store.js'
 import { StateBlock, ErrorBlock, OutcomeTag } from '../ui/blocks.js'
+import { IconBack } from '../ui/icons.js'
 import { toast } from '../ui/toast.js'
 import { botHref } from '../core/router.js'
 import { clockSeconds, kTokens } from '../core/util.js'
@@ -93,17 +94,17 @@ export function RunPage({ route }) {
   const m = getMember(memberId)
   const agent = getAgent(m?.agent?.registryId)
   const session = sessions.find((x) => x.key === data?.run?.sessionKey) || null
-  const back = m ? botHref(m.id, 'activity') : '#/'
+  const back = m ? botHref(m.id, 'workspace') : '#/'
 
   if (error && !data) {
     return html`<div class="page">
-      <p style="margin-bottom:12px"><a href=${back}>← ${t.run.back}</a></p>
+      <p style="margin-bottom:12px"><a class="back-link" href=${back}><${IconBack} /> ${t.run.back}</a></p>
       <${StateBlock} kind="empty" title=${error.message || t.run.notFound} />
     </div>`
   }
   if (!data) {
     return html`<div class="page">
-      <p style="margin-bottom:12px"><a href=${back}>← ${t.run.back}</a></p>
+      <p style="margin-bottom:12px"><a class="back-link" href=${back}><${IconBack} /> ${t.run.back}</a></p>
       <${StateBlock} kind="loading" />
     </div>`
   }
@@ -149,7 +150,7 @@ export function RunPage({ route }) {
   }
 
   return html`<div class="page">
-    <p style="margin-bottom:12px"><a href=${back} data-testid="run-back">← ${m ? m.name : t.run.back}</a></p>
+    <p style="margin-bottom:12px"><a class="back-link" href=${back} data-testid="run-back"><${IconBack} /> ${m ? m.name : t.run.back}</a></p>
     <div class="run-head">
       <div class="row" style="gap:12px">
         <h1 class="grow ellipsis">${title}</h1>
