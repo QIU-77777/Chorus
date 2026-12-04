@@ -62,7 +62,13 @@ test('日志尾部：返回最后 N 行；成员日志不存在返回空数组',
     assert.ok(r.json.lines.some((l) => l.includes('守护进程已启动')))
     const cwd = h.mkdir('w')
     const st = await h.api('POST', '/api/secrets/stage', { key: 's', value: 'v' })
-    const c = await h.api('POST', '/api/members', { name: 'logger', agent: { registryId: 'x', cwd }, feishu: { appId: 'a', appSecretRef: st.json.ref }, start: false })
+    const c = await h.api('POST', '/api/members', {
+      name: 'logger',
+      environment: { name: 'logger 的环境', dirs: [{ path: cwd }] },
+      profile: { agent: { registryId: 'x' } },
+      feishu: { appId: 'a', appSecretRef: st.json.ref },
+      start: false,
+    })
     assert.deepEqual((await h.api('GET', `/api/members/${c.json.id}/logs`)).json, { lines: [] })
   } finally { await h.close() }
 })

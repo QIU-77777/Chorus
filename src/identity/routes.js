@@ -3,6 +3,7 @@
  * 处理函数在模块工厂里按依赖构造（密钥、GitHub 客户端等随模块实例而定）。
  */
 import { ApiError, reply } from '../daemon/api-error.js'
+import { environmentView } from '../daemon/handlers-core.js'
 import { toApiError } from './github/service.js'
 
 /**
@@ -23,7 +24,11 @@ export function buildRoutes({ identity, envVars, appFlows, githubService, tokenC
     'POST /api/members/:id/env': async (req) => reply(201, await envVars.add(req.params.id, req.body)),
     'PUT /api/members/:id/env/:key': (req) => envVars.update(req.params.id, req.params.key, req.body),
     'DELETE /api/members/:id/env/:key': (req) => envVars.remove(req.params.id, req.params.key),
-    'GET /api/members/:id/identity': guard((req, ctx) => identity.describe(member(req, ctx))),
+    // 环境的共享变量：同一份密钥配一次，引用它的成员都拿得到
+    'POST /api/environments/:envId/env': (req, ctx) => envVars.addToEnvironment(req.params.envId, req.body).then((env) => reply(201, environmentView(ctx, env))),
+    'PUT /api/environments/:envId/env/:key': (req, ctx) => envVars.updateInEnvironment(req.params.envId, req.params.key, req.body).then((env) => environmentView(ctx, env)),
+    'DELETE /api/environments/:envId/env/:key': (req, ctx) => envVars.removeFromEnvironment(req.params.envId, req.params.key).then((env) => environmentView(ctx, env)),
+    'GET /api/members/:id/identity': guard((req, ctx) => identity.describe(ctx.members.runtime(req.params.id, { strict: false }))),
     'POST /api/github/app-flows': (req) => reply(202, appFlows.create(req.body)),
     'GET /github/manifest/:flowId': (req) => appFlows.manifestPage(req.params.flowId),
     'GET /github/callback': (req) => appFlows.callback(req.query),

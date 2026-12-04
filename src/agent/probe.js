@@ -8,16 +8,34 @@
 import { mkdirSync } from 'node:fs'
 import { AcpProcess, isAuthRequired } from './acp-process.js'
 
-/** 从 session/new 的 configOptions 里取模型清单（category=model 的 select；兼容分组） */
-export function modelsFromConfig(configOptions) {
-  const opt = (configOptions || []).find((o) => o?.category === 'model' && o.type === 'select')
-  if (!opt) return { configId: null, models: [], current: null }
-  const flat = []
-  for (const o of opt.options || []) {
-    if (Array.isArray(o.options)) for (const x of o.options) flat.push(x)
-    else flat.push(o)
+/**
+ * 从 session/new（或 session/load）的 configOptions 里取出可调的会话配置项。
+ * 模型是 category=model 的 select，思考强度是 category=thought_level 的 select（智能体不上报时为 null）。
+ * @returns {{model:{configId:string|null, options:{id:string,name:string}[], current:string|null},
+ *   thoughtLevel:{configId:string|null, options:{id:string,name:string}[], current:string|null}|null}}
+ */
+export function optionsFromConfig(configOptions) {
+  const pick = (category) => {
+    const opt = (configOptions || []).find((o) => o?.category === category && o.type === 'select')
+    if (!opt) return null
+    // 选项可能是分组（options 里再套 options），摊平后界面只列一层
+    const flat = []
+    for (const o of opt.options || []) {
+      if (Array.isArray(o.options)) for (const x of o.options) flat.push(x)
+      else flat.push(o)
+    }
+    return { configId: opt.id, options: flat.map((x) => ({ id: String(x.value), name: String(x.name || x.value) })), current: opt.currentValue ?? null }
   }
-  return { configId: opt.id, models: flat.map((x) => ({ id: String(x.value), name: String(x.name || x.value) })), current: opt.currentValue ?? null }
+  return {
+    model: pick('model') || { configId: null, options: [], current: null },
+    thoughtLevel: pick('thought_level'),
+  }
+}
+
+/** 模型清单的旧形状（{configId, models, current}）：目录缓存与测试仍按它读 */
+export function modelsFromConfig(configOptions) {
+  const m = optionsFromConfig(configOptions).model
+  return { configId: m.configId, models: m.options, current: m.current }
 }
 
 const noopHandlers = {
@@ -30,7 +48,7 @@ const noopHandlers = {
  * @param {{launch:{command:string,args:string[],env?:Record<string,string>}, env:Record<string,string>, probeCwd:string,
  *   platform?:any, logger?:any, timeoutMs?:number, keepAlive?:boolean}} o
  * @returns {Promise<{ok:boolean, authMethods:any[], version:string|null, loggedIn:boolean|null, models:{id:string,name:string}[],
- *   defaultModel:string|null, capabilities:object, error:string|null, errorCode:string|null, proc?:AcpProcess}>}
+ *   defaultModel:string|null, thoughtLevel:object|null, capabilities:object, error:string|null, errorCode:string|null, proc?:AcpProcess}>}
  */
 export async function probeLaunch({ launch, env, probeCwd, platform, logger, timeoutMs = 25_000, keepAlive = false }) {
   mkdirSync(probeCwd, { recursive: true })
@@ -43,7 +61,7 @@ export async function probeLaunch({ launch, env, probeCwd, platform, logger, tim
     logger,
     platform,
   })
-  const result = { ok: false, authMethods: [], version: null, loggedIn: null, models: [], defaultModel: null, capabilities: {}, error: null, errorCode: null }
+  const result = { ok: false, authMethods: [], version: null, loggedIn: null, models: [], defaultModel: null, thoughtLevel: null, capabilities: {}, error: null, errorCode: null }
   try {
     await proc.start({ timeoutMs })
     result.ok = true
@@ -75,12 +93,12 @@ export async function checkLogin(proc, probeCwd, timeoutMs = 25_000) {
         timer = setTimeout(() => reject(Object.assign(new Error('创建会话超时'), { code: 'session_timeout' })), timeoutMs)
       }),
     ])
-    const m = modelsFromConfig(res.configOptions)
+    const opts = optionsFromConfig(res.configOptions)
     await proc.dropSession(res.sessionId)
-    return { loggedIn: true, models: m.models, defaultModel: m.current }
+    return { loggedIn: true, models: opts.model.options, defaultModel: opts.model.current, thoughtLevel: opts.thoughtLevel }
   } catch (err) {
-    if (isAuthRequired(err)) return { loggedIn: false, models: [], defaultModel: null }
-    return { loggedIn: null, models: [], defaultModel: null, error: err.message, errorCode: err.code || null }
+    if (isAuthRequired(err)) return { loggedIn: false, models: [], defaultModel: null, thoughtLevel: null }
+    return { loggedIn: null, models: [], defaultModel: null, thoughtLevel: null, error: err.message, errorCode: err.code || null }
   } finally {
     clearTimeout(timer)
   }

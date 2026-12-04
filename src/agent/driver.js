@@ -16,6 +16,7 @@
  *
  * @typedef {object} AgentEvent  driver.events 上的事件（EventEmitter 'event'）
  * @property {'turn_started'|'session'|'model'|'text'|'thought'|'tool_call'|'tool_update'|'plan'|'usage'|'done'|'error'|'permission_request'} type
+ *   model 每回合一条：{model, thoughtLevel} 是这一回合实际生效的取值
  * @property {string} sessionId  桥接会话 id（prompt 的 sessionKey）
  * @property {object} data
  *
@@ -25,14 +26,14 @@
  * @property {string} [cwd]
  * @property {boolean} [resume]  true 且给了 acpSessionId 时先尝试接回原会话
  * @property {string|null} [acpSessionId]
- * @property {string|null} [model]  member.agent.model；会话建立后经 session/set_config_option 设置
  * @property {'queue'|'cancel'} [onBusy]  该会话上一回合未结束时：排队（默认）或取消后重发
  *
  * @typedef {object} AgentDriver
  * @property {import('node:events').EventEmitter} events  事件名固定 'event'，载荷 AgentEvent；另有 'exit'、'auth_required'
  * @property {() => Promise<AgentProbeResult>} probe
  * @property {(opts?:{methodId?:string, signal?:AbortSignal, onInteraction?:(i:{url?:string, code?:string, command?:string, message?:string})=>void}) => Promise<{loggedIn:boolean}>} login
- * @property {(member:import('../daemon/member-schema.js').Member, opts:{env:Record<string,string>, redactions?:string[]}) => Promise<void>} start
+ * @property {(member:import('../daemon/member-schema.js').Member, opts:{env:Record<string,string>, redactions?:string[], vars?:Record<string,string>}) => Promise<void>} start
+ *   vars：MCP 条目里 {{env.KEY}} 可以引用的变量（成员专属与环境共享），缺省为空
  * @property {() => Promise<void>} stop
  * @property {(req:PromptRequest) => Promise<{stopReason:string, acpSessionId:string, resumed:boolean}>} prompt
  * @property {(sessionKey:string) => Promise<boolean>} cancel
@@ -41,7 +42,7 @@
 import { EventEmitter } from 'node:events'
 import { ApiError } from '../daemon/api-error.js'
 import { AcpProcess, isAuthRequired } from './acp-process.js'
-import { modelsFromConfig, probeLaunch } from './probe.js'
+import { optionsFromConfig, probeLaunch } from './probe.js'
 import { runLogin } from './login.js'
 
 /** 取消后智能体迟迟不回应时，等多久强制结束进程 */
@@ -49,6 +50,33 @@ const CANCEL_GRACE_MS = 15_000
 
 /** 值看起来像密钥的环境变量：日志里抹掉 */
 const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PRIVATE|API_?KEY|CREDENTIAL)/i
+
+/** 档案里的 MCP 值可以写 {{env.KEY}}，运行时从这里取变量值 */
+const ENV_TEMPLATE_RE = /\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g
+
+/**
+ * 把档案里的 MCP 服务器条目里的 {{env.KEY}} 换成变量值。
+ * 只认成员专属变量与所引用环境的共享变量（IdentityEnv.buildEnv 的 vars）：
+ * 飞书密钥、GitHub 令牌这些身份层变量不能被档案引用出去。
+ * 变量不存在时抛 mcp_env_missing：档案可以先存后补变量，启动时才失败。
+ * @param {object[]} servers
+ * @param {Record<string,string>} vars 可引用的变量
+ */
+export function resolveMcpServers(servers, vars = {}) {
+  const fill = (value, where) =>
+    String(value).replace(ENV_TEMPLATE_RE, (_m, key) => {
+      const v = vars[key]
+      if (v === undefined) throw new ApiError(409, 'mcp_env_missing', `MCP 服务器「${where}」引用的变量不存在：${key}`, { field: 'mcpServers', key })
+      return v
+    })
+  const pairs = (obj, where) => Object.entries(obj || {}).map(([name, value]) => ({ name, value: fill(value, where) }))
+  // 档案里用对象写请求头与环境变量（好读好改），ACP 要的是 [{name, value}] 数组；stdio 条目在 ACP 里不带 type
+  return (servers || []).map((s) => {
+    const where = s.name || '未命名'
+    if (s.type === 'http') return { type: 'http', name: s.name, url: fill(s.url, where), headers: pairs(s.headers, where) }
+    return { name: s.name, command: fill(s.command, where), args: (s.args || []).map((a) => fill(a, where)), env: pairs(s.env, where) }
+  })
+}
 
 export function buildRedactor(env = {}, extra = []) {
   const values = new Set(extra.filter((v) => typeof v === 'string' && v.length >= 6))
@@ -65,10 +93,11 @@ export function buildRedactor(env = {}, extra = []) {
  * @param {object} [o.platform]
  * @param {object} [o.logger]
  * @param {() => Record<string,string>} [o.baseEnv]  探测与登录用的环境（真实环境，用于读取用户已有的登录状态）
+ * @param {() => object|null} [o.getProfile]  每回合现取当前档案（模型、思考强度、启动参数、MCP 列表）；null 表示没有档案
  * @param {string} [o.clientVersion]
  * @returns {AgentDriver}
  */
-export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), clientVersion = '0' }) {
+export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0' }) {
   const log = logger || console
   const events = new EventEmitter()
   events.setMaxListeners(50)
@@ -79,6 +108,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   let stopping = false
   let member = null
   let env = null
+  /** {{env.KEY}} 能引用的变量：只有成员专属与环境共享的那部分 */
+  let mcpVars = {}
   let redact = (s) => s
   let permSeq = 0
   /** @type {Map<string, {acpId:string, cwd:string, loading:boolean, proc:AcpProcess}>} */
@@ -90,7 +121,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   /** 权限请求：id → {resolve, sessionKey} */
   const perms = new Map()
 
-  const emit = (type, sessionId, data = {}, turn = turns.get(sessionId)) => events.emit('event', { type, sessionId, data, ...(turn?.turnId ? { turnId: turn.turnId } : {}) })
+  const emit = (type, sessionId, data = {}, turn = turns.get(sessionId)) =>
+    events.emit('event', { type, sessionId, data, ...(turn?.turnId ? { turnId: turn.turnId } : {}), ...(turn?.runId ? { runId: turn.runId } : {}) })
 
   // ---------- 来自智能体的通知与请求 ----------
 
@@ -177,7 +209,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (!base) {
       throw new ApiError(409, 'agent_not_installed', '这个本地智能体没有安装，请先在「本地智能体」页面安装', { owner: 'T1' })
     }
-    const extra = member?.agent?.extraArgs || []
+    // 启动参数属于档案，改了要重启成员才生效（与 registryId 同一条规则）
+    const extra = getProfile()?.agent?.extraArgs ?? member?.agent?.extraArgs ?? []
     return { ...base, args: [...base.args, ...extra] }
   }
 
@@ -231,23 +264,63 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
 
   // ---------- 会话 ----------
 
-  async function ensureSession(p, { sessionKey, cwd, resume, acpSessionId, model }) {
+  /** MCP 列表来自当前档案：新建会话时现取，改了列表下一个新会话生效。{{env.KEY}} 换成可引用的变量值 */
+  function mcpServersNow() {
+    const list = getProfile()?.mcpServers ?? member?.mcpServers ?? []
+    return resolveMcpServers(list, mcpVars)
+  }
+
+  /**
+   * 把档案里的模型与思考强度同步到会话：与该会话上次已知值不同才调用 set_config_option。
+   * 失败只记日志，不中断本次任务——用一个默认模型的回合，好过一次跑不成的任务。
+   */
+  async function syncConfig(p, s, sessionKey) {
+    const opts = s.configOptions
+    if (!opts) return
+    const cats = optionsFromConfig(opts)
+    // 会话里上次已知的取值：建会话时取自智能体上报，之后每次设置成功就更新
+    if (!s.known) s.known = { model: cats.model.current, thoughtLevel: cats.thoughtLevel?.current ?? null }
+    const profile = getProfile()
+    const desired = {
+      model: profile?.agent?.model ?? member?.agent?.model ?? null,
+      thoughtLevel: profile?.agent?.thoughtLevel ?? member?.agent?.thoughtLevel ?? null,
+    }
+    const apply = async (field, o, label) => {
+      const want = desired[field]
+      if (!o?.configId || !want || s.known[field] === want) return
+      if (!o.options.some((x) => x.id === want)) {
+        log.warn?.(`${label} ${want} 不在智能体上报的取值里，沿用 ${s.known[field]}`)
+        return
+      }
+      try {
+        await p.setConfigOption({ sessionId: s.acpId, configId: o.configId, value: want })
+        s.known[field] = want
+      } catch (err) {
+        log.warn?.(`设置${label} ${want} 失败，沿用 ${s.known[field]}: ${err.message}`)
+      }
+    }
+    await apply('model', cats.model, '模型')
+    await apply('thoughtLevel', cats.thoughtLevel, '思考强度')
+    // 每回合报一次实际生效的值：运行记录写的是这里，不是档案里的期望值
+    if (s.known.model || s.known.thoughtLevel) emit('model', sessionKey, { model: s.known.model, thoughtLevel: s.known.thoughtLevel })
+  }
+
+  async function ensureSession(p, { sessionKey, cwd, resume, acpSessionId }) {
     const existing = live.get(sessionKey)
     if (existing && existing.proc === p) return { s: existing, resumed: true }
 
-    const mcpServers = []
+    const mcpServers = mcpServersNow()
     let s = null
     let resumed = false
-    let configOptions = null
     if (resume && acpSessionId) {
-      s = { acpId: acpSessionId, cwd, loading: true, proc: p }
+      s = { acpId: acpSessionId, cwd, loading: true, proc: p, configOptions: null }
       live.set(sessionKey, s)
       byAcp.set(acpSessionId, sessionKey)
       try {
         const r = await p.restoreSession({ sessionId: acpSessionId, cwd, mcpServers })
         if (r) {
           resumed = true
-          configOptions = r.response?.configOptions || null
+          s.configOptions = r.response?.configOptions || null
         }
       } catch (err) {
         if (isAuthRequired(err)) {
@@ -267,25 +340,18 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (!s) {
       const res = await p.newSession({ cwd, mcpServers })
       const startupInfo = res?._meta?.piAcp?.startupInfo
-      s = { acpId: res.sessionId, cwd, loading: false, proc: p, startupText: typeof startupInfo === 'string' && startupInfo ? startupInfo : null }
-      configOptions = res.configOptions || null
+      s = {
+        acpId: res.sessionId,
+        cwd,
+        loading: false,
+        proc: p,
+        startupText: typeof startupInfo === 'string' && startupInfo ? startupInfo : null,
+        configOptions: res.configOptions || null,
+      }
       live.set(sessionKey, s)
       byAcp.set(s.acpId, sessionKey)
     }
     emit('session', sessionKey, { acpSessionId: s.acpId, resumed })
-
-    // 成员指定了模型：经会话配置项设置。设置失败不拖垮整次任务，沿用智能体的默认模型
-    const m = modelsFromConfig(configOptions)
-    let current = m.current
-    if (model && m.configId && model !== current && m.models.some((x) => x.id === model)) {
-      try {
-        await p.setConfigOption({ sessionId: s.acpId, configId: m.configId, value: model })
-        current = model
-      } catch (err) {
-        log.warn?.(`设置模型 ${model} 失败，沿用默认: ${err.message}`)
-      }
-    }
-    if (current) emit('model', sessionKey, { model: current })
     return { s, resumed }
   }
 
@@ -296,7 +362,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     emit('turn_started', sessionKey, {})
     try {
       const p = await ensureProc()
-      const { s, resumed } = await ensureSession(p, { ...req, cwd: req.cwd || member?.agent?.cwd, model: req.model ?? member?.agent?.model })
+      const { s, resumed } = await ensureSession(p, { ...req, cwd: req.cwd || member?.agent?.cwd })
+      // 档案改了下一条消息生效：每回合都把模型与思考强度对齐到当前档案
+      await syncConfig(p, s, sessionKey)
       const res = await Promise.race([p.prompt({ sessionId: s.acpId, prompt: [{ type: 'text', text }] }), turn.aborted])
       cancelPermissions(sessionKey)
       const u = res.usage
@@ -353,6 +421,10 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       stopping = false
       member = m
       env = o.env
+      mcpVars = o.vars || {}
+      // 启动时就把 MCP 里的 {{env.KEY}} 解析一遍：缺变量要立刻以 mcp_env_missing 报出来，
+      // 而不是等第一条消息开了会话才失败
+      resolveMcpServers(getProfile()?.mcpServers ?? m?.mcpServers ?? [], mcpVars)
       redact = buildRedactor(o.env || {}, o.redactions || [])
       await ensureProc()
     },
@@ -382,6 +454,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       const turn = {
         cancelled: false,
         turnId: req.turnId,
+        runId: req.runId,
         ended: false,
         done: null,
         aborted: new Promise((_, reject) => {

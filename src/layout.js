@@ -6,6 +6,15 @@ import { join } from 'node:path'
 
 /** 成员 id：小写字母数字与连字符，首字符为字母数字，最长 32。下划线开头保留给内部作用域 */
 export const MEMBER_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
+/**
+ * 环境 id：同成员 id 的字符集，最长 27 个字符。
+ * 上限来自密钥作用域：环境变量存在 `env-<id>` 作用域里，而 SCOPE_RE 总量上限 32（见 src/platform/common.js），
+ * 27 + 4 刚好落在界限内。
+ */
+export const ENV_ID_RE = /^[a-z0-9][a-z0-9-]{0,26}$/
+/** 环境密钥的作用域前缀。环境 id 不得以它开头，否则作用域会叠成 env-env-x */
+export const ENV_SCOPE_PREFIX = 'env-'
+export const envScopeOf = (envId) => `${ENV_SCOPE_PREFIX}${envId}`
 /** 密钥名：成员内唯一，可含点号，如 feishu.appSecret */
 export const SECRET_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
@@ -14,7 +23,9 @@ export const SECRET_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
  */
 export function createLayout(home) {
   const members = join(home, 'members')
+  const environments = join(home, 'environments')
   const memberDir = (id) => join(members, id)
+  const environmentDir = (id) => join(environments, id)
   return {
     home,
     daemonJson: join(home, 'daemon.json'),
@@ -38,6 +49,10 @@ export function createLayout(home) {
     membersDir: members,
     memberDir,
     memberJson: (id) => join(memberDir(id), 'member.json'),
+    /** 迁移 v1→v2 前原样保留的旧成员文件，便于手工排查；v2 是唯一读取来源 */
+    memberV1Backup: (id) => join(memberDir(id), 'member.v1.json'),
+    /** 档案版本（当前内容 + 全部历史版本），见 src/daemon/profiles.js */
+    memberProfileJson: (id) => join(memberDir(id), 'profile.json'),
     memberHome: (id) => join(memberDir(id), 'home'),
     memberSessionsDir: (id) => join(memberDir(id), 'sessions'),
     memberStateJson: (id) => join(memberDir(id), 'state.json'),
@@ -52,5 +67,13 @@ export function createLayout(home) {
     memberGhDir: (id) => join(memberDir(id), 'home', '.config', 'gh'),
     /** gh 包装脚本目录（PATH 前置） */
     memberBinDir: (id) => join(memberDir(id), 'home', '.ocb-bin'),
+    /** 运行记录（规格 §9.4）：每次运行一行，按日期分成 <yyyy-mm-dd>.jsonl */
+    memberRunsDir: (id) => join(memberDir(id), 'runs'),
+    /** 用量汇总（永久保留）：明细删除之前把每一天并进这里 */
+    memberUsageJson: (id) => join(memberDir(id), 'usage.json'),
+    /** 环境：工作目录与共享变量，可被多个成员共用 */
+    environmentsDir: environments,
+    environmentDir,
+    environmentJson: (id) => join(environmentDir(id), 'environment.json'),
   }
 }

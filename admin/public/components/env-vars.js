@@ -1,7 +1,8 @@
 /**
- * 环境变量编辑器：API 密钥、基础 URL 与其他 CLI 设置。
- *  - 向导模式（无 memberId）：在本地维护列表，值通过 /api/secrets/stage 暂存，回调给向导。
- *  - 详情模式（有 memberId）：直接调用智体的环境变量接口。
+ * 环境变量编辑器：API 密钥、基础 URL 与其他设置。
+ *  - 向导模式（无 memberId、无 envId）：在本地维护列表，值通过 /api/secrets/stage 暂存，回调给向导。
+ *  - Bot 模式（memberId）：调用这个 Bot 专属变量的接口。
+ *  - 环境模式（envId）：调用环境的共享变量接口，改动影响所有引用它的 Bot。
  */
 import { useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
@@ -13,8 +14,8 @@ import { toast } from '../ui/toast.js'
 
 const KEY_RE = /^[A-Z_][A-Z0-9_]{0,63}$/
 
-export function EnvVars({ memberId, value, hideTitle = false, onChange, onChanged }) {
-  const remote = !!memberId
+export function EnvVars({ memberId, envId, value, hideTitle = false, title, hint, onChange, onChanged, restartText }) {
+  const remote = !!memberId || !!envId
   const [items, setItems] = useState(() => [...(value || [])])
   const [form, setForm] = useState(null)
   const [errors, setErrors] = useState({})
@@ -24,6 +25,12 @@ export function EnvVars({ memberId, value, hideTitle = false, onChange, onChange
   const emit = (list) => {
     setItems(list)
     onChange?.(list)
+  }
+
+  const reload = async () => {
+    if (memberId) return (await api.member(memberId)).env || []
+    if (envId) return (await api.environment(envId)).env || []
+    return items
   }
 
   const openForm = (item) => {
@@ -52,11 +59,13 @@ export function EnvVars({ memberId, value, hideTitle = false, onChange, onChange
     setBusy(true)
     try {
       if (remote) {
-        if (f.editing) await api.updateEnv(memberId, f.editing, { value: f.value })
-        else await api.addEnv(memberId, { key: f.key, value: f.value })
-        const m = await api.member(memberId)
-        setItems(m.env || [])
-        setNotice(t.env.restartNeeded)
+        if (memberId) {
+          if (f.editing) await api.updateEnv(memberId, f.editing, { value: f.value })
+          else await api.addEnv(memberId, { key: f.key, value: f.value })
+        } else if (f.editing) await api.updateEnvValue(envId, f.editing, { value: f.value })
+        else await api.addEnvValue(envId, { key: f.key, value: f.value })
+        setItems(await reload())
+        setNotice(restartText || t.env.restartNeeded)
         onChanged?.({ restartRequired: true })
       } else {
         const key = f.editing || f.key
@@ -76,14 +85,11 @@ export function EnvVars({ memberId, value, hideTitle = false, onChange, onChange
   const remove = async (key) => {
     if (!(await confirmDialog({ title: t.env.removeConfirm, text: key, okText: t.common.remove, danger: true }))) return
     try {
-      if (remote) {
-        await api.deleteEnv(memberId, key)
-        setNotice(t.env.restartNeeded)
-        onChanged?.({ restartRequired: true })
-      }
-      const next = items.filter((x) => x.key !== key)
-      if (remote) setItems(next)
-      else emit(next)
+      if (memberId) await api.deleteEnv(memberId, key)
+      else if (envId) await api.deleteEnvValue(envId, key)
+      setItems((cur) => cur.filter((x) => x.key !== key))
+      if (remote) setNotice(restartText || t.env.restartNeeded)
+      if (remote) onChanged?.({ restartRequired: true })
     } catch (err) {
       toast(err.message, 'error')
     }
@@ -91,7 +97,7 @@ export function EnvVars({ memberId, value, hideTitle = false, onChange, onChange
 
   return html`<div class="stack">
     <div class="row">
-      <h2 class="grow row" style="gap:8px">${hideTitle ? '' : t.env.title}<${Hint} text=${t.env.hint} /></h2>
+      <h2 class="grow row" style="gap:8px">${hideTitle ? '' : title || t.env.title}<${Hint} text=${hint || t.env.hint} /></h2>
       <button class="btn btn-sm" onClick=${() => openForm(null)} data-testid="env-add">${t.env.add}</button>
     </div>
     ${notice ? html`<div class="banner banner-warn">${notice}</div>` : null}
@@ -100,7 +106,7 @@ export function EnvVars({ memberId, value, hideTitle = false, onChange, onChange
           ${items.map(
             (x) => html`<div class="list-item" key=${x.key} data-testid="env-row">
               <div class="grow mono" style="font-weight:600">${x.key}</div>
-              <span class="tag">${t.env.saved}</span>
+              <span class="tag">${t.env.configured}</span>
               <button class="btn btn-sm" onClick=${() => openForm(x)}>${t.common.edit}</button>
               <button class="btn btn-sm btn-ghost" onClick=${() => remove(x.key)}>${t.common.remove}</button>
             </div>`,

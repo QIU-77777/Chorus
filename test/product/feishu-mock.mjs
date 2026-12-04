@@ -22,6 +22,8 @@ export async function startFeishuMock(over = {}) {
     chatBots: { oc_1: [{ bot_id: 'ou_bot_ops', bot_name: '值班助手' }], oc_2: [] },
     threadMessages: [],
     messageSenders: {},
+    // 群 Pin 列表：chat_id -> [{message_id, create_time}]，按接口口径从新到旧
+    pins: {},
     patchFailOnce: 0,
     failures: {},
     reactions: [],
@@ -136,6 +138,14 @@ export async function startFeishuMock(over = {}) {
     }
     if (url.pathname === '/open-apis/im/v1/messages' && req.method === 'GET') {
       return send({ code: 0, data: { items: state.threadMessages, has_more: false } })
+    }
+    if (url.pathname === '/open-apis/im/v1/pins' && req.method === 'GET') {
+      const failure = state.failures.pins?.shift()
+      if (failure) return send(failure.response || { code: 99991672, msg: 'no permission' }, failure.status || 200)
+      if (Number(url.searchParams.get('page_size') || 20) > 50) {
+        return send({ code: 99992402, msg: 'field validation failed: page_size must not exceed 50' })
+      }
+      return send({ code: 0, data: { items: state.pins[url.searchParams.get('chat_id')] || [], has_more: false } })
     }
     if (url.pathname === '/open-apis/im/v1/chats') return send({ code: 0, data: { items: state.chats, has_more: false } })
     if ((m = /^\/open-apis\/im\/v1\/chats\/([^/]+)\/members\/bots$/.exec(url.pathname))) {

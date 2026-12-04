@@ -106,10 +106,10 @@ async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, 
   const stage = async (key, value) => (await api('POST', '/api/secrets/stage', { key, value })).json.ref
   const body = {
     id, name,
-    agent: { registryId: 'fake-acp', cwd },
+    environment: { name: `${name} 的环境`, dirs: [{ path: cwd, primary: true }] },
+    profile: { agent: { registryId: 'fake-acp' }, permissions: { kinds: { edit: 'ask' } }, mcpServers: [] },
     feishu: { appId, appSecretRef: await stage('feishu.appSecret', secret), ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
     env: [],
-    permissions: { askKinds: ['edit'] },
     start: true,
   }
   for (const [key, value] of Object.entries(tools)) body.env.push({ key, valueRef: await stage(`env.${key}`, value) })

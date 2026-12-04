@@ -305,18 +305,63 @@ test('恢复：智能体声明 resume 时用 session/resume；会话找不到时
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('模型：成员指定的模型经 session/set_config_option 设置；不在清单里则沿用默认', async () => {
+test('模型与思考强度：每次 prompt 前与档案对齐，不同才 set_config_option；不在清单里则沿用当前值', async () => {
   const t = tempHome()
-  const s = setup(t)
+  let profile = { agent: { model: null, thoughtLevel: null }, mcpServers: [] }
+  const s = setup(t, {}, { getProfile: () => profile })
   try {
     await s.driver.start(s.member, { env: s.env })
-    await s.driver.prompt({ sessionKey: 'm1', text: 'model', cwd: t.dir, model: 'fake-large' })
-    await s.driver.prompt({ sessionKey: 'm2', text: 'model', cwd: t.dir, model: 'no-such' })
+    await s.driver.prompt({ sessionKey: 'm1', text: 'model', cwd: t.dir })
+    profile = { agent: { model: 'fake-large', thoughtLevel: 'high' }, mcpServers: [] }
+    await s.driver.prompt({ sessionKey: 'm1', text: 'model', cwd: t.dir })
+    await s.driver.prompt({ sessionKey: 'm1', text: 'thought', cwd: t.dir })
     const said = (k) => s.events.filter((e) => e.type === 'text' && e.sessionId === k).map((e) => e.data.delta).join('')
-    assert.equal(said('m1'), 'model=fake-large')
-    assert.equal(said('m2'), 'model=fake-small')
-    assert.equal(s.events.find((e) => e.type === 'model' && e.sessionId === 'm1').data.model, 'fake-large')
+    assert.equal(said('m1'), 'model=fake-smallmodel=fake-largethought=high', '同一会话里下一条消息就用上新档案')
+    const sets = s.calls().filter((c) => c.m === 'setConfigOption').map((c) => [c.configId, c.value])
+    assert.deepEqual(sets, [['model', 'fake-large'], ['thought_level', 'high']])
+    // 值没变就不再设置
+    await s.driver.prompt({ sessionKey: 'm1', text: 'model', cwd: t.dir })
+    assert.equal(s.calls().filter((c) => c.m === 'setConfigOption').length, 2)
+    // 清单里没有的值：只记日志，沿用当前值
+    profile = { agent: { model: 'no-such', thoughtLevel: 'ultra' }, mcpServers: [] }
+    await s.driver.prompt({ sessionKey: 'm2', text: 'model', cwd: t.dir })
+    assert.equal(s.events.filter((e) => e.type === 'text' && e.sessionId === 'm2').map((e) => e.data.delta).join(''), 'model=fake-small')
+    assert.deepEqual(s.events.filter((e) => e.type === 'model' && e.sessionId === 'm1').at(-1).data, { model: 'fake-large', thoughtLevel: 'high' }, '事件里是实际生效的值')
   } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('MCP：档案里的列表传给 session/new 与 session/resume，{{env.KEY}} 只换成成员与环境的变量；缺变量启动失败', async () => {
+  const t = tempHome()
+  const servers = [
+    { name: 'sentry', type: 'http', url: 'https://mcp.example/mcp', headers: { Authorization: 'Bearer {{env.SENTRY_TOKEN}}' } },
+    { name: 'gh', type: 'stdio', command: 'gh-mcp', args: ['--token', '{{env.SENTRY_TOKEN}}'], env: { GH_TOKEN: '{{env.SENTRY_TOKEN}}' } },
+  ]
+  const s = setup(t, { FAKE_RESUME: '1', SENTRY_TOKEN: 'from-daemon-env' }, { getProfile: () => ({ agent: {}, mcpServers: servers }) })
+  const vars = { SENTRY_TOKEN: 'tok-1' }
+  try {
+    await s.driver.start(s.member, { env: s.env, vars })
+    const first = await s.driver.prompt({ sessionKey: 'h', text: 'mcp', cwd: t.dir })
+    const created = s.calls().find((c) => c.m === 'newSession')
+    // 档案里的对象写法换成 ACP 的 [{name, value}]；stdio 条目在 ACP 里不带 type
+    assert.deepEqual(created.mcpServers[0], { type: 'http', name: 'sentry', url: 'https://mcp.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer tok-1' }] })
+    assert.deepEqual(created.mcpServers[1], { name: 'gh', command: 'gh-mcp', args: ['--token', 'tok-1'], env: [{ name: 'GH_TOKEN', value: 'tok-1' }] })
+    assert.ok(!JSON.stringify(created.mcpServers).includes('{{env.'), '交给智能体的是替换后的值')
+
+    // 重启后恢复会话也带上同一份列表
+    await s.driver.stop()
+    await s.driver.start(s.member, { env: s.env, vars })
+    await s.driver.prompt({ sessionKey: 'h', text: 'mcp', cwd: t.dir, resume: true, acpSessionId: first.acpSessionId })
+    assert.deepEqual(s.calls().find((c) => c.m === 'resumeSession').mcpServers, created.mcpServers)
+  } finally { await s.driver.stop(); t.cleanup() }
+
+  const t2 = tempHome()
+  const missing = setup(t2, {}, { getProfile: () => ({ agent: {}, mcpServers: [{ name: 'x', type: 'stdio', command: 'c', env: { TOKEN: '{{env.NOPE_TOKEN}}' } }] }) })
+  try {
+    await assert.rejects(missing.driver.start(missing.member, { env: missing.env, vars: {} }), (e) => e.code === 'mcp_env_missing' && /NOPE_TOKEN/.test(e.message))
+    // 身份层变量（子进程环境里有）不对档案开放
+    const leak = setup(t2, { FEISHU_APP_SECRET: 'x' }, { getProfile: () => ({ agent: {}, mcpServers: [{ name: 'x', type: 'stdio', command: 'c', args: ['{{env.FEISHU_APP_SECRET}}'] }] }) })
+    await assert.rejects(leak.driver.start(leak.member, { env: leak.env, vars: {} }), (e) => e.code === 'mcp_env_missing')
+  } finally { await missing.driver.stop(); t2.cleanup() }
 })
 
 for (const fakeEnv of [{}, { FAKE_HTTP_MCP: '1', FAKE_RESUME: '1' }]) {

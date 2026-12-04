@@ -59,5 +59,31 @@ export function listMessages({ layout, live }, id, key, { limit = 100, before = 
   const end = before === null || before === undefined || before === '' ? all.length : Math.min(all.length, Math.max(0, Number.parseInt(before, 10) || 0))
   const n = Math.min(Math.max(1, Number(limit) || 100), 500)
   const start = Math.max(0, end - n)
-  return { messages: all.slice(start, end), nextBefore: start > 0 ? String(start) : null }
+  // 运行时间线挂在助手消息上，只给运行详情用；会话历史的对外形状保持不变
+  return { messages: all.slice(start, end).map(({ events: _events, ...m }) => m), nextBefore: start > 0 ? String(start) : null }
+}
+
+/**
+ * 某次运行在会话历史里留下的事件时间线。运行还在跑时由调用方从内存取；
+ * 这里只读落盘的消息，旧运行没有 runId 就没有时间线，不补造（规格 §9.5）。
+ */
+export function runEvents({ layout, live }, id, sessionKey, runId) {
+  if (!sessionKey || !runId) return []
+  const idx = sessionsOf(layout, id, live)
+  const b = bindingsOf(layout, id, live).find((x) => x.key === sessionKey)
+  if (!b?.sessionId) return []
+  const out = []
+  for (const m of idx.messages(b.sessionId)) {
+    if (m.runId !== runId) continue
+    out.push(...(Array.isArray(m.events) && m.events.length ? m.events : [{ at: m.at, type: 'text', role: m.role, text: m.text }]))
+  }
+  return out
+}
+
+/** 某次运行的事件时间线：运行中从内存取，已结束读落盘消息 */
+export function eventsOfRun({ layout, live }, id, run) {
+  if (!run) return []
+  const liveEvents = live?.bridge?.liveRunEvents?.(run.runId)
+  if (liveEvents) return liveEvents
+  return runEvents({ layout, live }, id, run.sessionKey, run.runId)
 }

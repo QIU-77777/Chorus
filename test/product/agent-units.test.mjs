@@ -116,8 +116,8 @@ test('AcpBackend：权限决定映射到 ACP 选项；拒绝但无拒绝选项�
   const driver = { events: new EventEmitter(), answerPermission: (id, opt) => { answers.push([id, opt]); return true }, cancel: async () => true }
   const t = tempHome()
   try {
-    // 逐次确认：不自动应答，所有申请都变成卡片
-    const b = new AcpBackend({ driver, sessions: new SessionIndex(join(t.dir, 's')), defaultDirectory: '/tmp', registryId: 'x', label: 'X', getPermissions: () => ({ askKinds: ['execute'] }) })
+    // execute 要确认：不自动应答，这类申请都变成卡片
+    const b = new AcpBackend({ driver, sessions: new SessionIndex(join(t.dir, 's')), defaultDirectory: '/tmp', registryId: 'x', label: 'X', getPermissions: () => ({ kinds: { execute: 'ask' } }) })
     const ask = (id, kinds) => driver.events.emit('event', { type: 'permission_request', sessionId: 's', data: { id, kind: 'execute', options: kinds.map((k) => ({ optionId: `o-${k}`, kind: k })) } })
     b.subscribe(() => {}, () => {})
     ask('p1', ['allow_once', 'allow_always', 'reject_once'])
@@ -130,11 +130,11 @@ test('AcpBackend：权限决定映射到 ACP 选项；拒绝但无拒绝选项�
   } finally { t.cleanup() }
 })
 
-test('AcpBackend：other 确认缺失或扩展类别，未勾选类别仍自动允许一次', async () => {
+test('AcpBackend：other 确认覆盖缺失与扩展类别，其余类别仍自动允许一次', async () => {
   const t = tempHome()
   const answers = [], asked = []
   const driver = { events: new EventEmitter(), answerPermission: (id, option) => { answers.push([id, option]); return true } }
-  let permissions = { askKinds: ['other'] }
+  let permissions = { kinds: { other: 'ask' } }
   const backend = new AcpBackend({ driver, sessions: new SessionIndex(join(t.dir, 's')), defaultDirectory: '/tmp', registryId: 'x', label: 'X', getPermissions: () => permissions })
   const unsubscribe = backend.subscribe((event) => { if (event.type === 'session.permission.asked') asked.push(event.data.request.id) }, () => {})
   const request = (id, kind) => driver.events.emit('event', { type: 'permission_request', sessionId: 's', data: { id, kind, options: [{ kind: 'allow_once', optionId: 'once' }] } })
@@ -144,7 +144,7 @@ test('AcpBackend：other 确认缺失或扩展类别，未勾选类别仍自动�
     request('read', 'read')
     assert.deepEqual(asked, ['custom', 'missing'])
     assert.deepEqual(answers, [['read', 'once']])
-    permissions = { askKinds: [] }
+    permissions = { kinds: {} }
     request('default', 'custom_operation')
     assert.deepEqual(answers, [['read', 'once'], ['default', 'once']])
   } finally { unsubscribe(); t.cleanup() }

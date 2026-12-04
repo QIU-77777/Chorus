@@ -7,6 +7,7 @@ import { renderBlocks, builtinDoc } from './prompt-blocks.js'
 import { composeBody } from './prompt-layout.js'
 import { LoginSession } from './agent/login-session.js'
 import { TaskDelivery } from './task-delivery.js'
+import { triggerOf } from './runs.js'
 
 const MAX_PROMPT_CHARS = 20000
 
@@ -25,8 +26,11 @@ export class Bridge {
    * @param {object} opts.transport  WorkspaceTransport（契约 §6.3），协作空间的发送端：
    *   sendCard / patchCard / sendText / nameOf / cards。Bridge 只依赖它与 HubHandlers.onMessage 传进来的
    *   标准化消息（sender / mentionedMe / workspace / memberId / chatName…），不接触任何协作空间的私有概念
+   * @param {object} [opts.runs] 运行表（src/runs.js 的 RunStore）；不传时桥接只做运行时不落记录
+   * @param {(type:string, data:object) => void} [opts.emit] 推送 SSE 事件的出口
+   * @param {() => object|null} [opts.getMember] 现读成员，取档案版本与模型
    */
-  constructor({ oc, store, config, transport, capabilities = {}, logger = console }) {
+  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, emit = null, getMember = null }) {
     // oc 是历史变量名：现在是 ACP 后端（src/agent/backend.js），
     // 事件形状沿用 RunState 消费的 session.* 一族。
     this.oc = oc
@@ -38,13 +42,29 @@ export class Bridge {
     this.delivery = new TaskDelivery(store, transport, logger)
     this.delivery.live = (taskId) => [...this.runs.values()].some((r) => r.task?.taskId === taskId && r.state.status === 'running')
 
-    /** @type {Map<string, {state: RunState, cardId: string|null, chatId: string, timer: any, lastFlush: number, meta: object}>} */
+    /** 运行表：每次运行一行记录（规格 §9.4）。名字与下面的运行态表区分开，两个都在用 */
+    this.runLog = runs
+    this.emitEvent = emit || (() => {})
+    this.getMember = getMember || (() => null)
+    /**
+     * 待批准登记（规格 §10.5）：requestId → 记录。只在本进程内有效——
+     * 守护进程重启后挂起的授权申请随智能体进程一起消失，登记项自然清空，不落盘。
+     */
+    this.approvals = new Map()
+
+    /**
+     * 进程内的运行态表：桥接会话 id → 这一轮的 RunState。落盘的运行记录是上面的 runLog，
+     * 两者不是一回事：这里随进程消失，那里一次运行一行地留着。
+     * @type {Map<string, {state: RunState, cardId: string|null, chatId: string, timer: any, lastFlush: number, meta: object}>}
+     */
     this.runs = new Map()
     this.draining = new Set()
     this.admitting = new Map()
     /** @type {Map<string, {sessions: any[], expires: number}>} */
     this.sessionCache = new Map()
     this.seenMessages = new Map()
+    /** 会话键 -> 运行期间来的最后一条未 @ 接手消息：结束后合并跑一次（§10.7） */
+    this.pendingHandoff = new Map()
     this.serverInfo = null
     this.lastEnv = null
   }
@@ -197,6 +217,12 @@ export class Bridge {
   stop() {
     this.stopEvents?.()
     if (this.watchdog) clearInterval(this.watchdog)
+    // 挂起的授权申请随智能体进程一起消失，登记项在这里一并清掉
+    this.approvals.clear()
+    // 还没跑完的运行不会再有终态事件：现在就写成 interrupted，页面上不会一直挂着「运行中」
+    for (const run of this.runs.values()) {
+      if (run.runId && !run.endedLogged) this._endRunRecord(run, { outcome: 'interrupted', outcomeDetail: '成员停止时任务还没跑完' })
+    }
     for (const run of this.runs.values()) {
       if (run.timer) clearTimeout(run.timer)
     }
@@ -250,6 +276,7 @@ export class Bridge {
     }
 
     if (!run.state.apply(ev)) return
+    this._runProgress(run)
 
     const terminal = ['done', 'failed', 'aborted'].includes(run.state.status)
     if (terminal) {
@@ -271,14 +298,37 @@ export class Bridge {
     if (!sid) return
     const chat = this.store.chatsBySession(sid)[0]
     if (!chat) return
+    // 发卡片之前先登记待办：卡片发没发出去，管理页都要能看到有人在等一个批准
+    const requestId = req?.id || ev.data?.requestID || null
+    if (requestId) {
+      this.approvals.set(requestId, {
+        requestId,
+        sessionId: sid,
+        memberId: this.memberId(),
+        sessionKey: chat.key || chat.chatId,
+        chatId: chat.chatId,
+        chatName: chat.chatName || null,
+        threadRootId: chat.replyTo || null,
+        title: req?.action || null,
+        toolKind: req?.kind || null,
+        detail: [...(req?.resources || []), req?.message].filter(Boolean).join(' · ') || null,
+        at: Date.now(),
+        cardId: null,
+      })
+      this._notifyInbox()
+    }
     const card = this.cards.permissionCard({
-      request: { ...req, id: req?.id || ev.data?.requestID, sessionID: sid },
+      request: { ...req, id: requestId, sessionID: sid },
       sessionTitle: this.shortSessionTitle(sid),
       k: chat.key || chat.chatId,
       rt: chat.replyTo || '',
     })
     this.t
       .sendCard(chat.chatId, card, { replyTo: chat.replyTo || null })
+      .then((cardId) => {
+        const entry = requestId ? this.approvals.get(requestId) : null
+        if (entry) entry.cardId = cardId || null
+      })
       .catch((e) => this.log.error('推送权限卡片失败: ' + e.message))
   }
 
@@ -307,6 +357,8 @@ export class Bridge {
       if (run.deliveryPromise) return run.deliveryPromise
       run.state.endedAt ??= run.terminalAt || Date.now()
       this.delivery.finish(run.task, run.state)
+      // 留住交付记录：交付成功后 store 会把记录删掉，运行记录还要用它写交付结果
+      run.delivery = this.store.data?.deliveries?.[run.task.taskId] || null
       run.deliveryPromise = this.delivery.deliver(run.task).finally(() => this._finalizeRun(sid, run))
       return run.deliveryPromise
     }
@@ -354,6 +406,7 @@ export class Bridge {
   _finalizeRun(sid, run) {
     if (run.flushed) return
     run.flushed = true
+    this._endRunRecord(run)
     // 仅清除属于本任务的在途记录，不影响同会话后续任务。
     this.store.clearInflight?.(sid, run.task?.taskId)
     this.store.flush?.()
@@ -366,7 +419,69 @@ export class Bridge {
     const qk = run.meta?.key
     if (qk && (this.store.queueLength?.(qk) || 0) > 0) {
       this.scheduleDrainIfIdle(qk)
+    } else if (qk) {
+      // 队列空了再看有没有合并进来的未 @ 消息：有人 @ 的消息优先，先跑排队的那几条
+      this.runPendingHandoff(qk)
     }
+  }
+
+  /**
+   * Bot 之间的接力上限（§10.3）。chainCount 是协作空间算好的「本话题里从最后一条
+   * 用户消息之后连续由 Bot 发起的条数」：达到上限就不受理这一轮。
+   *
+   * 说明只发一次：计数恰好等于上限说明这是刚撞上的那一轮，之后每一轮都再发一条
+   * 说明只会把群里刷得更乱。人回一句，计数从零开始。
+   */
+  chainStopped(msg, ctx) {
+    const limit = Number(this.cfg.botChainLimit) || 5
+    const n = Number(msg.chainCount) || 0
+    if (n < limit) return false
+    if (n === limit) {
+      this.t
+        .sendText(ctx.chatId, '已达到连续协作上限，已暂停。请有人回复后再继续，或在管理页调整上限。', { replyTo: ctx.replyTo })
+        .catch((err) => this.log.warn?.(`接力上限说明发送失败: ${err.message}`))
+    }
+    this.log.warn(`连续 ${n} 次由 Bot 触发，达到上限 ${limit}，不受理本轮 msg=${msg.messageId}`)
+    this.recordChainStopped(msg, ctx, n, limit)
+    return true
+  }
+
+  /**
+   * 被接力上限拦下的那一次留一条运行记录：它没有生命周期，只有一行（§10.3）。
+   * 运行表还没接上时静默跳过。
+   */
+  recordChainStopped(msg, ctx, n, limit) {
+    const store = this.runLog || this.runs
+    if (typeof store?.append !== 'function') return
+    const sender = msg.sender || {}
+    try {
+      store.append({
+        memberId: this.t.taskIdentity?.()?.memberId || null,
+        sessionKey: ctx.key,
+        chatId: ctx.chatId,
+        threadRootId: ctx.replyTo || null,
+        trigger: { type: 'bot', name: this.senderLabel(sender), appId: sender.id || '' },
+        outcome: 'chain_stopped',
+        outcomeDetail: `同一话题连续 ${n} 次由 Bot 触发，达到上限 ${limit}`,
+      })
+    } catch (err) {
+      this.log.warn?.(`接力上限的运行记录写入失败: ${err.message}`)
+    }
+  }
+
+  /**
+   * 补跑合并进来的未 @ 消息：正文是最后一条，前面几条已经在它的「话题近况」里。
+   * 会话还在跑或队列里还有人 @ 的消息时不抢跑，等它们收尾。
+   */
+  runPendingHandoff(key) {
+    const msg = this.pendingHandoff.get(key)
+    if (!msg) return
+    const binding = this.store.get(key)
+    const active = binding?.sessionId && this.runs.get(binding.sessionId)
+    if (active?.state?.status === 'running' || (active?.task && !active.flushed)) return
+    if ((this.store.queueLength?.(key) || 0) > 0) return
+    this.pendingHandoff.delete(key)
+    this.runPrompt(msg, this.ctxOf(msg)).catch((err) => this.log.warn?.(`未 @ 接手补跑失败: ${err.message}`))
   }
 
   /**
@@ -536,6 +651,9 @@ export class Bridge {
   }
 
   async _runPrompt(msg, ctx) {
+    // 接力上限挡在受理之前：Bot 之间互相 @ 没有次数上限，两个 Bot 礼貌互谢就能把额度烧完
+    if (msg.isBot && this.chainStopped(msg, ctx)) return
+
     let binding = this.store.get(ctx.key)
     const directory = binding?.directory || this.cfg.agent.defaultDirectory
 
@@ -548,6 +666,13 @@ export class Bridge {
       // 不用用户点任何按钮。ACP 不支持往正在跑的回合里注入消息，所以改主意
       // 有两个选择：取消（摘掉）、中止并改发（取消当前回合，这条接着发）。
       // 回一张卡片告诉用户排在第几位。队列在任务收尾后自动排空
+      // 未 @ 接手的轮次不排队：同一条话题里十几条连发只补跑一次，正文是最后一条，
+      // 前面几条本来就在话题近况里。排进队列会一条一张卡片、一条一次运行
+      if (msg.handoff) {
+        this.pendingHandoff.set(ctx.key, msg)
+        this.log.info(`未 @ 接手：这条话题正在运行，合并进本轮之后的补跑 msg=${msg.messageId}`)
+        return null
+      }
       let qid, position
       await this.delivery.accept(msg, ctx, 'queued', (task) => {
         const item = {
@@ -616,6 +741,18 @@ export class Bridge {
       try {
         session = await this.createAndBind(ctx, directory)
       } catch (err) {
+        // 会话没建起来也是一次运行：失败原因要在运行记录里查得到
+        this.runLog?.append({
+          memberId: this.memberId(),
+          sessionKey: ctx.key,
+          chatId: ctx.chatId,
+          chatName: msg.chatName || null,
+          threadRootId: ctx.replyTo || null,
+          trigger: triggerOf(msg, this.senderLabel(msg.sender)),
+          outcome: 'failed',
+          outcomeDetail: '会话创建失败',
+          error: err.message,
+        })
         this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
@@ -661,6 +798,8 @@ export class Bridge {
     }
     const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta }
     this.runs.set(session.id, run)
+    // 运行记录先写一行再发回合：进程中途被杀时这一行没有终态，下次启动补成 interrupted
+    this._startRunRecord(run, { msg, ctx, sessionId: session.id, chatName: msg.chatName || binding?.chatName || null })
     task.sessionId = session.id
     task.startedAt = state.startedAt
     // meta 保留为交付记录的审计字段，finish() 不再消费
@@ -673,7 +812,12 @@ export class Bridge {
     this.store.flush?.()
 
     try {
-      await this.oc.prompt(session.id, body, { userText: promptText, senderName: this.senderLabel(msg.sender) || null, turnId: task.taskId })
+      await this.oc.prompt(session.id, body, {
+        userText: promptText,
+        senderName: this.senderLabel(msg.sender) || null,
+        turnId: task.taskId,
+        runId: run.runId || null,
+      })
       // 发出去之后才记哈希：没送到的回合（进程挂了、接口报错）下一轮要重发
       if (marks) this.store.setPromptMarks(session.id, marks)
     } catch (err) {
@@ -682,6 +826,166 @@ export class Bridge {
       state.error = { message: err.message }
       this.flushRun(session.id)
     }
+  }
+
+  // ---------- 运行记录与待批准登记 ----------
+
+  /** 协作空间里的成员 id；拿不到时记 null，运行记录照样能用 */
+  memberId() {
+    return this.t.taskIdentity?.()?.memberId || null
+  }
+
+  /** 开一次运行：先落一行记录，再推 run.started */
+  _startRunRecord(run, { msg, ctx, sessionId, chatName }) {
+    if (!this.runLog) return
+    const member = this.getMember?.() || {}
+    const runId = this.runLog.start({
+      memberId: this.memberId(),
+      sessionId,
+      sessionKey: ctx.key,
+      chatId: ctx.chatId,
+      chatName: chatName || null,
+      threadRootId: ctx.replyTo || null,
+      trigger: triggerOf(msg, this.senderLabel(msg.sender)),
+      profileVersion: member.profileVersion ?? null,
+      model: member.agent?.model ?? null,
+      thoughtLevel: member.agent?.thoughtLevel ?? null,
+    })
+    run.runId = runId
+    this.emitEvent('run.started', { id: this.memberId(), run: this.runLog.summary(runId) })
+  }
+
+  /**
+   * 进度写进运行记录并推 run.updated。同一次运行每秒最多一条：
+   * 文本增量每秒来好几次，照抄会把 SSE 和日期文件都刷成流水账。
+   */
+  _runProgress(run) {
+    if (!run?.runId || !this.runLog) return
+    const now = Date.now()
+    if (now - (run.progressAt || 0) < 1000) return
+    run.progressAt = now
+    const rec = this.runLog.update(run.runId, this._runPatch(run))
+    if (rec) this.emitEvent('run.updated', { id: this.memberId(), run: this.runLog.summary(run.runId) })
+  }
+
+  /** 运行记录里的进度字段：步数、token（只留用量需要的三项）、实际使用的模型 */
+  _runPatch(run) {
+    const st = run.state
+    return {
+      steps: st.steps,
+      tokens: st.tokens ? { input: st.tokens.input || 0, output: st.tokens.output || 0, cacheRead: st.tokens.cacheRead || 0 } : undefined,
+      model: run.meta?.model || undefined,
+    }
+  }
+
+  /**
+   * 终态写进运行记录并推 run.ended。交付结果取自这次任务的交付记录：
+   * 最终答复是 [PASS] 时交付不给任何文本片段，所以「没有片段」就是静默通过，
+   * 这里直接用这个既有信号，不再重复判断正文内容。
+   */
+  _endRunRecord(run, forced = null) {
+    if (!run?.runId || run.endedLogged) return
+    run.endedLogged = true
+    if (forced) {
+      this.runLog.update(run.runId, this._runPatch(run))
+      this.runLog.end(run.runId, forced)
+      this.emitEvent('run.ended', { id: this.memberId(), run: this.runLog.summary(run.runId) })
+      return
+    }
+    const st = run.state
+    const record = run.delivery || null
+    const pieces = record?.pieces || []
+    const uncertain = pieces.some((p) => p.unknown === true && !p.messageId)
+    const blocked = pieces.some((p) => p.blocked && !p.messageId)
+    let outcome
+    if (st.status === 'aborted') outcome = 'cancelled'
+    else if (st.status === 'failed') outcome = 'failed'
+    else if (!run.task) outcome = 'delivered'
+    else if (!pieces.length) outcome = 'pass'
+    else if (uncertain) outcome = 'uncertain'
+    else if (blocked) outcome = 'failed'
+    else outcome = 'delivered'
+    const outcomeDetail =
+      outcome === 'uncertain' ? '有片段送达结果不明' : outcome === 'failed' && blocked && st.status !== 'failed' ? '答复没能送达' : null
+    const confirmedAt = pieces.length && pieces.every((p) => p.messageId) ? new Date(st.endedAt || Date.now()).toISOString() : null
+    // 终态这一行带上最后的步数与 token：进度是节流写的，最后一段可能还没落
+    this.runLog.update(run.runId, this._runPatch(run))
+    this.runLog.end(run.runId, {
+      outcome,
+      outcomeDetail,
+      error: st.error?.message || null,
+      delivery: run.task ? { segments: pieces.length, confirmedAt, uncertain } : null,
+    })
+    this._dropApprovalsOfSession(st.sessionId)
+    this.emitEvent('run.ended', { id: this.memberId(), run: this.runLog.summary(run.runId) })
+    if (outcome === 'uncertain') this._notifyInbox()
+  }
+
+  _notifyInbox() {
+    this.emitEvent('inbox.updated', {})
+  }
+
+  _dropApproval(requestId) {
+    const entry = this.approvals.get(requestId)
+    if (!entry) return null
+    this.approvals.delete(requestId)
+    this._notifyInbox()
+    return entry
+  }
+
+  /** 会话结束：这个会话里还挂着的授权申请不会再有人作答，一并摘掉 */
+  _dropApprovalsOfSession(sessionId) {
+    let changed = false
+    for (const [requestId, entry] of [...this.approvals]) {
+      if (entry.sessionId !== sessionId) continue
+      this.approvals.delete(requestId)
+      changed = true
+    }
+    if (changed) this._notifyInbox()
+  }
+
+  /**
+   * 管理页作答一条授权申请（规格 §10.5）：允许 = 这次申请的「允许一次」，
+   * 拒绝 = 拒绝选项（智能体没给拒绝选项时按取消处理，由后端决定）。
+   * 登记先摘掉再回传智能体：同一个 requestId 的第二个请求必须拿到「已处理」，
+   * 绝不能第二次执行。
+   */
+  async answerApproval(requestId, decision) {
+    const entry = this.approvals.get(requestId)
+    if (!entry) return 'gone'
+    this.approvals.delete(requestId)
+    const allow = decision === 'allow'
+    try {
+      await this.oc.replyPermission(entry.sessionId, requestId, allow ? 'once' : 'reject')
+    } catch (err) {
+      this.log.warn?.(`管理页作答回传智能体失败 ${requestId}: ${err.message}`)
+    }
+    // 卡片还在就改成「已在管理页处理」：群里的人也看得见这条申请已经有人答了
+    if (entry.cardId) {
+      const text = allow ? '已在管理页处理：允许一次' : '已在管理页处理：已拒绝'
+      this.t
+        .patchCard(entry.cardId, this.cards.textCard('🔐 已在管理页处理', text, allow ? 'green' : 'red'))
+        .catch((e) => this.log.warn?.(`权限卡片更新为已处理失败: ${e.message}`))
+    }
+    this._notifyInbox()
+    return 'handled'
+  }
+
+  /** 管理页的「中止」（规格 §10.6）：与飞书 /stop 同一个动作 */
+  async cancelRun(runId) {
+    const hit = [...this.runs.entries()].find(([, r]) => r.runId === runId)
+    if (!hit) return false
+    const [sid, run] = hit
+    if (run.state.status !== 'running') return false
+    // 收尾交给智能体回来的终态事件；它不回应时驱动层会在宽限期后结束进程，终态照样会来
+    return Boolean(await this.oc.interrupt(sid))
+  }
+
+  /** 运行详情的时间线：还在跑就从内存取；已结束由调用方读会话消息 */
+  liveRunEvents(runId) {
+    const run = [...this.runs.values()].find((r) => r.runId === runId)
+    if (!run || typeof this.oc.runEvents !== 'function') return null
+    return this.oc.runEvents(run.state.sessionId, runId)
   }
 
   // ---------- 命令 ----------
@@ -1162,6 +1466,8 @@ export class Bridge {
           if (this.caps.permissions === false) {
             return { toast: { type: 'info', content: `${this.caps.label} 没有交互式授权` } }
           }
+          // 登记里已经没有这条：在管理页答过了，或这次申请已经随会话结束。不再回传第二次
+          if (!this._dropApproval(a.r)) return { toast: { type: 'info', content: '这条授权已经处理过了' } }
           await this.oc.replyPermission(a.s, a.r, a.d)
           const label = a.d === 'reject' ? '已拒绝' : a.d === 'always' ? '已允许（永久）' : '已允许一次'
           return replyNew({ type: 'success', content: label }, this.cards.textCard('🔐 授权已处理', label, a.d === 'reject' ? 'red' : 'green'))

@@ -1,15 +1,19 @@
 /**
  * T0 拥有的路由处理函数。键与 src/daemon/routes.js 中 owner=T0 的端点一一对应。
  */
-import { closeSync, existsSync, openSync, readSync, readdirSync, statSync, fstatSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, fstatSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { deriveStatus } from '../../admin/public/core/status.js'
 import { BRAND } from '../brand.js'
 import { SECRET_KEY_RE } from '../layout.js'
 import { GROUP_RULE_MAX_CHARS, listGroupRules, writeGroupRule } from '../group-rules.js'
+import { atomicWriteJson } from '../platform/common.js'
 import { ApiError, RawResponse, badRequest, redirect, reply, html } from './api-error.js'
 import { clearCookie, parseCookies, sessionCookie } from './auth.js'
 import { makeMemberId } from './member-schema.js'
+import { makeEnvironmentId } from './environments.js'
+import { needsRestartForPaths, normalizeProfile } from './profiles.js'
 
 const need = (cond, code, msg, extra) => {
   if (!cond) throw badRequest(code, msg, extra)
@@ -46,22 +50,262 @@ function linesParam(q) {
   return Number.isInteger(n) && n >= 1 && n <= 2000 ? n : 200
 }
 
-/** 成员对外视图：配置 + 运行状态。密钥引用本身不是机密，原样返回 */
+/**
+ * 成员对外视图：member.json 的 v2 内容 + 运行状态 + 档案与环境的摘要。
+ *
+ * 变量只回变量名与「已配置」，不回引用：值只写不读，引用属于实现细节。
+ * agent 是只读便利副本（左栏与状态判断要用），档案本身从 GET /profile 取。
+ * activeRuns / queuedRuns / pendingApprovals / lastRun 由运行记录与待批准登记补上（见契约 §5.3）。
+ */
 export function memberView(ctx, m) {
-  return { ...m, status: ctx.supervisor.status(m.id) }
+  const profile = ctx.profiles.get(m.id)
+  const environment = m.environmentId ? ctx.environments.get(m.environmentId) : null
+  return {
+    ...m,
+    env: m.env.map((v) => ({ key: v.key, configured: true })),
+    environmentName: environment?.name || null,
+    agent: {
+      registryId: profile?.agent?.registryId || 'unmapped',
+      model: profile?.agent?.model ?? null,
+      role: profile?.agent?.role || '',
+    },
+    status: ctx.supervisor.status(m.id),
+    // 活动摘要由运行记录与待批准登记现算，见契约 §5.3
+    ...activityOf(ctx, m.id),
+  }
+}
+
+/** 环境对外视图：变量同样只回变量名；usedBy 是引用它的成员 id */
+export function environmentView(ctx, env) {
+  return {
+    id: env.id,
+    name: env.name,
+    dirs: env.dirs,
+    env: env.env.map((v) => ({ key: v.key, configured: true })),
+    usedBy: ctx.members.list().filter((m) => m.environmentId === env.id).map((m) => m.id),
+    createdAt: env.createdAt,
+    updatedAt: env.updatedAt,
+  }
+}
+
+// ---------- 运行表与待办的内存取用 ----------
+
+const agentService = (ctx) => ctx.modules.agent?.service || null
+
+/** 成员在跑的桥接；没跑时返回 null，调用方退回去读盘 */
+function liveBridge(ctx, id) {
+  try {
+    return agentService(ctx)?.liveOf?.(id)?.bridge || null
+  } catch {
+    return null
+  }
+}
+
+/** 成员的运行表。成员从没启动过也能拿到一份空的，接口不用区分这两种情况 */
+function runStoreOf(ctx, id) {
+  try {
+    return agentService(ctx)?.runsOf?.(id) || null
+  } catch (err) {
+    ctx.logger?.warn?.(`读取成员 ${id} 的运行记录失败：${err.message}`)
+    return null
+  }
+}
+
+/** 落盘的 state.json；损坏当作没有，不能因为读不了运行态就让待处理页整个报错 */
+function readStateJson(ctx, id) {
+  try {
+    return JSON.parse(readFileSync(ctx.layout.memberStateJson(id), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** 运行态：成员在跑时用内存那一份，否则读盘 */
+function stateOf(ctx, id) {
+  const bridge = liveBridge(ctx, id)
+  if (bridge?.store?.data) return bridge.store.data
+  return readStateJson(ctx, id) || {}
 }
 
 /**
- * 哪些字段变化需要重启成员才能生效（feishu.access / feishu.bots 由 hub 每条消息现读、
- * permissions 由后端每次申请时读取、agent.role / agent.instructions 由 Bridge 每回合现读，均热生效）
+ * 活动摘要（规格 §11）：正在跑几次、排队几条、等着批准几条、最近一次运行的结果。
+ * 全部从现成数据算出来，不另建状态表。
+ */
+export function activityOf(ctx, id) {
+  const runs = runStoreOf(ctx, id)
+  const queue = stateOf(ctx, id).queue || {}
+  const queuedRuns = Object.values(queue).reduce((n, list) => n + (Array.isArray(list) ? list.length : 0), 0)
+  const last = runs ? runs.last() : null
+  return {
+    activeRuns: runs ? runs.active().length : 0,
+    queuedRuns,
+    pendingApprovals: liveBridge(ctx, id)?.approvals?.size || 0,
+    lastRun: last ? { at: last.endedAt || last.startedAt || null, outcome: last.outcome || 'interrupted' } : null,
+  }
+}
+
+// ---------- 待办（规格 §8） ----------
+
+/** 页面状态里只有这三种算「需要处理」，与 admin/public/core/status.js 是同一套归类 */
+const ATTENTION_STATES = new Set(['needsLogin', 'needsConfig', 'error'])
+const ATTENTION_TITLE = { needsLogin: '需要登录', needsConfig: '需要配置', error: '出错' }
+
+const clip = (s, n) => {
+  const t = String(s || '')
+  return t.length > n ? t.slice(0, n) + '…' : t
+}
+
+function agentEntryOf(ctx, member) {
+  const runtime = member?.agent ? member : ctx.members.runtime?.(member?.id, { strict: false })
+  const registryId = runtime?.agent?.registryId
+  if (!registryId) return null
+  try {
+    return agentService(ctx)?.catalog?.get?.(registryId) || null
+  } catch {
+    return null
+  }
+}
+
+function approvalItem(m, a) {
+  return {
+    id: `approval:${a.requestId}`,
+    type: 'approval',
+    memberId: m.id,
+    memberName: m.name,
+    chatId: a.chatId || null,
+    chatName: a.chatName || null,
+    at: new Date(a.at || Date.now()).toISOString(),
+    title: a.title || '等待批准的权限申请',
+    detail: a.detail || null,
+    requestId: a.requestId,
+    toolKind: a.toolKind || null,
+  }
+}
+
+function attentionItem(m, status, derived) {
+  return {
+    id: `attention:${m.id}`,
+    type: 'attention',
+    memberId: m.id,
+    memberName: m.name,
+    at: status?.since || null,
+    title: ATTENTION_TITLE[derived.key] || '需要处理',
+    detail: derived.error?.message || null,
+    fix: derived.fix || null,
+  }
+}
+
+/**
+ * 答复送达不明：有片段被标成结果不明，这条交付眼下没有在重发，并且还没有被「已知悉」。
+ * 正在发送的片段也先标成不明（请求发出前就落盘），所以要排除交付进行中的记录，
+ * 否则每条正常答复都会在待处理里闪一下。
+ */
+function uncertainItem(m, record, state, now, sending) {
+  if (!record || record.acknowledgedAt || sending) return null
+  const stuck = (record.pieces || [])
+    .map((p, index) => ({ p, index }))
+    .filter(({ p }) => p.unknown === true && !p.messageId)
+  if (!stuck.length) return null
+  const segments = stuck.map(({ index }) => index + 1)
+  return {
+    id: `uncertain:${m.id}:${record.taskId}`,
+    type: 'uncertain',
+    memberId: m.id,
+    memberName: m.name,
+    chatId: record.chatId || null,
+    chatName: state?.chats?.[record.key]?.chatName || null,
+    at: new Date(record.endedAt || stuck[0].p.attemptedAt || now).toISOString(),
+    title: `答复第 ${segments.join('、')} 段的发送结果不明`,
+    detail: stuck[0].p.text ? clip(stuck[0].p.text, 200) : null,
+    taskId: record.taskId,
+  }
+}
+
+function chainItem(m, run) {
+  return {
+    id: `chain:${m.id}:${run.runId}`,
+    type: 'chain',
+    memberId: m.id,
+    memberName: m.name,
+    chatId: run.chatId || null,
+    chatName: run.chatName || null,
+    at: run.endedAt || run.startedAt || null,
+    title: '连续接力达到上限，已停止',
+    detail: run.outcomeDetail || null,
+    runId: run.runId,
+    fix: 'collaborate',
+  }
+}
+
+/**
+ * 四类待办与各类计数。全部现算：批准来自本进程内的登记，需要处理来自成员状态，
+ * 送达不明来自交付记录，被接力上限拦下来自运行记录。
+ */
+export function inboxSnapshot(ctx) {
+  const groups = { approval: [], attention: [], uncertain: [], chain: [] }
+  const now = Date.now()
+  for (const m of ctx.members.list()) {
+    const bridge = liveBridge(ctx, m.id)
+    for (const a of bridge?.approvals?.values() || []) groups.approval.push(approvalItem(m, a))
+    const status = ctx.supervisor.status(m.id)
+    const runtime = ctx.members.runtime?.(m.id, { strict: false }) || m
+    const derived = deriveStatus(runtime, status, agentEntryOf(ctx, runtime))
+    if (ATTENTION_STATES.has(derived.key)) groups.attention.push(attentionItem(m, status, derived))
+    const state = stateOf(ctx, m.id)
+    for (const record of Object.values(state.deliveries || {})) {
+      const item = uncertainItem(m, record, state, now, Boolean(bridge?.delivery?.active?.has(record.taskId)))
+      if (item) groups.uncertain.push(item)
+    }
+    const runs = runStoreOf(ctx, m.id)
+    for (const run of runs ? runs.list({ limit: 200, outcome: 'chain_stopped' }).runs : []) {
+      if (!run.acknowledgedAt) groups.chain.push(chainItem(m, run))
+    }
+  }
+  const newest = (a, b) => String(b.at || '').localeCompare(String(a.at || ''))
+  for (const list of Object.values(groups)) list.sort(newest)
+  const counts = {
+    approval: groups.approval.length,
+    attention: groups.attention.length,
+    uncertain: groups.uncertain.length,
+    chain: groups.chain.length,
+  }
+  // 严重程度：批准 → 需要处理 → 送达不明 → 被接力上限拦下
+  return { counts, items: [...groups.approval, ...groups.attention, ...groups.uncertain, ...groups.chain] }
+}
+
+/**
+ * 写入交付记录的 acknowledgedAt（规格 §8「已知悉」）。成员在跑时改内存并落盘；
+ * 已经停止时只改盘上那一条，不整份重写别人的运行态。
+ */
+function ackDelivery(ctx, id, taskId) {
+  const bridge = liveBridge(ctx, id)
+  const record = bridge?.store?.data?.deliveries?.[taskId]
+  if (record) {
+    if (record.acknowledgedAt) return true
+    record.acknowledgedAt = new Date().toISOString()
+    bridge.store.saveDelivery(record)
+    return true
+  }
+  // 成员在跑但内存里没有这条记录：写盘会被内存副本覆盖，宁可不写
+  if (bridge?.store) return false
+  const state = readStateJson(ctx, id)
+  const diskRecord = state?.deliveries?.[taskId]
+  if (!diskRecord) return false
+  if (diskRecord.acknowledgedAt) return true
+  diskRecord.acknowledgedAt = new Date().toISOString()
+  atomicWriteJson(ctx.layout.memberStateJson(id), state, { mode: 0o600 })
+  return true
+}
+
+/**
+ * 哪些字段变化需要重启成员才能生效。
+ * feishu.access / feishu.bots 由 hub 每条消息现读；name 只是显示名；
+ * 档案里的改动由 PUT /profile 自己算（只有换智能体、启动参数、MCP 列表要重启）。
  */
 function needsRestart(before, after) {
   const j = JSON.stringify
-  // 分工只进提示词，不影响启动参数：拆出去再比，否则改两个字就要重启一个智体
-  const { role: _role0, instructions: _instr0, ...agentBefore } = before.agent || {}
-  const { role: _role1, instructions: _instr1, ...agentAfter } = after.agent || {}
   return (
-    j(agentBefore) !== j(agentAfter) ||
+    before.environmentId !== after.environmentId ||
     j(before.github) !== j(after.github) ||
     j(before.env) !== j(after.env) ||
     before.feishu.appId !== after.feishu.appId ||
@@ -177,16 +421,37 @@ export const coreHandlers = {
 
   'POST /api/members': async (req, ctx) => {
     need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
-    const id = req.body.id || makeMemberId(req.body.name, (x) => ctx.members.has(x))
+    const body = { ...req.body }
+    const id = body.id || makeMemberId(body.name, (x) => ctx.members.has(x))
     if (ctx.members.has(id)) throw new ApiError(409, 'member_exists', `成员已存在：${id}`)
-    // 先校验结构（不触碰密钥），通过后才过户向导暂存的密钥，失败不留孤儿
-    ctx.members.validate({ ...req.body, id })
-    const adopted = await ctx.flows.adoptSecrets({ ...req.body, id }, id)
+
+    // 环境二选一：引用已有环境，或就地建一个（向导第 3 步）
+    need(Boolean(body.environmentId) !== Boolean(body.environment), 'invalid_request', '需要 environmentId 或 environment 之一', { field: 'environmentId' })
+    const inline = body.environment || null
+    if (inline !== null && !isObj(inline)) throw badRequest('invalid_request', 'environment 必须是对象', { field: 'environment' })
+    const envId = inline ? inline.id || makeEnvironmentId(inline.name, (x) => ctx.environments.has(x)) : body.environmentId
+    const inlineEnv = inline ? { ...inline, id: envId } : null
+
+    // 先校验结构（不触碰密钥），通过后才过户向导暂存的密钥，失败不留孤儿。
+    // 就地建的环境还没落盘，环境存在性等它建好之后由 create 再查
+    const memberBody = { ...body, id, environmentId: envId }
+    delete memberBody.environment
+    ctx.members.validate(memberBody, { checkEnvironment: !inlineEnv })
+    if (inlineEnv) ctx.environments.validate(inlineEnv)
+    normalizeProfile(body.profile)
+
+    // 成员自己的密钥过户到成员作用域，环境变量过户到 env-<环境 id> 作用域
+    const adoptedEnv = inlineEnv ? await ctx.flows.adoptSecrets(inlineEnv, `env-${envId}`) : null
+    const adopted = await ctx.flows.adoptSecrets(memberBody, id)
     let m
     try {
+      if (adoptedEnv) ctx.environments.create(adoptedEnv, { checkDirs: false })
       m = ctx.members.create(adopted)
+      ctx.profiles.create(id, body.profile)
     } catch (err) {
-      for (const ref of ctx.members.refsOf(adopted)) await ctx.platform.secrets.delete(ref).catch(() => {})
+      for (const ref of ctx.members.refsOf(adoptedEnv ? { ...adopted, environment: adoptedEnv } : adopted)) await ctx.platform.secrets.delete(ref).catch(() => {})
+      if (adoptedEnv && ctx.environments.has(envId)) ctx.environments.remove(envId)
+      if (ctx.members.has(id)) await ctx.members.remove(id).catch(() => {})
       throw err
     }
     if (req.body.start !== false && m.enabled) ctx.supervisor.start(m.id).catch(() => {})
@@ -198,6 +463,15 @@ export const coreHandlers = {
   'PATCH /api/members/:id': async (req, ctx) => {
     need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
     const before = ctx.members.require(req.params.id)
+    // 本地智能体、模型、权限策略、MCP 都进了档案：改它们要生成新版本，不走合并补丁
+    for (const field of ['agent', 'permissions', 'profile']) {
+      if (field in req.body) {
+        throw new ApiError(400, 'field_moved', '改用 PUT /api/members/:id/profile', { field })
+      }
+    }
+    if ('environmentId' in req.body && !ctx.environments.has(req.body.environmentId)) {
+      throw new ApiError(400, 'invalid_member', `环境不存在：${req.body.environmentId}`, { field: 'environmentId' })
+    }
     const patch = await ctx.flows.adoptSecrets(req.body, before.id)
     const after = ctx.members.update(before.id, patch)
     const running = ctx.supervisor.isRunning(before.id)
@@ -205,7 +479,9 @@ export const coreHandlers = {
   },
 
   'DELETE /api/members/:id': async (req, ctx) => {
-    const member = ctx.members.require(req.params.id)
+    ctx.members.require(req.params.id)
+    // 透传链接按本地智能体决定，智能体在档案里：用运行时视图取，环境缺失也要能删
+    const member = ctx.members.runtime(req.params.id, { strict: false })
     await ctx.supervisor.stop(req.params.id)
     // 先摘除沙盒里指向真实登录目录的透传链接，再递归删除成员目录：
     // Windows 上递归删除会沿目录联接进入真实目录，把用户自己的登录凭据删掉
@@ -259,5 +535,98 @@ export const coreHandlers = {
     need(text.trim().length <= GROUP_RULE_MAX_CHARS, 'invalid_request', `群规则最长 ${GROUP_RULE_MAX_CHARS} 个字`, { field: 'text' })
     return { rules: writeGroupRule(ctx.layout, req.params.id, req.params.chatId, text) }
   },
+
+  // 待处理：批准、需要处理、答复送达不明、被接力上限拦下，四类现算
+  'GET /api/inbox': (_req, ctx) => inboxSnapshot(ctx),
+
+  'POST /api/inbox/ack': (req, ctx) => {
+    const itemId = isObj(req.body) ? req.body.itemId : null
+    need(typeof itemId === 'string' && itemId.length <= 200, 'invalid_request', '需要 itemId')
+    const [kind, memberId, ...rest] = itemId.split(':')
+    // 批准有专门的处理端点（要带决定），需要处理靠修状态清掉，都不用「已知悉」
+    need(kind === 'uncertain' || kind === 'chain', 'invalid_request', '这类待办不能用「已知悉」清掉')
+    ctx.members.require(memberId)
+    if (kind === 'chain') {
+      const runId = rest.join(':')
+      const runs = runStoreOf(ctx, memberId)
+      need(Boolean(runs?.ack(runId)), 'not_found', `没有这次运行：${runId}`)
+    } else {
+      const taskId = rest.join(':')
+      need(ackDelivery(ctx, memberId, taskId), 'not_found', `没有这条交付记录：${taskId}`)
+    }
+    ctx.events.emit('inbox.updated', { counts: inboxSnapshot(ctx).counts })
+    return { ok: true }
+  },
+  // —— 档案：版本只增不改，回退 = 以旧版本内容生成新版本 ——
+  'GET /api/members/:id/profile': (req, ctx) => {
+    const m = ctx.members.require(req.params.id)
+    return {
+      current: ctx.profiles.currentVersion(m.id),
+      profile: ctx.profiles.get(m.id),
+      versions: ctx.profiles.versions(m.id),
+    }
+  },
+
+  'GET /api/members/:id/profile/versions/:n': (req, ctx) => {
+    const m = ctx.members.require(req.params.id)
+    const v = ctx.profiles.version(m.id, Number(req.params.n))
+    if (!v) throw new ApiError(404, 'version_not_found', `档案版本不存在：${req.params.n}`)
+    return v
+  },
+
+  'PUT /api/members/:id/profile': (req, ctx) => saveProfile(req, ctx, null),
+
+  'POST /api/members/:id/profile/rollback/:n': (req, ctx) => saveProfile(req, ctx, Number(req.params.n)),
+
+  // —— 环境：目录与共享变量，可被多个成员共用 ——
+  'GET /api/environments': (_req, ctx) => ({ environments: ctx.environments.list().map((e) => environmentView(ctx, e)) }),
+
+  'POST /api/environments': (req, ctx) => {
+    need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
+    const id = req.body.id || makeEnvironmentId(req.body.name, (x) => ctx.environments.has(x))
+    if (ctx.environments.has(id)) throw new ApiError(409, 'env_exists', `环境已存在：${id}`)
+    return reply(201, environmentView(ctx, ctx.environments.create({ ...req.body, id })))
+  },
+
+  'GET /api/environments/:envId': (req, ctx) => environmentView(ctx, ctx.environments.require(req.params.envId)),
+
+  'PATCH /api/environments/:envId': (req, ctx) => {
+    need(isObj(req.body), 'invalid_request', '请求体必须是 JSON 对象')
+    const env = ctx.environments.update(req.params.envId, req.body)
+    // 改了目录或变量：引用它的成员要重启才拿得到新值，保存时把清单给用户
+    const restartRequired = ctx.members.list().filter((m) => m.environmentId === env.id && ctx.supervisor.isRunning(m.id)).map((m) => m.id)
+    return { environment: environmentView(ctx, env), restartRequired }
+  },
+
+  'DELETE /api/environments/:envId': async (req, ctx) => {
+    const env = ctx.environments.require(req.params.envId)
+    const usedBy = ctx.members.list().filter((m) => m.environmentId === env.id).map((m) => m.id)
+    if (usedBy.length) throw new ApiError(409, 'env_in_use', `环境正在被这些成员使用：${usedBy.join(', ')}`, { usedBy })
+    for (const v of env.env) await ctx.platform.secrets.delete(v.valueRef).catch((err) => ctx.logger.warn(`删除环境密钥失败 ${v.valueRef}: ${err.message}`))
+    ctx.environments.remove(env.id)
+    return reply(204, undefined)
+  },
+}
+
+/**
+ * 保存档案：PUT 写请求体里的档案，rollback 写某个历史版本的内容。
+ * 内容与当前版本相同时不生成新版本（changed 为空），前端据此不刷新版本号。
+ */
+function saveProfile(req, ctx, rollbackVersion) {
+  const m = ctx.members.require(req.params.id)
+  let saved
+  if (rollbackVersion === null) {
+    saved = ctx.profiles.save(m.id, req.body?.profile)
+  } else {
+    saved = ctx.profiles.rollback(m.id, rollbackVersion)
+    if (!saved) throw new ApiError(404, 'version_not_found', `档案版本不存在：${rollbackVersion}`)
+  }
+  // 成员记下当前版本号：运行记录要能回答「那次按哪一版跑」
+  if (saved.version !== m.profileVersion) ctx.members.update(m.id, { profileVersion: saved.version })
+  return {
+    version: saved.version,
+    changed: saved.changed,
+    restartRequired: ctx.supervisor.isRunning(m.id) && needsRestartForPaths(saved.changed),
+  }
 }
 

@@ -470,3 +470,15 @@ test('M11 M13: an indivisible oversized mention preserves the answer without blo
   await h.query('independent', { rootId: 'q1' })
   assert.equal(h.prompts.length, 2)
 })
+
+test('M17: [PASS] 不区分大小写，三种写法都不发文本，只换完成表情', async (t) => {
+  for (const text of ['[PASS]', '[pass]', ' [Pass] ']) {
+    const h = await env(t)
+    await h.query('silent')
+    h.emit('text', { messageId: 'a', delta: text })
+    h.emit('done', { stopReason: 'end_turn' })
+    await h.settle()
+    assert.equal(replies(h).length, 0, text)
+    assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), ['Get', 'DONE'], text)
+  }
+})

@@ -25,8 +25,7 @@
  * @typedef {ModuleBase & {identity: import('../identity/identity-env.js').IdentityEnv}} IdentityModule
  * @typedef {ModuleBase & {hub: import('../feishu-hub/hub.js').FeishuHub}} FeishuHubModule
  *
- * @typedef {object} DaemonContext
- * @property {string} version
+ * @typedef {object} DaemonContext * @property {string} version
  * @property {number} startedAt
  * @property {() => number} port 实际监听端口
  * @property {() => string} origin 如 'http://127.0.0.1:18733'
@@ -38,6 +37,8 @@
  * @property {import('./flows.js').FlowManager} flows
  * @property {import('./auth.js').AuthManager} auth
  * @property {import('./members.js').MemberRegistry} members
+ * @property {import('./environments.js').EnvironmentStore} environments
+ * @property {import('./profiles.js').ProfileStore} profiles
  * @property {import('./supervisor.js').MemberSupervisor} supervisor
  * @property {ReturnType<typeof import('./logger.js').createLogger>} logger
  * @property {{agent:AgentModule, identity:IdentityModule, feishuHub:FeishuHubModule}} modules

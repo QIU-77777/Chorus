@@ -24,7 +24,7 @@
 | 层 | 归属 | 存放 | 谁改 |
 | --- | --- | --- | --- |
 | 团队规则 | 所有智体共用 | `prompts.json` 的 `blocks[]` | 用户，管理页 |
-| 个性规则 | 单个智体 | `member.json` 的 `agent.role`、`agent.instructions` | 用户，管理页 |
+| 个性规则 | 单个智体 | 档案（`members/<id>/profile.json`）的 `agent.role`、`agent.instructions` | 用户，管理页 |
 | 群规则 | 单个智体在单个群 | `members/<id>/group-rules.json`，键是 `chat_id` | 用户，管理页 |
 | 身份与事实 | 桥接自动生成 | 代码填充的变量 | 不改 |
 | 消息正文 | 消息本身 | 用户发的文本 | 不改 |
@@ -112,6 +112,7 @@ prompts.json          ← 内置默认，随包发布
 | --- | --- |
 | `{{who}}` `{{app}}` | 本智体的名字、`（飞书应用 cli_…）` |
 | `{{peers}}` | 可 @ 的同伴清单，`名字=open_id` 用逗号分隔 |
+| `{{handoff}}` | 「接手方式」那一行。只有没 @ 本智体、按群约定由它接手的轮次才有值 |
 | `{{chat}}` `{{thread}}` `{{root}}` `{{msg}}` `{{self}}` | 本条消息的协作 id |
 | `{{where}}` `{{scope}}` | 群名、话题内或主聊天流 |
 | `{{sender}}` `{{senderType}}` `{{when}}` | 发送者、用户或机器人、本地时间 |
@@ -266,10 +267,13 @@ prompts.json          ← 内置默认，随包发布
 **正文** [`system.task`]
 
 ```
+**接手方式**：这条消息没有 @ 你，按群约定由你接手
 **发送者**：{{sender}}（{{senderType}}）
 **发送时间**：{{when}}
 **消息内容**：{{text}}
 ```
+
+第一行由 `{{handoff}}` 承载，只在没 @ 本智体、按群约定由它接手的轮次出现（见 `docs/product/bot-admin.md` §10.7）。有人 @ 的轮次这一行整行不出现。
 
 **答复去向** [`system.replyNote`]：仅当发送者是同伴时出现。
 
@@ -279,7 +283,7 @@ prompts.json          ← 内置默认，随包发布
 
 ## 8. 静默答复 `[PASS]`
 
-最终答复去空白后等于 `[PASS]` 时：
+最终答复去空白后与 `[pass]` 不区分大小写相等时（`[PASS]`、`[pass]`、`[Pass]` 都算）：
 
 - 不发送任何文本片段。
 - 移除 Get 表情，添加 DONE。
@@ -332,8 +336,8 @@ prompts.json          ← 内置默认，随包发布
 | `src/agent/backend.js`、`src/agent/index.js` | 会话续接失败时通知上层清哈希 |
 | `src/agent/bridge-config.js` | 增加 `getPrompts`、`getPersona`、`getGroupRules` |
 | `src/store.js` | `state.json` 的 `promptMarks`：会话 → 块哈希 |
-| `src/task-delivery.js` | 最终文本为 `[PASS]` 时只换表情 |
-| `src/daemon/member-schema.js` | 增加 `agent.role`、`agent.instructions`；`needsRestart` 不把这两项算进重启条件 |
+| `src/task-delivery.js` | 最终文本为 `[PASS]`（不区分大小写）时只换表情 |
+| `src/daemon/profiles.js` | 档案里的 `agent.role`、`agent.instructions`；改这两项不要求重启 |
 | `src/daemon/routes.js`、`src/daemon/handlers-core.js` | 群规则两个端点 |
 | `admin/public/components/member-panels.js`、`copy.zh.js`、`core/api.js`、`mock/mock-server.js`、`styles.css` | 身份页分工组、群规则对话框、文案与模拟层 |
 | `scripts/probe-prompt.mjs` | 按块拼装，输出每块的发送与否与理由 |

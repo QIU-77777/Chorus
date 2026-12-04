@@ -2,13 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startAgentDaemon, waitFor, titleOf, cardText } from './agent-helpers.mjs'
 import { FeishuTransport } from '../../src/feishu.js'
+import { TOOL_KINDS } from '../../src/daemon/member-schema.js'
 
 async function setup(fakeEnv = {}, memberOver = {}) {
   const d = await startAgentDaemon({ fakeEnv })
   const cwd = d.mkdir('work')
   const stage = await d.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'sec-xyz' })
   const r = await d.api('POST', '/api/members', {
-    name: 'Fake Bot', id: 'fakebot', agent: { registryId: 'fake-acp', cwd },
+    name: 'Fake Bot', id: 'fakebot',
+    environment: { name: 'Fake 环境', dirs: [{ path: cwd, primary: true }] },
+    profile: { agent: { registryId: 'fake-acp' }, permissions: { kinds: {} }, mcpServers: [] },
     feishu: { appId: 'cli_x', appSecretRef: stage.json.ref, ownerOpenId: 'ou_1' }, ...memberOver,
   })
   assert.equal(r.status, 201, r.text)
@@ -17,9 +20,14 @@ async function setup(fakeEnv = {}, memberOver = {}) {
   let n = 0
   const say = (text, o = {}) => h.onMessage({ chatId: 'oc_p2p', isGroup: false, sender: { id: 'ou_1', name: '', isBot: false }, text, messageId: `m${++n}`, ...o })
   const replies = () => d.out.texts.filter((x) => x.final)
+  /** 改权限策略：档案是唯一入口，PATCH 里的 permissions 会返回 field_moved */
+  const setKinds = async (kinds) => {
+    const p = (await d.api('GET', '/api/members/fakebot/profile')).json.profile
+    return d.api('PUT', '/api/members/fakebot/profile', { profile: { ...p, permissions: { kinds } } })
+  }
   const nextReply = (after = null) => waitFor(() => { const c = replies().at(-1); return c && c.id !== after?.id ? c : null }, { what: '最终文字答复' })
   const latestCard = (id) => d.out.patches.filter((p) => p.id === id).at(-1)?.card || d.out.cards.find((c) => c.id === id)?.card
-  return { d, h, say, cwd, replies, nextReply, latestCard }
+  return { d, h, say, cwd, replies, nextReply, latestCard, setKinds }
 }
 
 test('端到端：最终文字答复 → 会话与完整消息历史可查', async () => {
@@ -66,7 +74,7 @@ test('端到端：忙时消息排队，/stop 中止后排队消息自动交付',
 test('端到端：权限卡片允许与拒绝均回传智能体并交付文字', async () => {
   const s = await setup()
   try {
-    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: ['edit'] } })
+    await s.setKinds({ edit: 'ask' })
     await s.say('perm 请求')
     const perm = await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')))
     assert.match(cardText(perm.card), /写入 \/tmp\/x/); assert.match(cardText(perm.card), /允许一次/); assert.match(cardText(perm.card), /总是允许/)
@@ -86,17 +94,17 @@ test('端到端：权限卡片允许与拒绝均回传智能体并交付文字',
 test('端到端：权限默认全放行；勾中类别继续审批；权限配置热生效', async () => {
   const s = await setup()
   try {
-    const patch = await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: [] } })
+    const patch = await s.setKinds({})
     assert.equal(patch.status, 200); assert.equal(patch.json.restartRequired, false)
     await s.say('perm 自动')
     assert.match((await s.nextReply()).text, /已授权:allow-once/)
     assert.equal(s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length, 0)
-    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: ['edit'] } })
+    await s.setKinds({ edit: 'ask' })
     await s.say('perm 需要确认')
     await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')))
     await s.say('/stop')
     await waitFor(() => s.replies().some((x) => x.text.startsWith('执行已中止。')))
-    await s.d.api('PATCH', '/api/members/fakebot', { permissions: { askKinds: ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other'] } })
+    await s.setKinds(Object.fromEntries(TOOL_KINDS.map((k) => [k, 'ask'])))
     const before = s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length
     await s.say('perm 回到确认')
     await waitFor(() => s.d.out.cards.filter((c) => titleOf(c.card).includes('需要授权')).length > before)

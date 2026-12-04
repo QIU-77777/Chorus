@@ -44,6 +44,20 @@ export const ROUTES = Object.freeze(
     ['GET', '/api/members/:id/logs', 'T0'],
     ['GET', '/api/members/:id/group-rules', 'T0'],
     ['PUT', '/api/members/:id/group-rules/:chatId', 'T0'],
+    // —— 档案 ——
+    ['GET', '/api/members/:id/profile', 'T0'],
+    ['GET', '/api/members/:id/profile/versions/:n', 'T0'],
+    ['PUT', '/api/members/:id/profile', 'T0'],
+    ['POST', '/api/members/:id/profile/rollback/:n', 'T0'],
+    // —— 环境 ——
+    ['GET', '/api/environments', 'T0'],
+    ['POST', '/api/environments', 'T0'],
+    ['GET', '/api/environments/:envId', 'T0'],
+    ['PATCH', '/api/environments/:envId', 'T0'],
+    ['DELETE', '/api/environments/:envId', 'T0'],
+    ['POST', '/api/environments/:envId/env', 'T2'],
+    ['PUT', '/api/environments/:envId/env/:key', 'T2'],
+    ['DELETE', '/api/environments/:envId/env/:key', 'T2'],
     // —— 本地智能体与会话历史 ——
     ['GET', '/api/agents', 'T1'],
     ['POST', '/api/agents/scan', 'T1'],
@@ -53,6 +67,11 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/agents/:registryId/login', 'T1'],
     ['GET', '/api/members/:id/sessions', 'T1'],
     ['GET', '/api/members/:id/sessions/:key/messages', 'T1'],
+    // —— 运行记录与用量 ——
+    ['GET', '/api/members/:id/runs', 'T1'],
+    ['GET', '/api/members/:id/runs/:runId', 'T1'],
+    ['POST', '/api/members/:id/runs/:runId/cancel', 'T1'],
+    ['GET', '/api/members/:id/usage', 'T1'],
     // —— GitHub 身份与环境变量 ——
     ['POST', '/api/members/:id/env', 'T2'],
     ['PUT', '/api/members/:id/env/:key', 'T2'],
@@ -75,6 +94,10 @@ export const ROUTES = Object.freeze(
     ['GET', '/api/members/:id/chats/:chatId/members', 'T3'],
     ['GET', '/api/members/:id/bot-candidates', 'T3'],
     ['GET', '/api/members/:id/invite', 'T3'],
+    // —— 待处理 ——
+    ['GET', '/api/inbox', 'T0'],
+    ['POST', '/api/inbox/approvals/:requestId', 'T1'],
+    ['POST', '/api/inbox/ack', 'T0'],
   ].map(([method, path, owner, auth = 'session']) => Object.freeze({ method, path, owner, auth, key: `${method} ${path}` })),
 )
 

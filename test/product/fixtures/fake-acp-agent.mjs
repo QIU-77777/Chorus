@@ -17,6 +17,7 @@
  *   error    prompt 返回内部错误
  *   mcp      回复 session/new 时收到的 mcpServers（JSON）
  *   model    回复当前模型
+ *   thought  回复当前思考强度
  *   whoami   回复进程看到的身份相关环境（JSON：pid、cwd、HOME 等），用于断言成员之间的隔离
  *   其他     回复 "echo: <原文>"，分两块流式输出
  */
@@ -40,6 +41,10 @@ const sessFile = (id) => join(stateDir, `session-${id}.json`)
 const MODELS = [
   { value: 'fake-small', name: 'Fake Small' },
   { value: 'fake-large', name: 'Fake Large' },
+]
+const THOUGHT_LEVELS = [
+  { value: 'low', name: '低' },
+  { value: 'high', name: '高' },
 ]
 
 class FakeAgent {
@@ -78,7 +83,7 @@ class FakeAgent {
   }
 
   #open(id, params) {
-    const s = { id, cwd: params.cwd, model: 'fake-small', cancelled: false, mcpServers: params.mcpServers || [] }
+    const s = { id, cwd: params.cwd, model: 'fake-small', thought: 'low', cancelled: false, mcpServers: params.mcpServers || [] }
     this.sessions.set(id, s)
     if (stateDir) {
       mkdirSync(stateDir, { recursive: true })
@@ -88,7 +93,10 @@ class FakeAgent {
   }
 
   #configOptions(s) {
-    return [{ id: 'model', name: '模型', category: 'model', type: 'select', currentValue: s.model, options: MODELS }]
+    return [
+      { id: 'model', name: '模型', category: 'model', type: 'select', currentValue: s.model, options: MODELS },
+      { id: 'thought_level', name: '思考强度', category: 'thought_level', type: 'select', currentValue: s.thought, options: THOUGHT_LEVELS },
+    ]
   }
 
   async newSession(params) {
@@ -130,6 +138,7 @@ class FakeAgent {
   async setSessionConfigOption({ sessionId, configId, value }) {
     const s = this.sessions.get(sessionId)
     if (s && configId === 'model') s.model = value
+    if (s && configId === 'thought_level') s.thought = value
     log({ m: 'setConfigOption', configId, value })
     return { configOptions: s ? this.#configOptions(s) : [] }
   }
@@ -213,6 +222,10 @@ class FakeAgent {
     }
     if (text.includes('model')) {
       await this.#say(sessionId, `model=${s.model}`)
+      return { stopReason: 'end_turn' }
+    }
+    if (text.includes('thought')) {
+      await this.#say(sessionId, `thought=${s.thought}`)
       return { stopReason: 'end_turn' }
     }
 
