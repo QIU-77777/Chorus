@@ -264,7 +264,7 @@ export function SessionPage({ route }) {
   const link = session?.chatId ? chatAppLink(session.chatId, m?.feishu?.domain) : null
 
   return html`<div class="page">
-    <p style="margin-bottom:12px"><a class="back-link" href=${botHref(memberId, 'workspace')}><${IconBack} /> ${t.sessions.back}</a></p>
+    <p style="margin-bottom:12px"><a class="back-link" href=${botHref(memberId, 'activity')}><${IconBack} /> ${t.sessions.back}</a></p>
     ${missing
       ? html`<${StateBlock} kind="empty" title=${t.sessions.notFound} />`
       : html`<div class="card">

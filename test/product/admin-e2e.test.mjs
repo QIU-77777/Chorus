@@ -439,6 +439,8 @@ test('模拟层：会话详情与「在飞书里打开这个话题」', skip, as
   const link = page.getByTestId('session-open-chat')
   assert.match(await link.getAttribute('href'), /applink\.feishu\.cn\/client\/chat\/open\?openChatId=oc_1/)
   await shot(page, '22-session-detail')
+  await page.locator('a.back-link').click()
+  await page.waitForURL(/#\/m\/atlas\/workspace$/)
   await assertClean(page)
   await page.ctx.close()
 })
