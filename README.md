@@ -61,28 +61,85 @@ ocb start
 
 ## 管理页展示
 
+页面跟随系统深浅色。下面全部是浅色主题的截图，按一个 Bot 从创建到干完活的顺序排列。
+
+### 1. 欢迎页：认出本机已有的智能体
+
+安装完成后浏览器自动打开这一页。已安装且已登录的归入「可添加」，已安装但未登录的归入「去登录」，没装的折叠在「更多」里并给出安装命令。
+
+<img src="docs/product/screenshots/04-welcome.png" alt="欢迎页">
+
+### 2. 新建向导：四步配好一个 Bot
+
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/product/screenshots/10-bot-list.png" alt="Bot 列表">
-      <p align="center">Bot 列表与实时状态</p>
+      <img src="docs/product/screenshots/10-wizard-identity.png" alt="向导第一步：Bot 身份">
+      <p align="center"><b>身份</b>：名字与头像。没选头像时用默认的问号头像</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/product/screenshots/20-bot-workspace.png" alt="Bot 工作台">
-      <p align="center">本地对话、活动、会话与最近运行</p>
+      <img src="docs/product/screenshots/14-wizard-brain.png" alt="向导第二步：大脑">
+      <p align="center"><b>大脑</b>：本地智能体、模型、思考强度与角色分工</p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/product/screenshots/40-inbox.png" alt="待处理页面">
-      <p align="center">待处理集中入口</p>
+      <img src="docs/product/screenshots/16-wizard-environment.png" alt="向导第三步：环境">
+      <p align="center"><b>环境</b>：选一个已有环境，或新建并挑项目目录</p>
     </td>
     <td width="50%" valign="top">
-      <img src="docs/product/screenshots/30-env-edit.png" alt="环境编辑页面">
-      <p align="center">共享环境与变量</p>
+      <img src="docs/product/screenshots/11-wizard-feishu-scan.png" alt="向导第四步：连接">
+      <p align="center"><b>连接</b>：飞书与 GitHub 都能跳过，创建后再配</p>
     </td>
   </tr>
 </table>
+
+### 3. Bot 列表：所有 Bot 的实时状态
+
+创建完回到列表。每个 Bot 一行：头像、名字与职责、当前活动、本地智能体与模型、状态、启停按钮。状态胶囊按语义分色——工作中蓝、空闲绿、等待处理琥珀、需登录或需配置橙、已停止灰、出错红、启停中紫。
+
+<img src="docs/product/screenshots/10-bot-list.png" alt="Bot 列表">
+
+### 4. 工作台：左边对话，右边活动
+
+进 Bot 页默认落在工作台。左侧是本地对话，不需要飞书也能派活；右侧是活动摘要——正在运行的任务、会话列表、最近运行与用量。点「查看全部活动」展开完整记录，未发送的草稿会保留。
+
+<img src="docs/product/screenshots/20-bot-workspace.png" alt="Bot 工作台">
+
+### 5. 档案：只存当前配置
+
+本地智能体、模型、思考强度、角色与分工、权限策略、MCP 服务器都在这里改。保存后下一条消息就用新档案；换本地智能体、启动参数或 MCP 列表需要重启 Bot，页面会给出提示。
+
+<img src="docs/product/screenshots/24-bot-profile.png" alt="Bot 档案">
+
+### 6. 运行详情：一次任务到底做了什么
+
+每条运行记录保留触发者、档案哈希、耗时、步数、token 与交付结果。点进来看完整的步骤时间线。
+
+<img src="docs/product/screenshots/21-run-detail.png" alt="运行详情">
+
+### 7. 待处理：需要你介入的事集中在这里
+
+权限申请、登录失效、配置缺失都汇总到待处理页，左栏的计数会实时更新。处理完自动从列表里消失。
+
+<img src="docs/product/screenshots/40-inbox.png" alt="待处理">
+
+### 8. 环境与设置
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/product/screenshots/30-env-edit.png" alt="环境编辑">
+      <p align="center"><b>环境</b>：工作目录与共享变量，可被多个 Bot 引用</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/product/screenshots/41-settings.png" alt="设置">
+      <p align="center"><b>设置</b>：守护进程状态、日志与本机配置</p>
+    </td>
+  </tr>
+</table>
+
+页面随时可以用 `ocb open` 重新打开。
 
 ---
 

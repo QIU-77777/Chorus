@@ -52,6 +52,11 @@ async function newPage(opts = {}) {
   return page
 }
 const shot = (page, name) => page.screenshot({ path: join(SHOTS, `${name}.png`) })
+/** README 里用的图不该带「模拟数据」角标：截图前把它藏掉，截完恢复 */
+const shotForDocs = async (page, name) => {
+  await page.addStyleTag({ content: '.side-brand .tag { display: none !important; }' })
+  await shot(page, name)
+}
 // delay 是 mock 自动推进向导/登录等流程的毫秒数。500ms 在慢运行器上也不会走完中间态。
 const mockUrl = (q = '1', extra = '') => `${h.daemon.origin}/?mock=${q}&delay=500&latency=0${extra}`
 
@@ -166,7 +171,7 @@ test('模拟层：左栏与 Bot 列表——状态字形、一行活动摘要、
   await page.locator('.side-bot[data-id="pixel"][data-status="stopped"]').waitFor()
   const after = await page.locator('[data-testid="bot-list"] .side-bot').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))
   assert.deepEqual(after, ids, '状态变化不允许重排左栏')
-  await shot(page, '10-bot-list')
+  await shotForDocs(page, '10-bot-list')
 
   // 列表页（#/）每行与左栏同一个状态
   await page.locator('[data-testid="bot-rows"] .bot-row[data-id="atlas"]').waitFor()
@@ -183,7 +188,7 @@ test('模拟层：欢迎页三态分组、登录、未安装的安装指引', sk
   assert.equal(await page.locator('.group-title', { hasText: '去登录' }).count(), 1)
   await page.locator('details.fold summary', { hasText: '更多' }).click()
   await page.getByText('npm i -g @google/gemini-cli').waitFor()
-  await shot(page, '04-welcome')
+  await shotForDocs(page, '04-welcome')
 
   await page.locator('.agent-card', { hasText: 'Codex' }).getByRole('button', { name: '去登录' }).click()
   await page.getByText('WXYZ-4821').waitFor()
@@ -205,7 +210,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   // 第一步：名称与预设头像
   await page.getByTestId('wizard-name').fill('Echo')
   await page.getByTestId('avatar-fox-orange').click()
-  await shot(page, '10-wizard-identity')
+  await shotForDocs(page, '10-wizard-identity')
   await page.getByTestId('wizard-next').click()
 
   // 第二步：本地智能体、模型、思考强度、角色与要求
@@ -215,7 +220,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   await page.getByTestId('wizard-instructions').fill('只评审前端改动，指出问题但不动手改代码。')
   await page.getByTestId('wizard-thought').waitFor()
   await page.getByTestId('wizard-thought').selectOption('high')
-  await shot(page, '14-wizard-brain')
+  await shotForDocs(page, '14-wizard-brain')
   await page.getByTestId('wizard-next').click()
 
   // 第三步：新建环境（目录 + 共享变量）
@@ -238,7 +243,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   await page.fill('#ev-key', 'NPM_TOKEN')
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await page.getByTestId('env-row').waitFor()
-  await shot(page, '16-wizard-environment')
+  await shotForDocs(page, '16-wizard-environment')
   await page.getByTestId('wizard-next').click()
 
   // 第四步：飞书与 GitHub 都可以配置，也都可以跳过
@@ -249,7 +254,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
     const dump = await page.evaluate(() => ({ qr: document.querySelector('.qr')?.outerHTML || null, pane: document.querySelector('[data-pane="connections"]')?.innerText?.slice(0, 800) || null }))
     throw new Error(`二维码没有出现：${JSON.stringify(dump)}；原始错误 ${err.message}`)
   }
-  await shot(page, '11-wizard-feishu-scan')
+  await shotForDocs(page, '11-wizard-feishu-scan')
   await page.getByTestId('feishu-permissions').waitFor()
   await shot(page, '12-wizard-feishu-permissions')
   await page.getByRole('button', { name: '重新检测' }).click()
@@ -277,7 +282,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   assert.equal(made.feishu.appId, 'cli_new123')
   assert.equal(made.channels.feishu, true)
   assert.equal(await page.evaluate(() => window.__ocbMock.profiles.get('echo').profile.agent.role), '前端审查员')
-  await shot(page, '19-after-create')
+  await shotForDocs(page, '19-after-create')
   await assertClean(page)
   await page.ctx.close()
 })
@@ -368,7 +373,7 @@ test('模拟层：工作台同时展示本地对话与活动摘要', skip, async
   const activityBox = await page.locator('.workspace-activity').boundingBox()
   assert.ok(chatBox && activityBox)
   assert.ok(Math.abs(chatBox.y + chatBox.height - (activityBox.y + activityBox.height)) <= 1, '对话输入框底部应与右侧活动列底部齐平')
-  await shot(page, '20-bot-workspace')
+  await shotForDocs(page, '20-bot-workspace')
   await page.locator('.chat-body').evaluate((body) => {
     for (let i = 0; i < 100; i++) {
       const item = document.createElement('article')
@@ -424,7 +429,7 @@ test('模拟层：活动页四块、运行详情事实头与时间线、实时�
   await page.evaluate(() => window.__ocbMock.advanceRun('r_live', 2))
   await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-timeline"] .tl').length > n, before)
   assert.match(await page.getByTestId('run-timeline').innerText(), /run_tests|修改|支付/)
-  await shot(page, '21-run-detail')
+  await shotForDocs(page, '21-run-detail')
   await assertClean(page)
   await page.ctx.close()
 })
@@ -468,7 +473,7 @@ test('模拟层：档案——只显示当前保存状态与更新时间，保�
   assert.equal(saved.permissions.kinds.execute, 'deny')
   assert.notEqual(await page.evaluate(() => window.__ocbMock.profiles.get('atlas').updatedAt), before)
   assert.equal(await page.evaluate(() => 'profileVersion' in window.__ocbMock.members.get('atlas')), false)
-  await shot(page, '24-bot-profile')
+  await shotForDocs(page, '24-bot-profile')
 
   assert.equal(await page.getByTestId('mcp-row').count(), 2)
   await page.getByTestId('mcp-row').first().getByRole('button', { name: '移除' }).click()
@@ -504,7 +509,7 @@ test('模拟层：环境——改动目录后提示受影响的 Bot，删除被�
   // 共享环境等于共享密钥：引用的 Bot 派活范围不同时先提示
   await page.getByTestId('env-audience').waitFor()
   await page.getByTestId('env-used-by').getByText('小K').waitFor()
-  await shot(page, '30-env-edit')
+  await shotForDocs(page, '30-env-edit')
 
   // 改目录 → 保存 → 列出需要重启的 Bot，并可「全部重启」
   await page.getByTestId('dir-add').click()
@@ -613,7 +618,7 @@ test('模拟层：待处理四类各有一条，批准与已知悉都在页面�
   for (const type of ['approval', 'attention', 'uncertain', 'chain']) {
     assert.equal(await page.locator(`.inbox-group[data-type="${type}"][data-count="1"]`).count(), 1, `${type} 应当有一条`)
   }
-  await shot(page, '40-inbox')
+  await shotForDocs(page, '40-inbox')
 
   // 批准：在管理页作答
   await page.getByTestId('approval-allow').click()
@@ -683,7 +688,7 @@ test('模拟层：设置页与开机自启', skip, async () => {
   await page.getByTestId('system-info').getByText('0.1.0').waitFor()
   await page.getByTestId('autostart-switch').check()
   await page.waitForFunction(() => document.querySelector('[data-testid="autostart-switch"]')?.checked && !document.querySelector('[data-testid="autostart-switch"]').disabled)
-  await shot(page, '41-settings')
+  await shotForDocs(page, '41-settings')
   await assertClean(page)
   await page.ctx.close()
 })
