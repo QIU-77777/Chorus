@@ -53,6 +53,7 @@ ocb start
    - 大脑：选择本地智能体、模型与思考强度，填写角色与分工。
    - 环境：选择一个已有环境，或新建环境并选择项目目录。
    - 连接：飞书与 GitHub 都可以跳过，创建后再配。
+   - 确认并检查摘要，然后创建并启动。
 3. 创建后默认落在「档案」，切到最后一个标签「工作台」即可对话；需要加入飞书群时，再到「账号」页配置飞书应用并邀请进群。
 
 页面随时可以用 `ocb open` 重新打开。
@@ -69,7 +70,7 @@ ocb start
 
 <img src="docs/product/screenshots/04-welcome.png" alt="欢迎页">
 
-### 2. 新建向导：四步配好一个 Bot
+### 2. 新建向导：五步配好一个 Bot
 
 <table>
   <tr>
@@ -90,6 +91,12 @@ ocb start
     <td width="50%" valign="top">
       <img src="docs/product/screenshots/11-wizard-feishu-scan.png" alt="向导第四步：连接">
       <p align="center"><b>连接</b>：飞书与 GitHub 都能跳过，创建后再配</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" valign="top">
+      <img src="docs/product/screenshots/18-wizard-confirm.png" alt="向导第五步：确认">
+      <p align="center"><b>确认</b>：核对摘要后创建并启动</p>
     </td>
   </tr>
 </table>
