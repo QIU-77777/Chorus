@@ -498,14 +498,15 @@ button.agent-card:hover { border-color: var(--outline-hover); }
 
 /* ── Bot 列表 ── */
 .bot-rows { gap: 0; }
-/* 各列按内容定宽，间距一致；剩余空间交给 harness 后面的弹性占位列，
-   状态胶囊与按钮仍贴右边缘。
+/* 四组：Bot 身份（头像 + 名字职责）→ agent runtime → 进程概况 + 状态 → 按钮。
+   各列按内容定宽，剩余空间交给按钮前面的弹性占位列，按钮仍贴右边缘。
    之前 activity 是 1fr，独占 438px 而内容最多 182px，右边空 256-354px，
    把 agent runtime 和状态胶囊推得离活动文字很远。
    胶囊列必须定宽（工作中 70 / 等待处理 82 / 空闲 57），放开 auto 会把前面
-   的列整体推来推去，agent runtime 的起点每行都不一样。 */
-.bot-row { display: grid; grid-template-columns: auto 110px 200px 180px minmax(0, 1fr) 84px auto; align-items: center; gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
-.bot-row > .pill { justify-self: start; }
+   的列整体推来推去，agent runtime 的起点每行都不一样。
+   「进程概况 + 状态」组内间距收窄到 10px，视觉上读成一组；组间是 --sp-lg。 */
+.bot-row { display: grid; grid-template-columns: auto 110px 180px 200px 84px minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
+.bot-row > .pill { justify-self: start; margin-left: calc(var(--sp-lg) * -1 + 10px); }
 .bot-row-fill { min-width: 0; }
 .bot-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
 .bot-row:last-child { border-bottom-width: 1px; border-radius: 0 0 var(--radius) var(--radius); }
