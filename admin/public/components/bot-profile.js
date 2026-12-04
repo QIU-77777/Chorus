@@ -8,9 +8,10 @@ import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { getMember, store } from '../core/store.js'
 import { UNMAPPED_AGENT } from '../core/status.js'
-import { deepEqual } from '../core/util.js'
+import { deepEqual, thoughtLabel } from '../core/util.js'
 import { StateBlock, ErrorBlock } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
+import { Select } from '../ui/select.js'
 import { showDialog, useDialogClose, confirmDialog } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
 import { useStore } from '../core/hooks.js'
@@ -142,24 +143,41 @@ export function ProfilePanel({ memberId, agent, profile, onChanged }) {
       <section class="section">
         <div class="field">
           <div class="row" style="gap:6px"><label for="pf-agent">${t.profile.agent}</label><${Hint} text=${t.profile.agentHint} /></div>
-          <select id="pf-agent" class="input" data-testid="agent-select" value=${registryId} onChange=${(event) => switchAgent(event.target.value)}>
-            ${registryId === UNMAPPED_AGENT ? html`<option value=${UNMAPPED_AGENT} disabled>${t.agent.pickUnmapped}</option>` : null}
-            ${agents.map((item) => html`<option key=${item.registryId} value=${item.registryId}>${item.name}${item.state === 'ready' ? '' : t.agent.pickNotReady}</option>`)}
-          </select>
+          <${Select}
+            id="pf-agent"
+            testId="agent-select"
+            value=${registryId}
+            options=${[
+              ...(registryId === UNMAPPED_AGENT ? [{ value: UNMAPPED_AGENT, label: t.agent.pickUnmapped, disabled: true }] : []),
+              ...agents.map((item) => ({ value: item.registryId, label: `${item.name}${item.state === 'ready' ? '' : t.agent.pickNotReady}` })),
+            ]}
+            onChange=${switchAgent}
+          />
         </div>
         <div class="field">
           <label for="pf-model">${t.profile.model}</label>
-          <select id="pf-model" class="input" data-testid="profile-model" value=${draft.agent?.model || ''} disabled=${models == null} onChange=${(event) => setAgent('model', event.target.value || null)}>
-            <option value="">${models == null ? t.agent.modelLoading : t.profile.modelDefault}</option>
-            ${(models?.models || []).map((item) => html`<option key=${item.id} value=${item.id}>${item.name || item.id}</option>`)}
-          </select>
+          <${Select}
+            id="pf-model"
+            testId="profile-model"
+            value=${draft.agent?.model || ''}
+            disabled=${models == null}
+            options=${[
+              { value: '', label: models == null ? t.agent.modelLoading : t.profile.modelDefault },
+              ...(models?.models || []).map((item) => ({ value: item.id, label: item.name || item.id })),
+            ]}
+            onChange=${(value) => setAgent('model', value || null)}
+          />
         </div>
         ${thoughtOptions
           ? html`<div class="field">
               <label for="pf-thought">${t.profile.thoughtLevel}</label>
-              <select id="pf-thought" class="input" data-testid="profile-thought" value=${draft.agent?.thoughtLevel || models.thoughtLevel.current || ''} onChange=${(event) => setAgent('thoughtLevel', event.target.value || null)}>
-                ${thoughtOptions.map((item) => html`<option key=${item.id} value=${item.id}>${item.name || item.id}</option>`)}
-              </select>
+              <${Select}
+                id="pf-thought"
+                testId="profile-thought"
+                value=${draft.agent?.thoughtLevel || models.thoughtLevel.current || ''}
+                options=${thoughtOptions.map((item) => ({ value: item.id, label: thoughtLabel(item) }))}
+                onChange=${(value) => setAgent('thoughtLevel', value || null)}
+              />
             </div>`
           : null}
       </section>
@@ -273,10 +291,12 @@ function McpDialog({ http }) {
     ${http
       ? html`<div class="field">
           <label for="mcp-type">${t.profile.mcpType}</label>
-          <select id="mcp-type" class="input" value=${form.type} onChange=${(event) => set('type', event.target.value)}>
-            <option value="stdio">stdio</option>
-            <option value="http">http</option>
-          </select>
+          <${Select}
+            id="mcp-type"
+            value=${form.type}
+            options=${[{ value: 'stdio', label: 'stdio' }, { value: 'http', label: 'http' }]}
+            onChange=${(value) => set('type', value)}
+          />
         </div>`
       : html`<input type="hidden" value="stdio" />`}
     ${form.type === 'http'

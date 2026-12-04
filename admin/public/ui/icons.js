@@ -26,3 +26,4 @@ export const IconMore = ({ size = 14 }) => base(size, html`<path d="M3.5 8h.01M8
 export const IconPlus = ({ size = 14 }) => base(size, html`<path d="M8 3.5v9M3.5 8h9" />`)
 export const IconBack = ({ size = 14 }) => base(size, html`<path d="M10 3.5L5.5 8l4.5 4.5" />`)
 export const IconChevron = ({ size = 14 }) => base(size, html`<path d="M6 3.5L10.5 8 6 12.5" />`)
+export const IconCheck = ({ size = 14 }) => base(size, html`<path d="M3 8.5l3.2 3.2L13 5" />`)

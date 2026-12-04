@@ -60,6 +60,20 @@ const shotForDocs = async (page, name) => {
 // delay 是 mock 自动推进向导/登录等流程的毫秒数。500ms 在慢运行器上也不会走完中间态。
 const mockUrl = (q = '1', extra = '') => `${h.daemon.origin}/?mock=${q}&delay=500&latency=0${extra}`
 
+/** 自绘下拉：点触发器选一项，同时校验默认向下展开、箭头离右边界留出间距 */
+async function chooseOption(page, testId, value) {
+  const trigger = page.getByTestId(testId)
+  const triggerBox = await trigger.boundingBox()
+  await trigger.click()
+  const pop = page.locator('.select').filter({ has: trigger }).locator('.select-pop')
+  await pop.waitFor({ state: 'visible' })
+  const popBox = await pop.boundingBox()
+  assert.ok(popBox.y >= triggerBox.y + triggerBox.height, '下拉应默认向下展开')
+  const chevronBox = await trigger.locator('.select-chevron').boundingBox()
+  assert.ok(triggerBox.x + triggerBox.width - (chevronBox.x + chevronBox.width) >= 8, '箭头离右边界应留出间距')
+  await pop.locator(`[data-value="${value}"]`).click()
+}
+
 /** 页面可见文字里不得出现旧术语，也不得出现缺失文案的占位符、标签源码或对象 */
 async function assertClean(page) {
   const text = await page.locator('body').innerText()
@@ -219,7 +233,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   await page.getByTestId('wizard-role').fill('前端审查员')
   await page.getByTestId('wizard-instructions').fill('只评审前端改动，指出问题但不动手改代码。')
   await page.getByTestId('wizard-thought').waitFor()
-  await page.getByTestId('wizard-thought').selectOption('high')
+  await chooseOption(page, 'wizard-thought', 'high')
   await shotForDocs(page, '14-wizard-brain')
   await page.getByTestId('wizard-next').click()
 
@@ -299,7 +313,7 @@ test('模拟层：跳过飞书与 GitHub 创建 Bot，本地对话可用', skip,
   await page.getByTestId('wizard-next').click()
   await page.locator('#as-model').waitFor()
   await page.getByTestId('wizard-next').click()
-  await page.getByTestId('wizard-env').selectOption('pay')
+  await chooseOption(page, 'wizard-env', 'pay')
   await page.getByTestId('wizard-next').click()
   await page.getByTestId('skip-feishu').click()
   await page.getByTestId('skip-github').click()
@@ -339,7 +353,7 @@ test('模拟层：向导的已有应用入口与验证失败', skip, async () =>
   await page.getByTestId('wizard-next').click()
   await page.locator('#as-model').waitFor()
   await page.getByTestId('wizard-next').click()
-  await page.getByTestId('wizard-env').selectOption('pay')
+  await chooseOption(page, 'wizard-env', 'pay')
   await page.getByTestId('wizard-next').click()
   await page.getByTestId('feishu-start').click()
   await page.locator('#feishu-existing summary').click()
@@ -474,7 +488,7 @@ test('模拟层：档案——只显示当前保存状态与更新时间，保�
   }
 
   const before = await page.evaluate(() => window.__ocbMock.profiles.get('atlas').updatedAt)
-  await page.getByTestId('profile-model').selectOption('claude-sonnet-5')
+  await chooseOption(page, 'profile-model', 'claude-sonnet-5')
   await page.getByTestId('persona-role').fill('审查组长')
   await page.getByTestId('perm-deny-execute').click()
   assert.equal(await page.getByTestId('profile-state').innerText(), '有未保存的改动')

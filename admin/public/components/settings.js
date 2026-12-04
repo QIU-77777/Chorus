@@ -6,6 +6,7 @@ import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { StateBlock, ErrorBlock } from '../ui/blocks.js'
+import { Select } from '../ui/select.js'
 import { Hint } from '../ui/hint.js'
 import { toast } from '../ui/toast.js'
 import { copyText, duration } from '../core/util.js'
@@ -112,9 +113,13 @@ export function Settings() {
         </div>
         <div class="row">
           <label class="grow" for="st-level"><strong>${t.settings.logLevel}</strong></label>
-          <select id="st-level" class="input" style="width:140px" value=${settings.logLevel} onChange=${(e) => patchSetting({ logLevel: e.target.value })}>
-            ${['debug', 'info', 'warn', 'error'].map((l) => html`<option key=${l} value=${l}>${l}</option>`)}
-          </select>
+          <${Select}
+            id="st-level"
+            style="width:140px"
+            value=${settings.logLevel}
+            options=${['debug', 'info', 'warn', 'error'].map((l) => ({ value: l, label: l }))}
+            onChange=${(value) => patchSetting({ logLevel: value })}
+          />
         </div>
       </section>
       <section class="section">

@@ -10,6 +10,7 @@ import { watchFlow } from '../core/flow.js'
 import { getMember, setStatus } from '../core/store.js'
 import { Avatar, Qr, StateBlock, ErrorBlock, Spinner } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
+import { Select } from '../ui/select.js'
 import { showDialog, useDialogClose } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
 import { useStore } from '../core/hooks.js'
@@ -480,9 +481,13 @@ export function PeoplePicker({ memberId, exclude = [], single = false }) {
   return html`<div class="stack">
     <div class="field">
       <label for="pp-chat">${t.collab.pickChat}</label>
-      <select id="pp-chat" class="input" data-testid="pp-chat" value=${chatId} onChange=${(e) => pickChat(e.target.value)}>
-        ${chats.map((c) => html`<option key=${c.chatId} value=${c.chatId}>${c.name}</option>`)}
-      </select>
+      <${Select}
+        id="pp-chat"
+        testId="pp-chat"
+        value=${chatId}
+        options=${chats.map((c) => ({ value: c.chatId, label: c.name }))}
+        onChange=${pickChat}
+      />
     </div>
     <div class="field">
       <span class="label">${t.collab.pickPeople}</span>

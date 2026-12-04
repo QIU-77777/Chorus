@@ -118,6 +118,15 @@ export function shortId(id) {
 export const pathBase = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 
 /**
+ * 思考强度显示名。智能体可能把选项名报成 "thinking: high"，
+ * 页面上只显示 "high"；选项值保持原样。
+ */
+export function thoughtLabel(option) {
+  const raw = typeof option === 'string' ? option : option?.name || option?.id || ''
+  return String(raw).replace(/^thinking\s*:\s*/i, '')
+}
+
+/**
  * 深度相等，忽略对象键的顺序。用于「有没有未保存的改动」这类比对。
  *
  * 不能用 JSON.stringify 直接比：对象展开后被改写的那个键会排到末尾，

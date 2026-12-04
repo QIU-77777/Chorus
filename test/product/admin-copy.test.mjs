@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { rawCopy } from '../../admin/public/copy.zh.js'
 import { deriveStatus } from '../../admin/public/core/status.js'
+import { thoughtLabel } from '../../admin/public/core/util.js'
 
 const PUBLIC = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'admin', 'public')
 const BANNED = /实例|后端|OAR|运行时|智体|backend|runtime/i
@@ -43,6 +44,12 @@ test('代码里引用的文案键都已定义', () => {
 test('页面源码没有残留旧术语（页面文字与注释之外的标识符除外）', () => {
   const html = readFileSync(join(PUBLIC, 'index.html'), 'utf8')
   assert.doesNotMatch(html, BANNED)
+})
+
+test('思考强度选项只显示档位，不显示 thinking: 前缀', () => {
+  assert.equal(thoughtLabel({ id: 'high', name: 'thinking: high' }), 'high')
+  assert.equal(thoughtLabel('Thinking: medium'), 'medium')
+  assert.equal(thoughtLabel({ id: 'low' }), 'low')
 })
 
 test('档案页面不包含版本历史相关控件与接口', () => {

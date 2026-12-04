@@ -8,7 +8,7 @@
 import { api } from './api.js'
 import { onEvent } from './events.js'
 import { t } from '../ui/i18n.js'
-import { relTime } from './util.js'
+import { relTime, thoughtLabel } from './util.js'
 import { outcomeText } from './runfmt.js'
 
 const cache = new Map() // memberId -> { runs, sessions, at }
@@ -94,7 +94,7 @@ export function agentCaps(registryId) {
 const nameIn = (list, id) => (list || []).find((x) => x.id === id)?.name || id
 
 export const modelName = (registryId, id) => (id ? nameIn(agentCaps(registryId)?.models, id) : null)
-export const thoughtName = (registryId, id) => (id ? nameIn(agentCaps(registryId)?.thoughtLevel?.options, id) : null)
+export const thoughtName = (registryId, id) => (id ? thoughtLabel(nameIn(agentCaps(registryId)?.thoughtLevel?.options, id)) : null)
 
 /**
  * 左栏那一行：工作中显示当前任务的会话标题（前 20 字），空闲显示最近一次运行，停止显示停止原因。

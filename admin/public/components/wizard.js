@@ -12,6 +12,7 @@ import { navigate } from '../core/router.js'
 import { store, loadMembers, loadAgents, loadEnvironments, getAgent, getEnvironment } from '../core/store.js'
 import { StateBlock, Avatar, avatarPresets, DefaultAvatarMark } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
+import { Select } from '../ui/select.js'
 import { confirmDialog } from '../ui/dialog.js'
 import { useStore } from '../core/hooks.js'
 import { AgentCard } from './agents.js'
@@ -19,7 +20,7 @@ import { FeishuSetup } from './feishu-setup.js'
 import { GithubSetup } from './github-setup.js'
 import { EnvVars } from './env-vars.js'
 import { DirListField } from './dirs.js'
-import { pathBase } from '../core/util.js'
+import { pathBase, thoughtLabel } from '../core/util.js'
 import { thoughtName } from '../core/activity.js'
 
 const STEPS = ['identity', 'brain', 'environment', 'connections', 'confirm']
@@ -121,23 +122,27 @@ function BrainStep({ value, onChange }) {
     </div>
     <div class="field">
       <label for="as-model">${t.profile.model}</label>
-      <select
+      <${Select}
         id="as-model"
-        class="input"
         value=${caps == null ? '' : value.model || ''}
-        onChange=${(event) => onChange({ ...value, model: event.target.value || null })}
         disabled=${caps == null}
-      >
-        <option value="">${caps == null ? t.agent.modelLoading : t.profile.modelDefault}</option>
-        ${(caps?.models || []).map((model) => html`<option key=${model.id} value=${model.id}>${model.name || model.id}</option>`)}
-      </select>
+        options=${[
+          { value: '', label: caps == null ? t.agent.modelLoading : t.profile.modelDefault },
+          ...(caps?.models || []).map((model) => ({ value: model.id, label: model.name || model.id })),
+        ]}
+        onChange=${(next) => onChange({ ...value, model: next || null })}
+      />
     </div>
     ${thought
       ? html`<div class="field">
           <label for="as-thought">${t.profile.thoughtLevel}</label>
-          <select id="as-thought" class="input" data-testid="wizard-thought" value=${value.thoughtLevel || thought.current || ''} onChange=${(event) => onChange({ ...value, thoughtLevel: event.target.value || null })}>
-            ${thought.options.map((option) => html`<option key=${option.id} value=${option.id}>${option.name || option.id}</option>`)}
-          </select>
+          <${Select}
+            id="as-thought"
+            testId="wizard-thought"
+            value=${value.thoughtLevel || thought.current || ''}
+            options=${thought.options.map((option) => ({ value: option.id, label: thoughtLabel(option) }))}
+            onChange=${(next) => onChange({ ...value, thoughtLevel: next || null })}
+          />
         </div>`
       : null}
     <div class="field">
@@ -195,9 +200,13 @@ function EnvStep({ value, onChange }) {
     ${mode === 'pick'
       ? html`<div class="field">
           <label for="wz-env">${t.wizard.envPick}</label>
-          <select id="wz-env" class="input" data-testid="wizard-env" value=${value.environmentId || ''} onChange=${(event) => onChange({ ...value, environmentId: event.target.value })}>
-            ${existing.map((environment) => html`<option key=${environment.id} value=${environment.id}>${environment.name}</option>`)}
-          </select>
+          <${Select}
+            id="wz-env"
+            testId="wizard-env"
+            value=${value.environmentId || ''}
+            options=${existing.map((environment) => ({ value: environment.id, label: environment.name }))}
+            onChange=${(next) => onChange({ ...value, environmentId: next })}
+          />
         </div>
         ${env
           ? html`<div class="stack-sm" data-testid="wizard-env-dirs">

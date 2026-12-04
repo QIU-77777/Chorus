@@ -292,6 +292,24 @@ textarea.input { font-family: var(--mono); font-size: 12.5px; resize: vertical; 
 .input:focus-visible { outline: none; border-color: var(--ink); }
 .input[aria-invalid='true'] { border-color: var(--danger); }
 .field-error { color: var(--danger); font-size: 12.5px; }
+
+/* 自绘单选下拉：触发器沿用 .input，弹层用 popover 顶层，样式跟着主题走 */
+.select { position: relative; display: block; }
+.select-trigger { display: flex; align-items: center; gap: var(--sp-sm); text-align: left; padding-right: 38px; cursor: pointer; }
+.select-trigger:disabled { cursor: not-allowed; opacity: .55; }
+.select-trigger .select-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-trigger .select-chevron { position: absolute; right: 12px; top: 50%; transform: translateY(-50%) rotate(90deg); color: var(--body-mid); pointer-events: none; display: flex; }
+.select-trigger[aria-expanded='true'] .select-chevron { transform: translateY(-50%) rotate(270deg); }
+.select-pop {
+  margin: 0; padding: 6px; overflow: auto; max-height: min(320px, 60vh);
+  border: 1px solid var(--hairline); border-radius: var(--radius);
+  background: var(--canvas-card); color: var(--ink); box-shadow: var(--shadow-overlay);
+}
+.select-option { display: flex; align-items: center; gap: var(--sp-sm); width: 100%; min-height: 32px; padding: 6px var(--sp-md); border: 0; border-radius: 6px; background: transparent; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.select-option:hover, .select-option:focus-visible { background: var(--canvas-soft); outline: none; }
+.select-option[aria-selected='true'] { font-weight: 600; }
+.select-option .select-check { margin-left: auto; display: flex; color: var(--ink); }
+.select-option:disabled { color: var(--body-mid); cursor: default; }
 .switch { position: relative; width: 40px; height: 24px; flex: none; }
 .switch input { appearance: none; width: 100%; height: 100%; margin: 0; border-radius: var(--pill); background: var(--canvas-mid); cursor: pointer; transition: background 0.15s; }
 .switch input:checked { background: var(--ink); }

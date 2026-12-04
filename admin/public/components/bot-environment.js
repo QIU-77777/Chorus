@@ -8,6 +8,7 @@ import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { store, getMember, getEnvironment, refreshMember, loadEnvironments } from '../core/store.js'
 import { StateBlock, ErrorBlock } from '../ui/blocks.js'
+import { Select } from '../ui/select.js'
 import { toast } from '../ui/toast.js'
 import { useStore } from '../core/hooks.js'
 import { EnvVars } from './env-vars.js'
@@ -55,10 +56,14 @@ export function EnvironmentPanel({ memberId, onChanged }) {
         ${store.environments.length
           ? html`<div class="field">
               <label for="bot-env">${t.botenv.pick}</label>
-              <select id="bot-env" class="input" data-testid="env-select" value=${m.environmentId || ''} disabled=${busy} onChange=${(e) => pick(e.target.value)}>
-                <option value="">${t.botenv.none}</option>
-                ${store.environments.map((e) => html`<option key=${e.id} value=${e.id}>${e.name}</option>`)}
-              </select>
+              <${Select}
+                id="bot-env"
+                testId="env-select"
+                value=${m.environmentId || ''}
+                disabled=${busy}
+                options=${[{ value: '', label: t.botenv.none }, ...store.environments.map((e) => ({ value: e.id, label: e.name }))]}
+                onChange=${pick}
+              />
             </div>`
           : html`<${StateBlock} kind="empty" title=${t.botenv.none} text=${t.botenv.noneText} actions=${html`<a class="btn btn-primary" href="#/envs">${t.botenv.create}</a>`} />`}
         ${restart ? html`<div class="banner banner-warn">${t.botenv.saved}</div>` : null}
