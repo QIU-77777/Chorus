@@ -498,13 +498,16 @@ button.agent-card:hover { border-color: var(--outline-hover); }
 
 /* ── Bot 列表 ── */
 .bot-rows { gap: 0; }
-/* 状态胶囊列定宽：胶囊宽度随状态文字变化（工作中 70 / 等待处理 82 / 空闲 57），
-   放开 auto 会把前面的列整体推来推去，agent runtime 那列的起点每行都不一样。
-   84px 容得下最长的「等待处理」，胶囊靠左，右边留白。
-   试过把 activity 也定宽来统一四列间距，但行宽固定 1128px 而内容只占约 800px，
-   剩余空间无论放哪都会留下一大块空白，或让按钮离开右边缘。保留 1fr 更平衡。 */
-.bot-row { display: grid; grid-template-columns: auto minmax(120px, 200px) minmax(0, 1fr) minmax(0, 200px) 84px auto; align-items: center; gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
-.bot-row > .pill { justify-self: start; }
+/* 左右两块：B 块（Bot 身份 → agent runtime）贴左，A 块（进程概况 + 状态 → 按钮）贴右，
+   两块之间的弹性列吸收剩余空间，窗口拉缩时只拉伸这段间距，各列宽度不变。
+   之前 activity 是 1fr，独占 438px 而内容最多 182px，右边空 256-354px，
+   把 agent runtime 和状态胶囊推得离活动文字很远。
+   胶囊列必须定宽（工作中 70 / 等待处理 82 / 空闲 57），放开 auto 会把前面
+   的列整体推来推去，agent runtime 的起点每行都不一样。
+   A 块内「活动 + 状态」间距收窄到 10px，视觉上读成一组；其余是 --sp-lg。 */
+.bot-row { display: grid; grid-template-columns: auto 110px 180px minmax(0, 1fr) 200px 84px auto; align-items: center; column-gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
+.bot-row > .pill { justify-self: start; margin-left: calc(var(--sp-lg) * -1 + 10px); }
+.bot-row-fill { min-width: 0; }
 .bot-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
 .bot-row:last-child { border-bottom-width: 1px; border-radius: 0 0 var(--radius) var(--radius); }
 .bot-row:only-child { border-radius: var(--radius); }
@@ -513,7 +516,13 @@ a.bot-row:hover { background: var(--canvas-soft); text-decoration: none; }
 .bot-row-name { color: var(--ink); }
 .bot-row-activity { color: var(--body); }
 .bot-row-harness { font-size: 12.5px; }
-@media (max-width: 900px) { .bot-row { grid-template-columns: auto 1fr auto; } .bot-row-activity, .bot-row-harness { display: none; } }
+/* 窄屏只留头像、名字、状态、按钮四列；占位列必须一起隐藏，否则子元素数与列数对不上 */
+/* 860-1100px：侧栏还在（264px），内容区只剩不到 800px，容不下全部列。
+   收起活动文字，A 块只留状态胶囊与按钮；B 块保持身份 + agent runtime。 */
+@media (max-width: 1100px) { .bot-row { grid-template-columns: auto 110px 180px minmax(0, 1fr) 84px auto; } .bot-row-activity { display: none; } }
+/* 860px 以下侧栏折成单列，内容区变宽，但页面本身已窄：只留头像、名字、状态、按钮。
+   占位列必须一起隐藏，否则子元素数与列数对不上，按钮会掉到下一行。 */
+@media (max-width: 900px) { .bot-row { grid-template-columns: auto minmax(0, 1fr) auto auto; } .bot-row-activity, .bot-row-harness, .bot-row-fill { display: none; } }
 .bot-avatar { position: relative; flex: none; display: inline-block; width: var(--s); height: var(--s); }
 .bot-avatar-badge { position: absolute; right: -3px; bottom: -3px; border-radius: 50%; border: 2px solid var(--canvas-card); display: inline-grid; line-height: 0; }
 .bot-head { display: flex; align-items: center; gap: var(--sp-lg); margin-bottom: var(--sp-xl); flex-wrap: wrap; }
