@@ -43,8 +43,9 @@ export function Hint({ text }) {
     const onToggle = (e) => {
       if (e.newState === 'open') place()
     }
-    // 鼠标移开 1 秒后关闭。原生 popover 不会因为鼠标移开而关，之前只能靠 Esc
+    // 鼠标移开 0.3 秒后关闭。原生 popover 不会因为鼠标移开而关，之前只能靠 Esc
     // 或点空白处，气泡会一直挂在那儿。
+    // 0.3 秒够鼠标从问号移到气泡上（移进气泡会取消计时），又不会让气泡滞留。
     // 移进气泡本身算继续阅读：取消计时，移出气泡才重新计时。
     let closeTimer = 0
     const onEnter = () => {
@@ -53,7 +54,7 @@ export function Hint({ text }) {
     }
     const onLeave = () => {
       clearTimeout(closeTimer)
-      closeTimer = setTimeout(() => pop.matches(':popover-open') && pop.hidePopover?.(), 1000)
+      closeTimer = setTimeout(() => pop.matches(':popover-open') && pop.hidePopover?.(), 300)
     }
     const onPopEnter = () => clearTimeout(closeTimer)
     pop.addEventListener('beforetoggle', onToggle)
