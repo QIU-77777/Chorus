@@ -8,15 +8,14 @@ import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { getMember, store } from '../core/store.js'
 import { UNMAPPED_AGENT } from '../core/status.js'
+import { deepEqual } from '../core/util.js'
 import { StateBlock, ErrorBlock } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
 import { showDialog, useDialogClose, confirmDialog } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
 import { useStore } from '../core/hooks.js'
 import { clockTime } from '../core/util.js'
-import { kindValue } from '../core/profile.js'
-
-const TOOL_KINDS = ['read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other']
+import { kindValue, normalizeProfile, TOOL_KINDS } from '../core/profile.js'
 
 const emptyForm = { name: '', type: 'stdio', command: '', args: '', url: '', headers: '', env: '' }
 const linesToPairs = (text) => {
@@ -88,12 +87,29 @@ export function ProfilePanel({ memberId, agent, profile, onChanged }) {
   const setAgent = (key, next) => patch((value) => ({ ...value, agent: { ...value.agent, [key]: next } }))
   const setKind = (kind, next) => patch((value) => ({ ...value, permissions: { kinds: { ...(value.permissions?.kinds || {}), [kind]: next } } }))
   const setMcp = (list) => patch((value) => ({ ...value, mcpServers: list }))
+  /** 换智能体：模型列表是按智能体拉的，所以模型与思考强度要跟着重选。
+   *  切回保存时的那个智能体就恢复原值 —— 否则用户「改回原样」后配置并不一致，
+   *  保存按钮还是亮的。 */
+  const switchAgent = (next) => {
+    if (next === registryId) return
+    const back = next === current?.agent?.registryId
+    patch((value) => ({
+      ...value,
+      agent: {
+        ...value.agent,
+        registryId: next,
+        model: back ? current.agent.model ?? null : null,
+        thoughtLevel: back ? current.agent.thoughtLevel ?? null : null,
+      },
+    }))
+  }
 
   const thoughtOptions = models?.thoughtLevel?.options || null
   const httpOk = models?.mcp?.http !== false
   const agents = store.agents.filter((item) => item.state === 'ready' || item.state === 'needs_login' || item.registryId === registryId)
   const identityLine = m?.feishu?.appId ? t.profile.identityLine.replace('{name}', m.name).replace('{appId}', m.feishu.appId) : ''
-  const dirty = current && JSON.stringify(draft) !== JSON.stringify(current)
+  // 归一化后再比：权限类别「缺失」与「显式 allow」是同一个意思
+  const dirty = current && !deepEqual(normalizeProfile(draft), normalizeProfile(current))
 
   const save = async () => {
     if (draft.agent?.registryId !== current?.agent?.registryId) {
@@ -126,11 +142,7 @@ export function ProfilePanel({ memberId, agent, profile, onChanged }) {
       <section class="section">
         <div class="field">
           <div class="row" style="gap:6px"><label for="pf-agent">${t.profile.agent}</label><${Hint} text=${t.profile.agentHint} /></div>
-          <select id="pf-agent" class="input" data-testid="agent-select" value=${registryId} onChange=${(event) => {
-            setAgent('registryId', event.target.value)
-            setAgent('model', null)
-            setAgent('thoughtLevel', null)
-          }}>
+          <select id="pf-agent" class="input" data-testid="agent-select" value=${registryId} onChange=${(event) => switchAgent(event.target.value)}>
             ${registryId === UNMAPPED_AGENT ? html`<option value=${UNMAPPED_AGENT} disabled>${t.agent.pickUnmapped}</option>` : null}
             ${agents.map((item) => html`<option key=${item.registryId} value=${item.registryId}>${item.name}${item.state === 'ready' ? '' : t.agent.pickNotReady}</option>`)}
           </select>

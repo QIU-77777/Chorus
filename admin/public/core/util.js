@@ -118,6 +118,24 @@ export function shortId(id) {
 export const pathBase = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 
 /**
+ * 深度相等，忽略对象键的顺序。用于「有没有未保存的改动」这类比对。
+ *
+ * 不能用 JSON.stringify 直接比：对象展开后被改写的那个键会排到末尾，
+ * 值改回原样、键序变了，stringify 就判定为不同 —— 表现为「改回原值后
+ * 保存按钮仍然是亮的」。数组顺序有意义，照常按顺序比。
+ */
+export function deepEqual(a, b) {
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (Array.isArray(a)) return a.length === b.length && a.every((item, i) => deepEqual(item, b[i]))
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  return keysA.every((key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]))
+}
+
+/**
  * 在飞书里打开一个群聊（docs/product/bot-admin.md §6.8「去飞书」）。
  * 域名是 lark 时换成国际版 applink。
  */
