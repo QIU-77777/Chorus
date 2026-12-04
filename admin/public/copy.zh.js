@@ -15,8 +15,6 @@ const zh = {
     confirm: '确定',
     close: '关闭',
     save: '保存',
-    back: '返回',
-    next: '下一步',
     skip: '跳过',
     done: '完成',
     edit: '编辑',
@@ -569,6 +567,8 @@ const zh = {
   wizard: {
     title: '新建 Bot',
     leave: '退出向导',
+    prev: '上一步',
+    next: '下一步',
     leaveConfirm: '退出后，已填写的内容不会保存。确定退出吗？',
     steps: { identity: 'Bot 身份', brain: '大脑', environment: '环境', connections: '连接', confirm: '确认并启动' },
     optional: '飞书与 GitHub 都可以跳过',

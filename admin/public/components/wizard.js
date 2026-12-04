@@ -330,14 +330,14 @@ export function Wizard({ route }) {
         </div>
         <div class="wizard-foot">
           <button class="btn btn-ghost" onClick=${leave}>${t.wizard.leave}</button>
-          ${step > 0 ? html`<button class="btn" onClick=${() => go(step - 1)}>${t.common.back}</button>` : null}
           <span class="grow"></span>
           ${key === 'connections' ? html`<span class="muted">${t.wizard.optional}</span>` : null}
+          ${step > 0 ? html`<button class="btn" onClick=${() => go(step - 1)} data-testid="wizard-prev">${t.wizard.prev}</button>` : null}
           ${key === 'confirm'
             ? html`<button class="btn btn-primary" onClick=${create} data-testid="wizard-create" disabled=${creating || !canNext}>
                 ${creating ? t.wizard.creating : t.wizard.create}
               </button>`
-            : html`<button class="btn btn-primary" onClick=${() => canNext && go(step + 1)} data-testid="wizard-next" disabled=${!canNext}>${t.common.next}</button>`}
+            : html`<button class="btn btn-primary" onClick=${() => canNext && go(step + 1)} data-testid="wizard-next" disabled=${!canNext}>${t.wizard.next}</button>`}
         </div>
       </div>
     </div>
