@@ -8,7 +8,7 @@ import { useEffect, useId, useRef } from '../vendor/preact-hooks.module.mjs'
 import { html } from './html.js'
 import { t } from './i18n.js'
 
-export function Hint({ text }) {
+export function Hint({ text, mark = '?' }) {
   const id = useId()
   const btnRef = useRef(null)
   const popRef = useRef(null)
@@ -77,7 +77,7 @@ export function Hint({ text }) {
   }, [text])
 
   return html`<span class="hint" data-hint="" style="display:inline-flex">
-    <button ref=${btnRef} type="button" class="hint-btn" popovertarget=${id} popovertargetaction="show" aria-label=${t.common.moreInfo}>?</button>
+    <button ref=${btnRef} type="button" class="hint-btn" popovertarget=${id} popovertargetaction="show" aria-label=${t.common.moreInfo}>${mark}</button>
     <div ref=${popRef} id=${id} popover="auto" class="hint-pop" role="tooltip">${text}</div>
   </span>`
 }

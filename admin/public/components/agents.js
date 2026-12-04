@@ -8,6 +8,7 @@ import { api } from '../core/api.js'
 import { watchFlow } from '../core/flow.js'
 import { loadAgents, store } from '../core/store.js'
 import { AgentIcon, Spinner, StateBlock, ErrorBlock } from '../ui/blocks.js'
+import { Hint } from '../ui/hint.js'
 import { showDialog, useDialogClose } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
 import { copyText } from '../core/util.js'
@@ -121,14 +122,28 @@ export async function handleCopyCmd(cmd) {
 
 /** 可选中的智能体卡片（向导里选本地智能体用） */
 export function AgentCard({ agent, onPick, selected = false }) {
-  // 向导里只显示扫描到的版本：registry 的 description 长短不可控，塞进小卡片会撑出横向滚动。
+  // 版本号直接显示；注册表简介放进标题旁的信息气泡，避免长文本撑开卡片。
   const sub = agent.version ? `${t.welcome.version} ${agent.version}` : ''
-  return html`<button type="button" class="agent-card" onClick=${() => onPick(agent)} aria-pressed=${String(selected)}>
+  const pick = () => onPick(agent)
+  return html`<div
+    class="agent-card"
+    role="button"
+    tabindex="0"
+    aria-pressed=${String(selected)}
+    onClick=${pick}
+    onKeyDown=${(event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return
+      event.preventDefault()
+      pick()
+    }}
+  >
     <${AgentIcon} agent=${agent} />
     <span class="meta"
-      ><span class="t">${agent.name}</span><br /><span class="d ellipsis" title=${sub}>${sub}</span></span
+      ><span class="t"
+        >${agent.name}${agent.description ? html`<${Hint} text=${agent.description} mark="!" />` : null}</span
+      ><br /><span class="d ellipsis" title=${sub}>${sub}</span></span
     >
-  </button>`
+  </div>`
 }
 
 const groupOfAgent = (a) => {
