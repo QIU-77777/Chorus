@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
+import { IconBack } from '../ui/icons.js'
 import { BotChat } from './bot-chat.js'
 import { ActivityPanel } from './bot-activity.js'
 
@@ -33,7 +34,7 @@ export function WorkspacePanel({ memberId, agent }) {
     </div>
     ${expanded
       ? html`<div class="stack">
-          <div><button class="btn btn-sm" data-testid="workspace-back" onClick=${() => setExpanded(false)}>← ${t.workspace.back}</button></div>
+          <div><button class="btn btn-sm" data-testid="workspace-back" onClick=${() => setExpanded(false)}><${IconBack} /> ${t.workspace.back}</button></div>
           <${ActivityPanel} memberId=${memberId} agent=${agent} />
         </div>`
       : null}

@@ -19,8 +19,8 @@ try {
 export const presetAvatar = (avatar) => avatarPresets.find((item) => item.preset === avatar?.preset) || null
 
 /** OCB 默认 Bot 头像：浅色填充与问号。 */
-export function DefaultAvatar({ size = 40, background = '#EEF1F5' }) {
-  return html`<span class="avatar avatar-default" style=${`--s:${size}px;--avatar-bg:${background}`} aria-hidden="true">
+export function DefaultAvatar({ size = 40 }) {
+  return html`<span class="avatar avatar-default" style=${`--s:${size}px`} aria-hidden="true">
     <span class="avatar-default-mark">?</span>
   </span>`
 }
@@ -31,7 +31,7 @@ export function DefaultAvatar({ size = 40, background = '#EEF1F5' }) {
 export function Avatar({ name, size = 40, brand = null, avatar = null, fallback = 'initial' }) {
   const vars = `--h:${hue(name)};--s:${size}px`
   const preset = presetAvatar(avatar)
-  if (preset?.preset === 'default') return html`<${DefaultAvatar} size=${size} background=${preset.background} />`
+  if (preset?.preset === 'default') return html`<${DefaultAvatar} size=${size} />`
   if (preset) {
     return html`<span class="avatar avatar-preset" style=${`--s:${size}px;--avatar-bg:${preset.background}`} aria-hidden="true">${preset.glyph}</span>`
   }

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T10:26:25Z",
-  "updated_at": "2026-12-04T08:06:50Z",
+  "updated_at": "2026-12-04T08:50:59Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -101,9 +101,9 @@
     },
     "admin/public/components/bot-activity.js": {
       "role": "index",
-      "sha256": "03d541f910ff1a6406561cb00e6c3f846a673bd155b1d6a8ed2896f14caa4ed7",
-      "size": 12843,
-      "normalized_sha256": "03d541f910ff1a6406561cb00e6c3f846a673bd155b1d6a8ed2896f14caa4ed7"
+      "sha256": "0b8d9f73312994b3767007d0a89f0b6857295c776976e5fd0795fdb672774603",
+      "size": 12915,
+      "normalized_sha256": "0b8d9f73312994b3767007d0a89f0b6857295c776976e5fd0795fdb672774603"
     },
     "admin/public/components/bot-chat.js": {
       "role": "index",
@@ -137,9 +137,9 @@
     },
     "admin/public/components/bot-workspace.js": {
       "role": "index",
-      "sha256": "861812cbd4559f5f4afb2edaec486e4b6b64eecfbebe8d8e35799c74e0d1e2c5",
-      "size": 1654,
-      "normalized_sha256": "861812cbd4559f5f4afb2edaec486e4b6b64eecfbebe8d8e35799c74e0d1e2c5"
+      "sha256": "671ac57248ba0d86186f073fd35fd0b5f5550906bed5d7ede902c47e707faa7e",
+      "size": 1708,
+      "normalized_sha256": "671ac57248ba0d86186f073fd35fd0b5f5550906bed5d7ede902c47e707faa7e"
     },
     "admin/public/components/dirs.js": {
       "role": "index",
@@ -191,9 +191,9 @@
     },
     "admin/public/components/run-detail.js": {
       "role": "index",
-      "sha256": "9874830d7d083f3e113b1cadf707ebfe792c4314c4e40592b7622b2dd7daa3e6",
-      "size": 9122,
-      "normalized_sha256": "9874830d7d083f3e113b1cadf707ebfe792c4314c4e40592b7622b2dd7daa3e6"
+      "sha256": "6dae46d23d609e93478232bd996422e7f2409bf149c03b3bd44c6ba947fafb81",
+      "size": 9254,
+      "normalized_sha256": "6dae46d23d609e93478232bd996422e7f2409bf149c03b3bd44c6ba947fafb81"
     },
     "admin/public/components/settings.js": {
       "role": "index",
@@ -359,15 +359,15 @@
     },
     "admin/public/styles.css": {
       "role": "index",
-      "sha256": "fea64fcdb823a8ea75bd9081a5697620f55e03f507979ecb45d94db1ff16b72a",
-      "size": 33800,
-      "normalized_sha256": "fea64fcdb823a8ea75bd9081a5697620f55e03f507979ecb45d94db1ff16b72a"
+      "sha256": "c9f606eb168f516f6c7f5a898956eb2042ea098b9a44c86d9ac2beee68d86688",
+      "size": 34025,
+      "normalized_sha256": "c9f606eb168f516f6c7f5a898956eb2042ea098b9a44c86d9ac2beee68d86688"
     },
     "admin/public/ui/blocks.js": {
       "role": "index",
-      "sha256": "8d01b115226a4cd660abce5ecafdbd4af908965f5f3e4ced182599d7c3ad6b1b",
-      "size": 5835,
-      "normalized_sha256": "8d01b115226a4cd660abce5ecafdbd4af908965f5f3e4ced182599d7c3ad6b1b"
+      "sha256": "6119a30b5b4f465bed4ecdfca972b544796ba556e9fcb9a9b16c0d5c2c07d5c9",
+      "size": 5753,
+      "normalized_sha256": "6119a30b5b4f465bed4ecdfca972b544796ba556e9fcb9a9b16c0d5c2c07d5c9"
     },
     "admin/public/ui/dialog.js": {
       "role": "index",
@@ -392,6 +392,12 @@
       "sha256": "392cf804818522cdc24bdbd27cab0f64758f04553b25196bd872244770dd03f7",
       "size": 282,
       "normalized_sha256": "392cf804818522cdc24bdbd27cab0f64758f04553b25196bd872244770dd03f7"
+    },
+    "admin/public/ui/icons.js": {
+      "role": "index",
+      "sha256": "4c8955a49e9288d0be0992b91ef8ee3d20c67293d86c9eb3a413f4accef1dd01",
+      "size": 1112,
+      "normalized_sha256": "4c8955a49e9288d0be0992b91ef8ee3d20c67293d86c9eb3a413f4accef1dd01"
     },
     "admin/public/ui/toast.js": {
       "role": "index",
@@ -437,9 +443,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "68a9dc00a23737fc22ca95950bd7f21c4080ed8ce3a1aeb446a2bd7ec2e121d9",
-      "size": 94529,
-      "normalized_sha256": "68a9dc00a23737fc22ca95950bd7f21c4080ed8ce3a1aeb446a2bd7ec2e121d9"
+      "sha256": "34d06cd0995bf9ea5ab820cd909d236d20ccdc7618a9eec203c4165e73dcdd4b",
+      "size": 94913,
+      "normalized_sha256": "34d06cd0995bf9ea5ab820cd909d236d20ccdc7618a9eec203c4165e73dcdd4b"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1871,9 +1877,9 @@
     },
     "test/product/admin-e2e.test.mjs": {
       "role": "index",
-      "sha256": "54f20229a50fab7f51277064120606a33734a2e33fe87b95c592bbe335ff5718",
-      "size": 39261,
-      "normalized_sha256": "54f20229a50fab7f51277064120606a33734a2e33fe87b95c592bbe335ff5718"
+      "sha256": "01fba6daf40758e2310e74bf3a019027932fe514e1811b6eb8bb2021987ad1fc",
+      "size": 39645,
+      "normalized_sha256": "01fba6daf40758e2310e74bf3a019027932fe514e1811b6eb8bb2021987ad1fc"
     },
     "test/product/admin-vendor.test.mjs": {
       "role": "index",
