@@ -89,6 +89,7 @@ function BotRow({ member: m, busy, onToggle }) {
     </div>
     <span class="bot-row-activity ellipsis" title=${line}>${line}</span>
     <span class="bot-row-harness muted ellipsis">${harnessLine(m, agent)}</span>
+    <span class="bot-row-fill" aria-hidden="true"></span>
     <${StatusPill} status=${s.key} title=${s.error?.message} />
     <button class="btn btn-sm" onClick=${() => onToggle(m)} disabled=${busy} aria-label=${`${active ? t.bots.stop : t.bots.start} ${m.name}`}>
       ${active ? t.bots.stop : t.bots.start}
