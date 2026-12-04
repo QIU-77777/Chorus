@@ -46,8 +46,10 @@ test('页面源码没有残留旧术语（页面文字与注释之外的标识�
   assert.doesNotMatch(html, BANNED)
 })
 
-test('思考强度选项只显示档位，不显示 thinking: 前缀', () => {
+test('思考强度选项只显示档位，不显示 Thinking 前缀', () => {
   assert.equal(thoughtLabel({ id: 'high', name: 'thinking: high' }), 'high')
+  assert.equal(thoughtLabel({ id: 'high', name: 'Thinking High' }), 'high')
+  assert.equal(thoughtLabel({ id: 'off', name: 'Thinking Off' }), 'off')
   assert.equal(thoughtLabel('Thinking: medium'), 'medium')
   assert.equal(thoughtLabel({ id: 'low' }), 'low')
 })

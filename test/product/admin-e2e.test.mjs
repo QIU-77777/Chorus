@@ -229,6 +229,11 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
 
   // 第二步：本地智能体、模型、思考强度、角色与要求
   await page.locator('#as-model').waitFor()
+  // 卡片只显示扫描到的版本，不再把 registry 的长简介撑出卡片
+  const picked = page.locator('.agent-card[aria-pressed="true"]')
+  assert.match(await picked.innerText(), /版本 1\.4\.2/)
+  assert.doesNotMatch(await picked.innerText(), /Anthropic 的编程智能体/)
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, '向导不应出现横向滚动')
   assert.equal(await page.locator('.stepper li[data-step="brain"]').count(), 1)
   await page.getByTestId('wizard-role').fill('前端审查员')
   await page.getByTestId('wizard-instructions').fill('只评审前端改动，指出问题但不动手改代码。')

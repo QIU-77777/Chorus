@@ -118,12 +118,13 @@ export function shortId(id) {
 export const pathBase = (p) => String(p || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 
 /**
- * 思考强度显示名。智能体可能把选项名报成 "thinking: high"，
- * 页面上只显示 "high"；选项值保持原样。
+ * 思考强度显示名。不同 runtime 上报的名字不统一：
+ * "Thinking: high"、"Thinking High"、"High" 都要归一成 "high"。
+ * 只去掉 Thinking 前缀并统一小写，选项值本身保持原样。
  */
 export function thoughtLabel(option) {
   const raw = typeof option === 'string' ? option : option?.name || option?.id || ''
-  return String(raw).replace(/^thinking\s*:\s*/i, '')
+  return String(raw).replace(/^thinking(?:\s*[:：]\s*|\s+|$)/i, '').toLowerCase()
 }
 
 /**

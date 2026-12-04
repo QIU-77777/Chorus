@@ -121,10 +121,12 @@ export async function handleCopyCmd(cmd) {
 
 /** 可选中的智能体卡片（向导里选本地智能体用） */
 export function AgentCard({ agent, onPick, selected = false }) {
+  // 向导里只显示扫描到的版本：registry 的 description 长短不可控，塞进小卡片会撑出横向滚动。
+  const sub = agent.version ? `${t.welcome.version} ${agent.version}` : ''
   return html`<button type="button" class="agent-card" onClick=${() => onPick(agent)} aria-pressed=${String(selected)}>
     <${AgentIcon} agent=${agent} />
     <span class="meta"
-      ><span class="t">${agent.name}</span><br /><span class="d ellipsis">${agent.description || ''}</span></span
+      ><span class="t">${agent.name}</span><br /><span class="d ellipsis" title=${sub}>${sub}</span></span
     >
   </button>`
 }
