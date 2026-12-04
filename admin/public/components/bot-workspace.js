@@ -8,17 +8,18 @@ import { ActivityPanel } from './bot-activity.js'
 export function WorkspacePanel({ memberId, agent }) {
   const [expanded, setExpanded] = useState(false)
 
-  if (expanded) {
-    return html`<section class="stack" data-testid="workspace-panel">
-      <div><button class="btn btn-sm" data-testid="workspace-back" onClick=${() => setExpanded(false)}>← ${t.workspace.back}</button></div>
-      <${ActivityPanel} memberId=${memberId} agent=${agent} />
-    </section>`
-  }
-
-  return html`<div class="workspace-grid" data-testid="workspace-panel">
-    <div class="workspace-chat"><${BotChat} memberId=${memberId} agent=${agent} /></div>
-    <aside class="workspace-activity" aria-label=${t.bot.tabs.workspace}>
-      <${ActivityPanel} memberId=${memberId} agent=${agent} compact onExpand=${() => setExpanded(true)} />
-    </aside>
-  </div>`
+  return html`<section data-testid="workspace-panel">
+    <div class="workspace-grid" hidden=${expanded}>
+      <div class="workspace-chat"><${BotChat} memberId=${memberId} agent=${agent} /></div>
+      <aside class="workspace-activity" aria-label=${t.bot.tabs.workspace}>
+        <${ActivityPanel} memberId=${memberId} agent=${agent} compact onExpand=${() => setExpanded(true)} />
+      </aside>
+    </div>
+    ${expanded
+      ? html`<div class="stack">
+          <div><button class="btn btn-sm" data-testid="workspace-back" onClick=${() => setExpanded(false)}>← ${t.workspace.back}</button></div>
+          <${ActivityPanel} memberId=${memberId} agent=${agent} />
+        </div>`
+      : null}
+  </section>`
 }
