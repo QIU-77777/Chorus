@@ -490,7 +490,9 @@ button.agent-card:hover { border-color: var(--outline-hover); }
 .bot-rows { gap: 0; }
 /* 状态胶囊列定宽：胶囊宽度随状态文字变化（工作中 70 / 等待处理 82 / 空闲 57），
    放开 auto 会把前面的列整体推来推去，agent runtime 那列的起点每行都不一样。
-   84px 容得下最长的「等待处理」，胶囊靠左，右边留白。 */
+   84px 容得下最长的「等待处理」，胶囊靠左，右边留白。
+   试过把 activity 也定宽来统一四列间距，但行宽固定 1128px 而内容只占约 800px，
+   剩余空间无论放哪都会留下一大块空白，或让按钮离开右边缘。保留 1fr 更平衡。 */
 .bot-row { display: grid; grid-template-columns: auto minmax(120px, 200px) minmax(0, 1fr) minmax(0, 200px) 84px auto; align-items: center; gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
 .bot-row > .pill { justify-self: start; }
 .bot-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
@@ -649,7 +651,10 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .admin-card-command { margin: 0 0 var(--sp-md); padding: 10px; border-radius: var(--radius); background: var(--canvas-soft); border: 1px solid var(--hairline); color: var(--ink); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── 日志：等宽的代码面 ── */
-.log-box { margin: 0; padding: var(--sp-lg); background: #0b0c0e; color: #d7dae0; border: 1px solid var(--hairline); border-radius: var(--radius); font: 12.5px/1.6 var(--mono); max-height: 480px; min-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 日志框跟随主题：浅色下是浅底深字。
+   之前硬编码 #0b0c0e / #d7dae0，浅色页面里就是一块近黑大色块，很突兀。
+   底色用 --canvas-soft 比画布略深一档，读得出这是日志区，又不抢视线。 */
+.log-box { margin: 0; padding: var(--sp-lg); background: var(--canvas-soft); color: var(--body); border: 1px solid var(--hairline); border-radius: var(--radius); font: 12.5px/1.6 var(--mono); max-height: 480px; min-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ── 按压反馈 ──
    按下的瞬间就要有反应，不能等到 click。缩放很轻（0.97），120ms 内完成。
