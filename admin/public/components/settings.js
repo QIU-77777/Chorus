@@ -61,7 +61,7 @@ export function Settings() {
   if (error) return html`<div class="page page-narrow">${head}<${ErrorBlock} error=${error} onRetry=${load} /></div>`
   if (!sys || !settings) return html`<div class="page page-narrow">${head}<${StateBlock} kind="loading" /></div>`
 
-  return html`<div class="page page-narrow">
+  return html`<div class="page page-narrow form-page">
     ${head}
     <div class="card">
       <section class="section">

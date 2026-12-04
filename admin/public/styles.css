@@ -246,6 +246,16 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .conn-banner { background: var(--warn-soft); color: var(--warn); text-align: center; padding: var(--sp-sm); font-size: 13px; border-bottom: 1px solid var(--hairline); }
 .page { max-width: 1200px; margin: 0 auto; padding: var(--sp-3xl) var(--sp-xl) var(--sp-4xl); }
 .page-narrow { max-width: 760px; }
+/* 配置与详情页：页头固定，只有内容卡/面板在自己的容器里滚动 */
+.form-page { height: 100vh; padding-bottom: 0; display: flex; flex-direction: column; overflow: hidden; }
+.form-page > p, .form-page > .page-head, .form-page > .bot-head, .form-page > .banner, .form-page > .tabs, .form-page > .run-head { flex: none; }
+.form-page > .card, .form-page > section.card, .form-page > .member-panel { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.form-page > .card, .form-page > section.card { margin-bottom: var(--sp-xl); }
+.form-page > .member-panel { padding-bottom: var(--sp-xl); }
+@media (max-width: 760px) {
+  .form-page { height: auto; padding-bottom: var(--sp-4xl); overflow: visible; }
+  .form-page > .card, .form-page > section.card, .form-page > .member-panel { overflow: visible; }
+}
 .page-head { display: flex; align-items: center; gap: var(--sp-md); margin-bottom: var(--sp-xl); }
 .page-head h1 { flex: 1; }
 
@@ -480,7 +490,7 @@ dialog.dlg { overscroll-behavior: contain; }
 /* ── 向导 ── */
 .wizard { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-lg); align-items: start; }
 @media (max-width: 760px) { .wizard { grid-template-columns: 1fr; } }
-.stepper { list-style: none; margin: 0; padding: var(--sp-md); display: flex; flex-direction: column; gap: var(--sp-xs); position: sticky; top: 80px; background: var(--canvas-card); border: 1px solid var(--hairline); border-radius: var(--radius); }
+.stepper { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-xs); position: sticky; top: 80px; }
 @media (max-width: 760px) { .stepper { flex-direction: row; overflow-x: auto; position: static; } }
 .stepper li { display: flex; align-items: center; gap: 10px; padding: var(--sp-sm) var(--sp-md); border-radius: var(--radius); color: var(--body-mid); white-space: nowrap; }
 .stepper .n { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: var(--canvas-soft); border: 1px solid var(--hairline); flex: none; letter-spacing: 0; }

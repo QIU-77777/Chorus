@@ -74,6 +74,18 @@ async function chooseOption(page, testId, value) {
   await pop.locator(`[data-value="${value}"]`).click()
 }
 
+/** 局部容器滚动：页面本身不动，固定的页头坐标不变 */
+async function assertLocalScroll(page, scrollSelector, fixedSelector) {
+  const scroller = page.locator(scrollSelector).first()
+  const y = (await page.locator(fixedSelector).first().boundingBox()).y
+  const overflow = await scroller.evaluate((el) => el.scrollHeight > el.clientHeight + 1)
+  await scroller.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  if (overflow) assert.ok(await scroller.evaluate((el) => el.scrollTop > 0), `${scrollSelector} 应可在自身容器内滚动`)
+  assert.equal(await page.evaluate(() => window.scrollY), 0, '页面本身不应滚动')
+  assert.equal((await page.locator(fixedSelector).first().boundingBox()).y, y, '页头应固定')
+  await scroller.evaluate((el) => { el.scrollTop = 0 })
+}
+
 /** 页面可见文字里不得出现旧术语，也不得出现缺失文案的占位符、标签源码或对象 */
 async function assertClean(page) {
   const text = await page.locator('body').innerText()
@@ -455,6 +467,7 @@ test('模拟层：工作台右栏三块、运行详情事实头与时间线、�
   await page.waitForURL(/#\/runs\/r_live/)
   await page.getByTestId('run-back').locator('svg').waitFor()
   await page.getByTestId('run-facts').waitFor()
+  await assertLocalScroll(page, '.form-page > section.card', '.run-head')
   const facts = await page.getByTestId('run-facts').innerText()
   assert.match(facts, /触发/)
   assert.match(facts, /档案/)
@@ -475,6 +488,7 @@ test('模拟层：会话详情与运行详情同一版式（事实头 + 时间�
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
   await page.waitForURL(/#\/m\/atlas\/sessions\//)
   await page.getByTestId('session-back').locator('svg').waitFor()
+  await assertLocalScroll(page, '.form-page > section.card', '.run-head')
   const facts = await page.getByTestId('session-facts').innerText()
   assert.match(facts, /来源/)
   assert.match(facts, /时间/)
@@ -499,6 +513,7 @@ test('模拟层：档案——只显示当前保存状态与更新时间，保�
   await page.getByTestId('profile-save-state').waitFor()
   assert.equal(await page.getByTestId('profile-state').innerText(), '已保存')
   assert.ok(await page.getByTestId('profile-updated-at').innerText())
+  await assertLocalScroll(page, '.member-panel', '.bot-head')
   for (const id of ['profile-version', 'profile-history', 'profile-compare', 'profile-rollback']) {
     assert.equal(await page.getByTestId(id).count(), 0, `${id} 不应存在`)
   }
@@ -548,9 +563,9 @@ test('模拟层：环境——改动目录后提示受影响的 Bot，删除被�
   await page.getByTestId('env-list').waitFor()
   await page.getByTestId('env-list').getByText('工程组').click()
   await page.waitForURL(/#\/envs\/pay/)
-
   // 共享环境等于共享密钥：引用的 Bot 派活范围不同时先提示
   await page.getByTestId('env-audience').waitFor()
+  await assertLocalScroll(page, '.form-page > .card', '.page-head')
   await page.getByTestId('env-used-by').getByText('小K').waitFor()
   await shotForDocs(page, '30-env-edit')
 
@@ -728,6 +743,7 @@ test('模拟层：设置页与开机自启', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/settings'))
   await page.getByTestId('system-info').getByText('0.1.0').waitFor()
+  await assertLocalScroll(page, '.form-page > .card', '.page-head')
   await page.getByTestId('autostart-switch').check()
   await page.waitForFunction(() => document.querySelector('[data-testid="autostart-switch"]')?.checked && !document.querySelector('[data-testid="autostart-switch"]').disabled)
   await shotForDocs(page, '41-settings')

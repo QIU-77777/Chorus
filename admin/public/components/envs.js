@@ -162,7 +162,7 @@ export function EnvEditPage({ route }) {
     }
   }
 
-  return html`<div class="page">
+  return html`<div class="page form-page">
     <p style="margin-bottom:12px"><a class="back-link" href="#/envs"><${IconBack} /> ${t.envs.back}</a></p>
     <div class="page-head">
       <h1>${env.name}</h1>

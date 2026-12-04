@@ -166,7 +166,7 @@ export function MemberPage({ route }) {
   const thought = prof?.agent?.thoughtLevel || null
   const meta = [harnessLine(m, agent), thought ? `${t.profile.thoughtLevel} ${thoughtName(m.agent?.registryId, thought)}` : null].filter(Boolean).join(' · ')
 
-  return html`<div class="page">
+  return html`<div class="page form-page">
     <div class="bot-head">
       <${BotAvatar} member=${m} agent=${agent} size=${56} />
       <div class="title">
@@ -199,7 +199,7 @@ export function MemberPage({ route }) {
         (k) => html`<a key=${k} href=${botHref(m.id, k)} data-tab=${k} aria-current=${tab === k ? 'page' : undefined}>${t.bot.tabs[k]}</a>`,
       )}
     </nav>
-    <div>${Panel ? html`<${Panel} key=${tab} memberId=${id} agent=${agent} profile=${profile} route=${route} onChanged=${onChanged} />` : null}</div>
+    <div class="member-panel">${Panel ? html`<${Panel} key=${tab} memberId=${id} agent=${agent} profile=${profile} route=${route} onChanged=${onChanged} />` : null}</div>
   </div>`
 }
 

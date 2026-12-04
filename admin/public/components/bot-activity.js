@@ -257,7 +257,7 @@ export function SessionPage({ route }) {
     </div>`
   }
 
-  return html`<div class="page">
+  return html`<div class="page form-page">
     <p style="margin-bottom:12px"><a class="back-link" href=${back} data-testid="session-back"><${IconBack} /> ${m ? m.name : t.sessions.back}</a></p>
     <div class="run-head">
       <div class="row" style="gap:12px">

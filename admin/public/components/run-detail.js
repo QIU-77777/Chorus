@@ -149,7 +149,7 @@ export function RunPage({ route }) {
     setBusy(false)
   }
 
-  return html`<div class="page">
+  return html`<div class="page form-page">
     <p style="margin-bottom:12px"><a class="back-link" href=${back} data-testid="run-back"><${IconBack} /> ${m ? m.name : t.run.back}</a></p>
     <div class="run-head">
       <div class="row" style="gap:12px">
