@@ -47,16 +47,16 @@ export function EnvListPage() {
 
   return html`<div class="page">
     ${head}
-    <div class="list bot-rows" data-testid="env-list">
+    <div class="list env-rows" data-testid="env-list">
       ${store.environments.map(
-        (e) => html`<a class="bot-row" href=${`#/envs/${encodeURIComponent(e.id)}`} data-id=${e.id}>
-          <div class="bot-row-main">
-            <span class="bot-row-name">${e.name}</span>
+        (e) => html`<a class="env-row" href=${`#/envs/${encodeURIComponent(e.id)}`} data-id=${e.id}>
+          <div class="env-row-main">
+            <span class="env-row-name">${e.name}</span>
             <span class="tag mono">${e.id}</span>
           </div>
-          <span class="bot-row-activity ellipsis mono">${(e.dirs || []).map((d) => pathBase(d.path)).join('、')}</span>
-          <span class="bot-row-harness muted ellipsis">${(e.env || []).length} ${t.envs.vars}</span>
-          <span class="muted">${(e.usedBy || []).length} ${t.envs.usedBy}</span>
+          <span class="env-row-dirs ellipsis mono">${(e.dirs || []).map((d) => pathBase(d.path)).join('、')}</span>
+          <span class="muted env-row-count">${(e.env || []).length} ${t.envs.vars}</span>
+          <span class="muted env-row-used">${(e.usedBy || []).length} ${t.envs.usedBy}</span>
         </a>`,
       )}
     </div>

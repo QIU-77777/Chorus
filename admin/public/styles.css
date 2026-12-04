@@ -517,6 +517,23 @@ button.agent-card:hover { border-color: var(--outline-hover); }
 .bot-row { display: grid; grid-template-columns: auto 110px 300px minmax(0, 1fr) 200px 84px auto; align-items: center; column-gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
 .bot-row > .pill { justify-self: start; margin-left: calc(var(--sp-lg) * -1 + 10px); }
 .bot-row-fill { min-width: 0; }
+
+/* ── 环境列表：四列，末两列定宽不折行 ──
+   原来借用 .bot-row 的七列 grid（头像 / 名字 / agent runtime / 弹性 / 活动 / 胶囊 / 按钮），
+   但这里只有四个子元素：「使用它的 Bot」落到 84px 的胶囊列，折成两行；
+   弹性列空着不用，右边一大片留白。给环境列表自己定义列。 */
+.env-row { display: grid; grid-template-columns: 220px minmax(0, 1fr) 110px 140px; align-items: center; column-gap: var(--sp-lg); padding: var(--sp-md) var(--sp-lg); border: 1px solid var(--hairline); border-bottom-width: 0; background: var(--canvas-card); color: inherit; transition: background 0.15s; }
+.env-row-main { display: flex; align-items: center; gap: var(--sp-sm); min-width: 0; }
+.env-row-name { color: var(--ink); white-space: nowrap; }
+.env-row-main .tag { flex: none; }
+.env-row-dirs { color: var(--body-mid); }
+.env-row-count, .env-row-used { white-space: nowrap; }
+.env-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
+.env-row:last-child { border-bottom-width: 1px; border-radius: 0 0 var(--radius) 0 0; }
+.env-row:only-child { border-radius: var(--radius); }
+a.env-row:hover { background: var(--canvas-soft); text-decoration: none; }
+/* 窄屏：目录列太长会挤掉末两列，收起目录 */
+@media (max-width: 900px) { .env-row { grid-template-columns: minmax(0, 1fr) 110px 140px; } .env-row-dirs { display: none; } }
 .bot-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
 .bot-row:last-child { border-bottom-width: 1px; border-radius: 0 0 var(--radius) var(--radius); }
 .bot-row:only-child { border-radius: var(--radius); }
