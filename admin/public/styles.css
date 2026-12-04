@@ -172,6 +172,7 @@ details.fold > .fold-body { padding: 4px 14px 14px; }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
 .avatar-preset { background: var(--avatar-bg, var(--surface-2)); font-size: calc(var(--s, 40px) * 0.52); }
 .avatar-default { background: var(--avatar-bg, #EEF1F5); color: #7B8794; }
+.avatar-default-mark { font-size: calc(var(--s, 40px) * .5); font-weight: 600; line-height: 1; transform: translateY(-1px); }
 @media (prefers-color-scheme: dark) { .avatar-default { background: #2B3138; color: #AAB4BE; } }
 .avatar-preview { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
 .avatar-picker { display: flex; flex-wrap: wrap; gap: 10px; }
@@ -384,14 +385,17 @@ details.inbox-group[data-count='0'] > summary { color: var(--muted); }
 .msg .tool { font-size: 12px; color: var(--muted); font-family: var(--mono); }
 
 /* Bot 工作台 */
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); gap: 16px; align-items: start; }
+.workspace-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, .65fr); gap: 16px; align-items: stretch; }
 .workspace-chat, .workspace-activity { min-width: 0; }
+.workspace-chat { display: flex; min-height: 0; }
+.workspace-chat .chat { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.workspace-chat .chat-body { flex: 1; min-height: 0; max-height: none; }
 .workspace-activity .section { padding: 14px; }
 .workspace-activity .section + .section { border-top: 1px solid var(--border); }
 .workspace-activity .status-bar { flex-wrap: wrap; }
 .runs-compact th:nth-child(3), .runs-compact td:nth-child(3), .runs-compact th:nth-child(5), .runs-compact td:nth-child(5), .runs-compact th:nth-child(6), .runs-compact td:nth-child(6), .runs-compact th:nth-child(7), .runs-compact td:nth-child(7) { display: none; }
 .runs-compact th:nth-child(4) { width: 120px; }
-@media (max-width: 1100px) { .workspace-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .workspace-grid { grid-template-columns: 1fr; } .workspace-chat .chat-body { max-height: 62vh; } }
 
 /* 本地对话 */
 .chat { overflow: hidden; }

@@ -18,12 +18,10 @@ try {
 
 export const presetAvatar = (avatar) => avatarPresets.find((item) => item.preset === avatar?.preset) || null
 
-/** OCB 默认 Bot 头像：浅色填充与一道斜细线。 */
+/** OCB 默认 Bot 头像：浅色填充与问号。 */
 export function DefaultAvatar({ size = 40, background = '#EEF1F5' }) {
   return html`<span class="avatar avatar-default" style=${`--s:${size}px;--avatar-bg:${background}`} aria-hidden="true">
-    <svg viewBox="0 0 24 24" width="60%" height="60%" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-      <path d="M8.5 15.5 15.5 8.5" />
-    </svg>
+    <span class="avatar-default-mark">?</span>
   </span>`
 }
 
