@@ -45,10 +45,19 @@ test('页面源码没有残留旧术语（页面文字与注释之外的标识�
   assert.doesNotMatch(html, BANNED)
 })
 
+test('档案页面不包含版本历史相关控件与接口', () => {
+  const source = readFileSync(join(PUBLIC, 'components', 'bot-profile.js'), 'utf8')
+  const apiSource = readFileSync(join(PUBLIC, 'core', 'api.js'), 'utf8')
+  assert.doesNotMatch(source, /profile-version|profile-history|profile-compare|profile-rollback|profileVersion|rollbackProfile/)
+  assert.doesNotMatch(apiSource, /profileVersion|rollbackProfile|profile\/versions|profile\/rollback/)
+})
+
 test('Bot 运行状态映射为页面状态', () => {
-  const m = {}
+  const m = { feishu: {} }
   const st = (state, error, feishu) => ({ state, error, feishu })
   assert.equal(deriveStatus(m, st('running', null, { connected: true, state: 'connected' })).key, 'running')
+  assert.equal(deriveStatus({ channels: { admin: true, feishu: false }, feishu: null }, st('running', null, { connected: false, state: 'error', error: { code: 'ws_error' } })).key, 'running', '没有飞书连接时忽略飞书连接错误')
+  assert.equal(deriveStatus({ channels: { admin: true, feishu: true }, feishu: {} }, st('running', null, { connected: false, state: 'error', error: { code: 'ws_error' } })).key, 'error')
   assert.equal(deriveStatus(m, st('running', null, { connected: false, state: 'connecting' })).key, 'starting')
   assert.equal(deriveStatus(m, st('running', null, { connected: false, state: 'error', error: { message: 'x' } })).key, 'error')
   assert.equal(deriveStatus(m, st('stopped')).key, 'stopped')

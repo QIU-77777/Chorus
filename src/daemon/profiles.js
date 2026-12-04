@@ -1,12 +1,10 @@
 /**
- * 档案版本：`members/<id>/profile.json` 的唯一读写者。契约见 docs/product/contract.md §3.4、§9.2。
+ * 当前档案：`members/<id>/profile.json` 的唯一读写者。契约见 docs/product/contract.md §3.4。
  *
  * 档案是「这个 Bot 会什么」：本地智能体、模型、思考强度、角色与分工、权限策略、MCP 服务器。
- * 每次保存生成一个不可变版本；回退 = 以旧版本内容生成新版本，历史线性增长，不回写旧版本。
- *
- * 文件形如 { version: 1, current: 7, versions: { "7": { version, createdAt, changed, profile } } }，
- * 顶层 version 是文件格式版本，current 是当前使用的档案版本。
+ * 文件只保存当前内容：{ version: 1, updatedAt, profile }。运行记录用内容哈希与更新时间标识档案。
  */
+import { createHash } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { ApiError } from './api-error.js'
 import { atomicWriteJson } from '../platform/common.js'
@@ -175,27 +173,49 @@ export function diffProfile(before, after) {
 const RESTART_PATHS = new Set(['agent.registryId', 'agent.extraArgs', 'mcpServers'])
 export const needsRestartForPaths = (changed) => changed.some((p) => RESTART_PATHS.has(p))
 
+/** 规范化档案的内容哈希：运行记录用前 12 位识别本次运行使用的档案 */
+export function profileHashOf(profile) {
+  const normalized = normalizeProfile(profile)
+  return createHash('sha256').update(JSON.stringify(normalized)).digest('hex').slice(0, 12)
+}
+
+/** 旧版本表只保留 current 指向的内容，时间取该版本创建时间 */
+export function migrateProfileToCurrent(layout, id) {
+  const file = layout.memberProfileJson(id)
+  let raw
+  try {
+    raw = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return
+  }
+  if (!isPlainObject(raw) || isPlainObject(raw.profile)) return
+  if (!Number.isInteger(raw.current) || !isPlainObject(raw.versions)) return
+  const current = raw.versions[String(raw.current)]
+  if (!isPlainObject(current) || !isPlainObject(current.profile)) return
+  atomicWriteJson(file, {
+    version: PROFILE_FILE_VERSION,
+    updatedAt: current.createdAt || new Date().toISOString(),
+    profile: current.profile,
+  })
+}
+
 export class ProfileStore {
-  /**
-   * @param {{layout: ReturnType<typeof import('../layout.js').createLayout>, logger?: any, now?: () => string}} o
-   */
+  /** @param {{layout: ReturnType<typeof import('../layout.js').createLayout>, logger?: any, now?: () => string}} o */
   constructor({ layout, logger, now = () => new Date().toISOString() }) {
     this.layout = layout
     this.logger = logger
     this.now = now
-    /** @type {Map<string, object|null>} */
+    /** @type {Map<string, {version:number, updatedAt:string, profile:object}|null>} */
     this.docs = new Map()
   }
 
-  /** @returns {{version:number, current:number, versions:Record<string,object>}|null} */
+  /** @returns {{version:number, updatedAt:string, profile:object}|null} */
   #doc(id) {
     if (this.docs.has(id)) return this.docs.get(id)
     let doc = null
     try {
       const raw = JSON.parse(readFileSync(this.layout.memberProfileJson(id), 'utf8'))
-      if (raw && typeof raw.current === 'number' && isPlainObject(raw.versions)) {
-        doc = { version: raw.version || PROFILE_FILE_VERSION, current: raw.current, versions: raw.versions }
-      }
+      if (raw && isPlainObject(raw.profile)) doc = { version: raw.version || PROFILE_FILE_VERSION, updatedAt: raw.updatedAt || null, profile: raw.profile }
     } catch {
       /* 文件不存在或损坏：当作没有档案 */
     }
@@ -212,65 +232,36 @@ export class ProfileStore {
     return Boolean(this.#doc(id))
   }
 
-  /** 当前使用的档案内容；没有档案返回 null */
+  /** 当前档案内容；没有档案返回 null */
   get(id) {
-    const doc = this.#doc(id)
-    return doc ? doc.versions[String(doc.current)]?.profile || null : null
+    return this.#doc(id)?.profile || null
   }
 
-  currentVersion(id) {
-    return this.#doc(id)?.current || 0
+  /** 当前档案更新时间；没有档案返回 null */
+  updatedAt(id) {
+    return this.#doc(id)?.updatedAt || null
   }
 
-  /** 版本摘要列表，新的在前 */
-  versions(id) {
-    const doc = this.#doc(id)
-    if (!doc) return []
-    return Object.values(doc.versions)
-      .map((v) => ({ version: v.version, createdAt: v.createdAt, changed: v.changed || [] }))
-      .sort((a, b) => b.version - a.version)
-  }
-
-  /** 某个版本的完整内容；不存在返回 null */
-  version(id, n) {
-    const doc = this.#doc(id)
-    const v = doc?.versions[String(n)]
-    return v ? { version: v.version, createdAt: v.createdAt, changed: v.changed || [], profile: v.profile } : null
-  }
-
-  /** 创建首版（v1）。已存在时返回现有版本，重试幂等 */
+  /** 创建当前档案。已存在时返回现有内容，重试幂等 */
   create(id, input) {
     const doc = this.#doc(id)
-    if (doc) return { version: doc.current, changed: [], profile: this.get(id) }
+    if (doc) return { updatedAt: doc.updatedAt, changed: [], profile: doc.profile }
     const profile = normalizeProfile(input)
-    const version = 1
-    const createdAt = this.now()
-    this.#persist(id, { current: version, versions: { [version]: { version, createdAt, changed: [], profile } } })
-    return { version, changed: [], profile }
+    const updatedAt = this.now()
+    this.#persist(id, { updatedAt, profile })
+    return { updatedAt, changed: [], profile }
   }
 
-  /**
-   * 保存档案：内容与当前版本相同则不生成新版本。
-   * @returns {{version:number, changed:string[], profile:object}}
-   */
+  /** 保存当前档案；内容相同则保留更新时间 @returns {{updatedAt:string, changed:string[]}} */
   save(id, input) {
     const profile = normalizeProfile(input)
     const doc = this.#doc(id)
     if (!doc) return this.create(id, profile)
-    const before = this.get(id)
-    const changed = diffProfile(before, profile)
-    if (changed.length === 0) return { version: doc.current, changed: [], profile: before }
-    const version = doc.current + 1
-    const versions = { ...doc.versions, [version]: { version, createdAt: this.now(), changed, profile } }
-    this.#persist(id, { current: version, versions })
-    return { version, changed, profile }
-  }
-
-  /** 以 vN 的内容生成新版本；版本不存在返回 null */
-  rollback(id, n) {
-    const v = this.version(id, n)
-    if (!v) return null
-    return this.save(id, v.profile)
+    const changed = diffProfile(doc.profile, profile)
+    if (changed.length === 0) return { updatedAt: doc.updatedAt, changed: [] }
+    const updatedAt = this.now()
+    this.#persist(id, { updatedAt, profile })
+    return { updatedAt, changed }
   }
 
   remove(id) {

@@ -9,7 +9,7 @@
  */
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 
-export const BOT_TABS = ['activity', 'profile', 'environment', 'collaborate', 'account', 'logs']
+export const BOT_TABS = ['activity', 'chat', 'profile', 'environment', 'collaborate', 'account', 'logs']
 const LEGACY_TABS = { identity: 'account', directory: 'profile', access: 'collaborate', chats: 'collaborate', sessions: 'activity' }
 
 export function parseHash(hash = location.hash) {

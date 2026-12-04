@@ -1,4 +1,4 @@
-/** 迁移 v1 → v2：环境、档案 v1、密钥搬家、备份、失败可重试。契约 §13、§15 */
+/** 迁移 v1 → v2 → v3：环境、当前档案、密钥搬家、备份、失败可重试。契约 §13、§15 */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
@@ -46,9 +46,10 @@ test('迁移：v1 成员得到环境与档案 v1，env.* 密钥搬到 env-<id> �
     assert.deepEqual(await migrateMembersV2({ layout, ...s, secrets }), ['alice'])
 
     const disk = JSON.parse(readFileSync(layout.memberJson('alice'), 'utf8'))
-    assert.equal(disk.schemaVersion, 2)
+    assert.equal(disk.schemaVersion, 3)
     assert.equal(disk.environmentId, 'alice')
-    assert.equal(disk.profileVersion, 1)
+    assert.equal(disk.avatar, null)
+    assert.equal('profileVersion' in disk, false)
     assert.deepEqual(disk.env, [])
     assert.equal('agent' in disk, false)
     assert.equal('permissions' in disk, false)
@@ -119,7 +120,41 @@ test('迁移：中途失败保留 v1，重试幂等；旧目录不存在、超�
   } finally { t.cleanup() }
 })
 
-test('迁移在守护进程启动时完成：成员列表直接是 v2，启动缺环境的成员报 env_not_found', async () => {
+test('迁移：v2 档案版本表转成当前档案，保留引用并删除 profileVersion；重复执行无变化', async () => {
+  const t = tempHome()
+  try {
+    const layout = seed(join(t.dir, 'home'), [{
+      schemaVersion: 2, id: 'alice', name: 'Alice', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+      enabled: false, profileVersion: 7, environmentId: 'pay', avatar: undefined,
+      feishu: { appId: 'cli_a', appSecretRef: 'secret://alice/feishu.appSecret' },
+      github: { mode: 'pat', pat: { tokenRef: 'secret://alice/github.pat', login: 'alice' } },
+      env: [{ key: 'FOO', valueRef: 'secret://env-pay/env.FOO' }],
+    }])
+    const oldProfile = { agent: { registryId: 'claude-acp', model: 'opus', extraArgs: [], role: '审查员', instructions: '当前内容' }, permissions: { kinds: { edit: 'ask' } }, mcpServers: [] }
+    writeFileSync(layout.memberProfileJson('alice'), JSON.stringify({ version: 1, current: 7, versions: {
+      1: { version: 1, createdAt: '2025-01-01T00:00:00.000Z', changed: [], profile: { ...oldProfile, agent: { ...oldProfile.agent, model: 'old' } } },
+      7: { version: 7, createdAt: '2026-01-01T00:00:00.000Z', changed: ['agent.model'], profile: oldProfile },
+    } }))
+    const s = stores(layout)
+    assert.deepEqual(await migrateMembersV2({ layout, ...s, secrets: memorySecrets() }), ['alice'])
+    const disk = JSON.parse(readFileSync(layout.memberJson('alice'), 'utf8'))
+    assert.equal(disk.schemaVersion, 3)
+    assert.equal(disk.avatar, null)
+    assert.equal('profileVersion' in disk, false)
+    assert.equal(disk.environmentId, 'pay')
+    assert.equal(disk.github.pat.login, 'alice')
+    assert.deepEqual(disk.env, [{ key: 'FOO', valueRef: 'secret://env-pay/env.FOO' }])
+    assert.equal(disk.feishu.appId, 'cli_a')
+    const profile = JSON.parse(readFileSync(layout.memberProfileJson('alice'), 'utf8'))
+    assert.deepEqual(profile, { version: 1, updatedAt: '2026-01-01T00:00:00.000Z', profile: oldProfile })
+    assert.deepEqual(s.profiles.get('alice'), oldProfile)
+    const before = readFileSync(layout.memberProfileJson('alice'), 'utf8')
+    assert.deepEqual(await migrateMembersV2({ layout, ...s, secrets: memorySecrets() }), [])
+    assert.equal(readFileSync(layout.memberProfileJson('alice'), 'utf8'), before)
+  } finally { t.cleanup() }
+})
+
+test('迁移在守护进程启动时完成：成员列表直接是 v3，启动缺环境的成员报 env_not_found', async () => {
   const t = tempHome()
   const cwd = join(t.dir, 'work')
   mkdirSync(cwd)
@@ -135,7 +170,7 @@ test('迁移在守护进程启动时完成：成员列表直接是 v2，启动�
     const d = await createDaemon({ home, port: 0, platform, publicDir: null })
     try {
       const m = d.ctx.members.get('alice')
-      assert.equal(m.schemaVersion, 2)
+      assert.equal(m.schemaVersion, 3)
       assert.equal(m.environmentId, 'alice')
       assert.equal(await h1.secrets.get('secret://env-alice/env.NPM_TOKEN'), 'npm-1')
       // 环境被删（手工删文件）之后启动：需配置，去环境标签页

@@ -1,4 +1,5 @@
 /** T1 路由：本地智能体目录、登录 flow、会话历史。键与 src/daemon/routes.js 一致（契约 §5.2、§5.6）。 */
+import { randomUUID } from 'node:crypto'
 import { ApiError, badRequest, notFound, reply } from '../daemon/api-error.js'
 import { summaryOf } from '../runs.js'
 import { runLogin } from './login.js'
@@ -13,6 +14,15 @@ function requireAgent(ctx, id) {
   const a = svc(ctx).catalog.get(id)
   if (!a) throw notFound(`未知的本地智能体：${id}`)
   return a
+}
+
+function requireLiveAdmin(ctx, id) {
+  const memberId = ctx.members.require(id).id
+  const live = svc(ctx).liveOf(memberId)
+  if (!live || ctx.supervisor?.isRunning?.(memberId) === false) {
+    throw new ApiError(409, 'member_not_running', '这个 Bot 尚未运行，请先启动', { owner: 'T1' })
+  }
+  return { memberId, live }
 }
 
 export const routes = {
@@ -141,6 +151,58 @@ export const routes = {
       if ((await bridge.answerApproval(requestId, decision)) === 'handled') return { handled: true }
     }
     throw new ApiError(409, 'approval_gone', '这条批准已经处理过，或对应的申请已经不在了', { owner: 'T1' })
+  },
+
+  'POST /api/members/:id/admin/messages': async (req, ctx) => {
+    const { memberId, live } = requireLiveAdmin(ctx, req.params.id)
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : ''
+    if (!text) throw badRequest('invalid_request', 'text 不能为空')
+    if (text.length > 20000) throw badRequest('invalid_request', 'text 不能超过 20000 个字符')
+    const messageId = `adm_msg_${randomUUID()}`
+    await live.bridge.onMessage({
+      workspace: 'admin',
+      channel: 'admin',
+      memberId,
+      chatId: `admin:${memberId}`,
+      key: `admin:${memberId}`,
+      isGroup: false,
+      sender: { id: 'admin', name: '你', isBot: false },
+      messageId,
+      text,
+      rootId: null,
+      replyTo: null,
+      mentionedMe: true,
+    })
+    return reply(202, { messageId })
+  },
+
+  'GET /api/members/:id/admin/messages': async (req, ctx) => {
+    const { memberId, live } = requireLiveAdmin(ctx, req.params.id)
+    const key = `admin:${memberId}`
+    const history = listMessages({ layout: ctx.layout, live }, memberId, key, {
+      limit: req.query.get('limit') || 100,
+      before: req.query.get('before'),
+    })
+    return { messages: history?.messages || [], cards: live.admin.cardsOf(memberId) }
+  },
+
+  'POST /api/members/:id/admin/cards/:cardId/actions': async (req, ctx) => {
+    const { memberId, live } = requireLiveAdmin(ctx, req.params.id)
+    const raw = req.body?.action
+    const name = typeof raw === 'string' ? raw : raw?.a
+    if (!name || typeof name !== 'string') throw badRequest('invalid_request', 'action 必须是操作名字符串')
+    const value = req.body?.value && typeof req.body.value === 'object' ? req.body.value : raw && typeof raw === 'object' ? raw : {}
+    const action = { ...value, a: name }
+    try {
+      return await live.transport.dispatchCardAction({
+        cardId: req.params.cardId,
+        chatId: `admin:${memberId}`,
+        action,
+      })
+    } catch (err) {
+      if (err.message === 'admin 卡片不存在') throw notFound(err.message)
+      throw err
+    }
   },
 
   'GET /api/members/:id/sessions/:key/messages': async (req, ctx) => {

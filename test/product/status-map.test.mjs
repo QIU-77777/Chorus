@@ -33,7 +33,7 @@ test('契约里登记的成员状态错误码都在表里（来自后端源码�
   }
 })
 
-const member = (over = {}) => ({ id: 'm', agent: { registryId: 'claude-acp' }, ...over })
+const member = (over = {}) => ({ id: 'm', feishu: {}, agent: { registryId: 'claude-acp' }, ...over })
 
 test('deriveStatus：按表归类，表外的码与缺失的码都是「出错」', () => {
   const err = (code) => deriveStatus(member(), { state: 'error', error: { code, message: 'x' } })
@@ -54,6 +54,8 @@ test('deriveStatus：过渡态、运行中的飞书连接、已停止的附加�
   assert.equal(deriveStatus(member(), { state: 'starting' }).key, 'starting')
   assert.equal(deriveStatus(member(), { state: 'stopping' }).key, 'stopping')
   assert.equal(deriveStatus(member(), { state: 'running', feishu: { connected: true, state: 'connected' } }).key, 'running')
+  assert.equal(deriveStatus(member({ feishu: null, channels: { admin: true, feishu: false } }), { state: 'running', feishu: { connected: false, state: 'error', error: { code: 'ws_error' } } }).key, 'running', 'feishu:null 不映射为需配置或出错')
+  assert.equal(deriveStatus(member({ feishu: null, channels: { admin: true, feishu: false } }), { state: 'running', feishu: null }).key, 'running')
   assert.equal(deriveStatus(member(), { state: 'running', feishu: { connected: false, state: 'connecting' } }).key, 'starting')
   const f = deriveStatus(member(), { state: 'running', feishu: { connected: false, state: 'error', error: { code: 'bot_identity_unknown', message: 'x' } } })
   assert.equal(f.key, 'needsConfig')

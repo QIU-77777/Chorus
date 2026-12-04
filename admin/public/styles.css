@@ -170,6 +170,11 @@ details.fold > .fold-body { padding: 4px 14px 14px; }
 /* 品牌头像：官方头像整张图就是头像（自带底色与字形），只裁成圆形 */
 .avatar-brand { overflow: hidden; }
 .avatar-img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.avatar-preset { background: var(--avatar-bg, var(--surface-2)); font-size: calc(var(--s, 40px) * 0.52); }
+.avatar-preview { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+.avatar-picker { display: flex; flex-wrap: wrap; gap: 10px; }
+.avatar-choice { width: 48px; height: 48px; border: 2px solid var(--border); border-radius: 50%; background: var(--avatar-bg); font-size: 24px; line-height: 1; cursor: pointer; }
+.avatar-choice:hover, .avatar-choice[aria-pressed='true'] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .avatar-img.is-broken { visibility: hidden; }
 /* 二维码：始终白底，深色模式下仍能扫描 */
 .qr { display: inline-block; padding: 10px; background: #fff; border-radius: 12px; border: 1px solid var(--border); }
@@ -335,16 +340,6 @@ details.tl-thought > summary::-webkit-details-marker { display: none; }
 .perm-row { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--border); }
 .perm-row:last-child { border-bottom: 0; }
 .seg button:disabled { cursor: not-allowed; opacity: .6; }
-.diff { display: flex; flex-direction: column; gap: 12px; }
-.diff-label { font-weight: 560; margin-bottom: 4px; }
-.diff-values { display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); font-size: 12.5px; }
-.diff-values > span { display: block; }
-.diff-lines { margin: 0; padding: 8px 10px; border-radius: var(--radius-sm); background: var(--surface-2); font: 12.5px/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
-.diff-add { color: var(--ok); }
-.diff-del { color: var(--danger); text-decoration: line-through; text-decoration-thickness: 1px; }
-.diff-lines .diff-del { text-decoration: none; }
-.diff-lines > span { display: block; }
-.diff-same { color: var(--muted); }
 
 /* 待处理 */
 .inbox-item { display: flex; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
@@ -385,6 +380,21 @@ details.inbox-group[data-count='0'] > summary { color: var(--muted); }
 .msg.user .bubble { background: var(--accent-soft); }
 .msg.system .bubble { background: transparent; color: var(--muted); border: 1px dashed var(--border); }
 .msg .tool { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+/* 本地对话 */
+.chat { overflow: hidden; }
+.chat-head { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.chat-body { display: flex; flex-direction: column; gap: 14px; min-height: 360px; max-height: 62vh; overflow: auto; padding: 20px; background: var(--surface-2); }
+.chat-body .msg { max-width: min(78%, 720px); }
+.chat-composer { display: flex; align-items: flex-end; gap: 10px; padding: 14px 18px; border-top: 1px solid var(--border); }
+.chat-composer textarea { flex: 1; resize: vertical; min-height: 52px; max-height: 160px; }
+.chat-error { padding: 0 18px; }
+.admin-card { align-self: stretch; max-width: min(92%, 760px); border: 1px solid var(--border); border-left: 4px solid var(--warn); border-radius: var(--radius-sm); background: var(--surface); padding: 14px; }
+.admin-card-queue { border-left-color: var(--info); }
+.admin-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.admin-card-title { font-weight: 620; margin-bottom: 6px; }
+.admin-card-detail { color: var(--muted); line-height: 1.55; margin-bottom: 10px; }
+.admin-card-command { margin: 0 0 12px; padding: 10px; border-radius: var(--radius-sm); background: var(--surface-2); font: 12.5px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* 日志 */
 .log-box { margin: 0; padding: 14px 16px; background: light-dark(#14161a, #0b0c0e); color: #d7dae0; border-radius: var(--radius-sm); font: 12.5px/1.6 var(--mono); max-height: 480px; min-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

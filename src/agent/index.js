@@ -18,6 +18,8 @@ import { RegistryStore } from './registry.js'
 import { routes } from './routes.js'
 import { SessionIndex } from './sessions.js'
 import { UNMAPPED_AGENT } from '../daemon/member-schema.js'
+import { profileHashOf } from '../daemon/profiles.js'
+import { ChannelTransport } from '../channels/index.js'
 
 /** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先在成员详情里选 */
 export { UNMAPPED_AGENT }
@@ -119,6 +121,12 @@ export function createAgentModule(ctx, inject = {}) {
       // 运行中的成员用这一份运行表；停止时丢掉，下次按需从盘上重读
       runStores.delete(id)
       const runLog = createRunStore({ dir: ctx.layout.memberRunsDir(id), usagePath: ctx.layout.memberUsageJson(id), memberId: id })
+      const channel = new ChannelTransport({
+        memberId: id,
+        feishu: transport,
+        emit: (type, data) => emitEvent(ctx, type, data),
+        onCardAction: (action) => bridge.onCardAction(action),
+      })
       const bridge = new Bridge({
         oc: backend,
         store,
@@ -129,12 +137,16 @@ export function createAgentModule(ctx, inject = {}) {
           defaultDirectory: member.agent.cwd,
           getProfile,
         }),
-        transport,
+        transport: channel,
         capabilities: acpCapabilities(label),
         logger: log,
         runs: runLog,
         emit: (type, data) => emitEvent(ctx, type, data),
         getMember,
+        getProfileMeta: () => {
+          const profile = getProfile()
+          return { hash: profile ? profileHashOf(profile) : null, updatedAt: ctx.profiles.updatedAt(id) }
+        },
       })
       await bridge.start()
       const live = {
@@ -142,6 +154,8 @@ export function createAgentModule(ctx, inject = {}) {
         sessions,
         backend,
         bridge,
+        transport: channel,
+        admin: channel.admin,
         runLog,
         async stop() {
           bridge.stop()

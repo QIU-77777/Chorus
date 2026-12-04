@@ -27,12 +27,13 @@ async function savePatch(id, patch, okText, onChanged) {
 
 const accessSig = (id) => {
   const m = getMember(id)
-  return JSON.stringify([m?.feishu?.access, m?.feishu?.bots, m?.feishu?.ownerOpenId, m?.status?.state, m?.feishu?.domain])
+  return JSON.stringify([m?.feishu?.access, m?.feishu?.bots, m?.feishu?.ownerOpenId, m?.feishu?.domain, m?.channels, m?.status?.state])
 }
 
 export function CollaboratePanel({ memberId, onChanged }) {
   useStore(() => accessSig(memberId))
   const m = getMember(memberId)
+  const feishuConnected = m?.channels ? m.channels.feishu === true : !!m?.feishu
   const [names, setNames] = useState({})
   const [ext, setExt] = useState([])
   const [chats, setChats] = useState(null)
@@ -43,7 +44,7 @@ export function CollaboratePanel({ memberId, onChanged }) {
   const [chain, setChain] = useState(String(m?.feishu?.bots?.maxChain ?? 5))
   const [groupMsgMissing, setGroupMsgMissing] = useState(false)
 
-  const isRunning = running(m)
+  const isRunning = feishuConnected && running(m)
 
   // 名字只能在运行时可读：先拿群列表，再取前几个群的成员名
   useEffect(() => {
@@ -75,6 +76,7 @@ export function CollaboratePanel({ memberId, onChanged }) {
   }, [isRunning])
 
   useEffect(() => {
+    if (!feishuConnected) return
     let alive = true
     api
       .botCandidates(memberId)
@@ -93,7 +95,7 @@ export function CollaboratePanel({ memberId, onChanged }) {
 
   // 群列表与邀请指引：Bot 运行时才有
   const loadChats = async () => {
-    if (!running(getMember(memberId))) {
+    if (!feishuConnected || !running(getMember(memberId))) {
       setChats([])
       return
     }
@@ -112,8 +114,17 @@ export function CollaboratePanel({ memberId, onChanged }) {
   }, [isRunning])
 
   if (!m) return null
-  const access = m.feishu.access || { mode: 'owner', allowFrom: [] }
-  const bots = m.feishu.bots || { enabled: true, blockedAppIds: [], maxChain: 5 }
+  if (!feishuConnected) {
+    return html`<section class="card" data-testid="collaborate-connection">
+      <div class="section">
+        <h2>${t.connection.feishuOff}</h2>
+        <p class="muted">${t.connection.feishuOffText}</p>
+        <a class="btn btn-primary" href=${`#/m/${encodeURIComponent(memberId)}/account`}>${t.connection.connectFeishu}</a>
+      </div>
+    </section>`
+  }
+  const access = m.feishu?.access || { mode: 'owner', allowFrom: [] }
+  const bots = m.feishu?.bots || { enabled: true, blockedAppIds: [], maxChain: 5 }
   const list = access.allowFrom || []
   const only = list.length <= 1
   const nameOf = (id) => names[id] || `${t.collab.unknownPerson} ${shortId(id)}`

@@ -45,9 +45,9 @@
 ├── environments/<id>/
 │   └── environment.json        环境：工作目录与共享变量（§3.3）
 └── members/<id>/
-    ├── member.json             §3.2 Member（v2）
+    ├── member.json             §3.2 Member（v3）
     ├── member.v1.json          v1→v2 升级时保留的旧文件原件，只用于手工排查
-    ├── profile.json            档案与全部历史版本（§3.4）
+    ├── profile.json            当前档案与更新时间（§3.4）
     ├── state.json              智体运行态与会话索引（T1 拥有格式，见 §6.1）
     ├── group-rules.json        这个智体在各群里的规则 {version:1, rules:{<chat_id>:{text, updatedAt}}}（T0 拥有格式，见 §5.3）
     ├── peers.json              同伴通讯录 { version:1, peers:{ <open_id>:{memberId,name} } }（T3 拥有，见 §6.3）
@@ -78,17 +78,17 @@
 
 ### 3.2 Member（`members/<id>/member.json`）
 
-v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑」在环境里（§3.3）。
+v3 保存身份、头像、启停、环境引用与可选飞书连接：「会什么」在当前档案里（§3.4），「在哪跑」在环境里（§3.3）。
 
 ```jsonc
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "id": "alice",                       // ^[a-z0-9][a-z0-9-]{0,31}$ ；创建后不可改
   "name": "Alice",                     // 显示名，1-40 字符
+  "avatar": null,                      // 或 { preset:"cat-blue", background:"#DCEBFF" }
   "createdAt": "2026-01-01T00:00:00.000Z",
   "updatedAt": "2026-01-01T00:00:00.000Z",
   "enabled": true,                     // 守护进程启动时是否自动拉起
-  "profileVersion": 7,                 // 当前使用的档案版本；内容见 profile.json（§3.4）
   "environmentId": "pay",              // 环境 id（§3.3）；不存在时保存返回 invalid_member
   "feishu": {
     "appId": "cli_xxx",
@@ -127,8 +127,11 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **运行状态不写进 member.json**，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
 - 运行时视图：`ctx.members.runtime(id)` 把当前档案的 `agent` 字段与环境的**主目录**合到成员上（`agent.cwd` = 环境主目录），交给驱动层与身份层。引用的环境不存在时抛 `env_not_found`。
-- 读盘：v1 文件由守护进程启动时的迁移改成 v2（§13 of bot-admin.md）；成员里出现模型不认识的旧字段时静默丢弃。
+- `avatar`：`null` 或 `{preset, background}`。`preset` 为 `^[a-z0-9-]{1,32}$`，`background` 为 `^#[0-9a-fA-F]{6}$`。
+- `feishu` 可以是对象或 `null`。`null` 表示未连接，Bot 仍可在 admin 本地频道启动；此时只有 `channels:{admin:true, feishu:false}`。
+- 读盘：v1、v2 文件由守护进程启动时的迁移改成 v3（§13 of bot-admin.md）；成员里出现模型不认识的旧字段时静默丢弃。
 - 热生效字段：`feishu.access`、`feishu.bots`、`name`、`enabled`。其余字段变化时 `PATCH` 响应带 `restartRequired:true`（`feishu.appId`、`feishu.domain`、`feishu.appSecretRef`、`github`、`env`、`environmentId`）。档案里的热生效规则见 §3.4。
+- `POST /api/members` 接受 `feishu:null` 与可选 `avatar`；`PATCH /api/members/:id` 接受 `avatar`，并把 `feishu:null` 保存为明确的未连接状态。
 - `PATCH` 不再接受 `agent`、`permissions`、`profile`：返回 400 `field_moved`，`field` 是这三个键之一，`message` 指向 `PUT /api/members/:id/profile`。
 
 ### 3.3 环境（`environments/<id>/environment.json`）
@@ -158,15 +161,13 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 
 ### 3.4 档案（`members/<id>/profile.json`）
 
-档案是「这个智体会什么」，每次保存生成一个不可变版本。
+档案是「这个智体会什么」。文件只保存当前内容。
 
 ```jsonc
 {
   "version": 1,               // 文件格式版本
-  "current": 7,               // 当前使用的版本
-  "versions": {
-    "7": { "version": 7, "createdAt": "…", "changed": ["agent.model", "permissions.kinds"], "profile": { … } }
-  }
+  "updatedAt": "…",          // 当前档案最后保存时间
+  "profile": { … }
 }
 ```
 
@@ -194,13 +195,14 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 
 规则：
 
-- 版本只增不改。回退 = 以旧版本内容生成新版本（例如 v9），历史线性增长，不回写旧版本。内容与当前版本相同时不生成新版本，返回当前版本与空的 `changed`。
-- `changed` 是相对上一版的字段路径列表，取值 `agent.<字段>`、`permissions.kinds`、`mcpServers`；首版为空数组。
+- 保存时只更新当前档案。内容变化时更新 `updatedAt`；内容相同时保留原 `updatedAt`，返回空 `changed`。
+- `changed` 是相对保存前的字段路径列表，取值 `agent.<字段>`、`permissions.kinds`、`mcpServers`；首次创建为空数组。
+- 运行记录用 `profileHash` 与 `profileUpdatedAt` 标识档案。`profileHash` 是规范化档案 JSON 的 SHA-256 前 12 位；旧运行记录里的 `profileVersion` 继续读取。
 - 单条档案体积上限 64 KB（UTF-8 字节）；`mcpServers` 最多 12 个，名称唯一，`type` 只能是 `stdio`（命令 + 参数 + 变量）或 `http`（地址 + 请求头）。
 - `{{env.KEY}}` 只能引用本智体的专属变量或所引用环境的共享变量，**身份层变量（飞书密钥、GitHub 令牌）不对档案开放**。引用不存在的变量时保存成功，启动时失败（`mcp_env_missing`），因为变量可以先没有后补。
 - **权限策略**：本地 agent 经 ACP `session/request_permission` 申请操作时，桥接按 `permissions.kinds` 处理：`allow` 选「允许一次」，`ask` 发卡片等人点，`deny` 选它的拒绝选项（`reject_once`）；连拒绝选项都没有时按取消回答，回合以 `cancelled` 收尾。未出现的类别按 `allow`。`kinds` 的键就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文。`kind` 缺失或认不出来时按 `other` 处理。`allow` 只选「允许一次」，不替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。
 - 读盘升级：旧字段 `askKinds` 里的类别换算成 `ask`，其余 `allow`；更旧的 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other` 全为 `ask`，旧 `mode:'ask'` 换算成全部 `ask`。三个旧字段只在校验迁移文件时认；接口里出现时返回 400 `invalid_member`。
-- 名字、`enabled`、`feishu`、`github`、`environmentId`、`env` 不进档案，改它们不算新版本。
+- 名字、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env` 不进档案。
 - `feishu.bots.maxChain` 是同一话题内连续由智体触发的运行次数上限。第「上限 + 1」次 Bot 触发的消息不受理：在话题里发一条不带 @ 的说明，并写一条 `outcome:"chain_stopped"` 的运行记录。用户消息不计入，且把计数清零。取值必须是 1-20 的整数，否则 400 `invalid_member`（`field` 为 `feishu.bots.maxChain`）。
 
 ## 4. 设置（`settings.json`）
@@ -278,10 +280,8 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 | GET | `/api/members/:id/logs` | T0 | session | 智体日志尾部 |
 | GET | `/api/members/:id/group-rules` | T0 | session | 这个智体在各群里的规则 |
 | PUT | `/api/members/:id/group-rules/:chatId` | T0 | session | 写某个群的规则；空串删除 |
-| GET | `/api/members/:id/profile` | T0 | session | 当前档案、当前版本号、所有版本摘要 |
-| GET | `/api/members/:id/profile/versions/:n` | T0 | session | 某个版本的完整内容 |
-| PUT | `/api/members/:id/profile` | T0 | session | 保存档案，生成新版本 |
-| POST | `/api/members/:id/profile/rollback/:n` | T0 | session | 以 vN 内容生成新版本 |
+| GET | `/api/members/:id/profile` | T0 | session | 当前档案与更新时间 |
+| PUT | `/api/members/:id/profile` | T0 | session | 保存当前档案 |
 | GET | `/api/environments` | T0 | session | 环境列表（含引用它的智体 id） |
 | POST | `/api/environments` | T0 | session | 新建环境 |
 | GET | `/api/environments/:envId` | T0 | session | 环境详情 |
@@ -298,6 +298,9 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 | POST | `/api/agents/:registryId/login` | T1 | session | 创建登录 flow |
 | GET | `/api/members/:id/sessions` | T1 | session | 会话历史列表（只读） |
 | GET | `/api/members/:id/sessions/:key/messages` | T1 | session | 单个会话的消息（只读） |
+| POST | `/api/members/:id/admin/messages` | T1 | session | 向 admin 本地会话发送一条消息 |
+| GET | `/api/members/:id/admin/messages` | T1 | session | admin 会话历史与当前临时卡片 |
+| POST | `/api/members/:id/admin/cards/:cardId/actions` | T1 | session | 提交 admin 卡片动作 |
 | GET | `/api/members/:id/runs` | T1 | session | 运行记录列表，游标分页 |
 | GET | `/api/members/:id/runs/:runId` | T1 | session | 一次运行的事实与事件时间线 |
 | POST | `/api/members/:id/runs/:runId/cancel` | T1 | session | 中止正在运行的任务 |
@@ -373,6 +376,8 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 ```jsonc
 {
   "status": { … },                     // MemberRuntimeStatus
+  "avatar": null,                      // 与 Member.avatar 相同
+  "channels": { "admin": true, "feishu": true },
   "environmentName": "工程组",          // 环境的显示名；环境被删时为 null
   "env": [{ "key": "NPM_TOKEN", "configured": true }],   // 只回变量名，值只写不读
   "agent": { "registryId": "claude-acp", "model": "…|null", "role": "前端审查员" },
@@ -466,10 +471,8 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 
 **档案**
 
-- `GET /api/members/:id/profile` → `{ current, profile, versions:[{version, createdAt, changed}] }`，`versions` 新的在前。
-- `GET /api/members/:id/profile/versions/:n` → `{ version, createdAt, changed, profile }`；版本不存在 404 `version_not_found`。
-- `PUT /api/members/:id/profile` 请求 `{ profile }` → `{ version, changed, restartRequired }`。内容与当前版本相同时不生成新版本（`changed` 为空数组）。`restartRequired` 在 `agent.registryId`、`agent.extraArgs` 或 `mcpServers` 变化且智体正在运行时为 true。
-- `POST /api/members/:id/profile/rollback/:n` → 同 `PUT` 的响应（以 vN 内容生成新版本）；版本不存在 404 `version_not_found`。
+- `GET /api/members/:id/profile` → `{ profile, updatedAt }`。
+- `PUT /api/members/:id/profile` 请求 `{ profile }` → `{ updatedAt, changed, restartRequired }`。内容相同时保留当前 `updatedAt`，`changed` 为空数组。`restartRequired` 在 `agent.registryId`、`agent.extraArgs` 或 `mcpServers` 变化且智体正在运行时为 true。
 - 校验失败 400 `invalid_member`，`field` 取值如 `agent.role`、`permissions.kinds.execute`、`mcpServers[0].url`、`profile`（体积超限）。
 
 **环境**
@@ -527,7 +530,9 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 | `flow.updated` | `{flow: Flow}` |
 | `agents.updated` | `{registryId, state}`（T1 发出：探测状态变化） |
 | `member.message` | `{id, chatId?, sessionKey, role, summary}`（T1 可选，用于详情页实时会话） |
-| `run.started` / `run.updated` / `run.ended` | `{id, run: RunSummary}`（T1 发出：运行开始、进度、结束；`run.updated` 每秒最多一条） |
+| `run.started` / `run.updated` / `run.ended` | `{id, channel:'admin'|'feishu', run: RunSummary}`（T1 发出：运行开始、进度、结束；`run.updated` 每秒最多一条） |
+| `admin.message` | `{id, memberId, chatId, text, at}`（admin 最终文本；载荷里的 `id` 是消息 id） |
+| `admin.card` | `{id, memberId, chatId, card, at}`（admin 卡片新建或更新；更新保留原 id） |
 | `inbox.updated` | `{counts: {approval, attention, uncertain, chain}}`（待办数量变化时发出） |
 
 模块发事件：`ctx.events.emit(type, data)`；data 不得含密钥明文。
@@ -556,13 +561,17 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 - `GET /api/agents/:registryId/install-guide` → `{command, url, steps:string[]}`。
 - `GET /api/agents/:registryId/models` → `{models:[{id,name}], default:string|null, thoughtLevel:{configId, options:[{id,name}], current}|null, mcp:{http:boolean}}`；agent 不提供模型列表时 `models:[]`。`thoughtLevel` 只在智能体上报了 `category:"thought_level"` 的会话配置项时非 null，界面据此决定是否显示思考强度下拉；`mcp.http` 来自握手声明的 MCP 能力，决定档案里能不能加 `http` 类型的 MCP 服务器。
 - `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`。
-- `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount}], nextCursor|null}`。
-- `GET /api/members/:id/runs?limit=30&cursor=…&outcome=…` → `{runs: RunSummary[], nextCursor|null}`，最新在前，`cursor` 不透明（当前实现为偏移量）。`RunSummary`：`{runId, memberId, sessionKey, chatId, chatName, threadRootId, trigger:{type:'user'|'bot'|'schedule'|'manual'|'unknown', name, openId?, appId?, addressed?}, profileVersion, model, thoughtLevel, startedAt, endedAt, steps, tokens:{input, output, cacheRead}|null, outcome, outcomeDetail, delivery:{segments, confirmedAt, uncertain}|null}`。`outcome` 取值 `delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`，运行中为 `null`。存储见 §2 的 `runs/` 与 `usage.json`。
-- `GET /api/members/:id/runs/:runId` → `{run: RunSummary, events:[{at, type:'text'|'thought'|'tool_call'|'tool_update'|'permission'|'plan', …}]}`。运行中的事件取自内存，已结束的取自会话消息上的 `events`；没有 `runId` 的旧消息不给时间线。不存在 404 `not_found`。
+- `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'admin'|'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount}], nextCursor|null}`。admin 会话键为 `admin:<memberId>`。
+- `GET /api/members/:id/runs?limit=30&cursor=…&outcome=…` → `{runs: RunSummary[], nextCursor|null}`，最新在前，`cursor` 不透明（当前实现为偏移量）。`RunSummary`：`{runId, memberId, sessionKey, chatId, chatName, threadRootId, trigger:{type:'user'|'bot'|'schedule'|'manual'|'unknown', name, openId?, appId?, addressed?}, profileHash, profileUpdatedAt, profileVersion?, model, thoughtLevel, startedAt, endedAt, steps, tokens:{input, output, cacheRead}|null, outcome, outcomeDetail, delivery:{segments, confirmedAt, uncertain}|null}`。`outcome` 取值 `delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`，运行中为 `null`。存储见 §2 的 `runs/` 与 `usage.json`。- `GET /api/members/:id/runs/:runId` → `{run: RunSummary, events:[{at, type:'text'|'thought'|'tool_call'|'tool_update'|'permission'|'plan', …}]}`。运行中的事件取自内存，已结束的取自会话消息上的 `events`；没有 `runId` 的旧消息不给时间线。不存在 404 `not_found`。
 - `POST /api/members/:id/runs/:runId/cancel` → `{ok:true, cancelled:true}`，与飞书 `/stop` 同一个动作；运行已结束 409 `run_not_active`。
 - `GET /api/members/:id/usage?days=7` → `{days:[{date:'yyyy-mm-dd', runs, tokens:{input, output, cacheRead}, outcomes:{<outcome>: n}}]}`，从早到晚，没有运行的天给零。
-- `POST /api/inbox/approvals/:requestId` 请求 `{decision:'allow'|'deny'}` → `{handled:true}`。允许 = 这次申请的「允许一次」，拒绝 = 拒绝选项，没有拒绝选项时按取消。作答后飞书卡片改成「已在管理页处理」。已经作答过或申请已不在 409 `approval_gone`，同一个 `requestId` 不会执行第二次。
-- `GET /api/members/:id/sessions/:key/messages?limit=100&before=…` → `{messages:[{id, role:'user'|'assistant'|'system', text, senderName|null, at, toolSummary|null}], nextBefore|null}`。`:key` 需要 URL 编码。
+- `POST /api/inbox/approvals/:requestId` 请求 `{decision:'allow'|'deny'}` → `{handled:true}`。允许 = 这次申请的「允许一次」，拒绝 = 拒绝选项，没有拒绝选项时按取消。作答后原频道卡片改成「已在管理页处理」：飞书调用 `patchCard`，admin 再次发送 `admin.card`。已经作答过或申请已不在 409 `approval_gone`，同一个 `requestId` 不会执行第二次。
+- `GET /api/members/:id/sessions/:key/messages?limit=100&before=…` → `{messages:[{id, role:'user'|'assistant'|'system', text, senderName|null, at, toolSummary|null, runId?}], nextBefore|null}`。`:key` 需要 URL 编码。
+- `POST /api/members/:id/admin/messages` 请求 `{text}` → 202 `{messageId}`。消息进入 `admin:<memberId>` 会话，与飞书共用 Bridge、ACP 进程、队列和权限策略。Bot 未运行时返回 409 `member_not_running`。
+- `GET /api/members/:id/admin/messages?limit=100&before=…` → `{messages:[…], cards:[{id, memberId, chatId, card, at}]}`。消息来自会话历史；卡片只含当前进程中的临时卡片。Bot 未运行时返回 409 `member_not_running`。
+- `POST /api/members/:id/admin/cards/:cardId/actions` 请求 `{action:string, value:object}` → 与飞书卡片回调相同的 `{toast}`。服务端把动作名与 value 合成 `{a:action, ...value}` 后交给同一个 `Bridge.onCardAction`。admin 卡片是飞书卡片 2.0 的简化投影：`{type, title, detail, actions:[{action, value, label}], status}`；卡片不存在返回 404，Bot 未运行时返回 409 `member_not_running`。
+
+admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选择频道。未配置飞书连接的 Bot 只启动 ACP 与 admin Bridge，`status.feishu` 为 `null`。admin 文本通过 `admin.message` 推送，权限与队列卡片通过 `admin.card` 推送，不调用飞书接口，也不添加飞书表情。重启后会话历史保留，临时卡片与待批准登记随进程清空。
 
 ### 5.7 T2 端点（身份）
 
@@ -630,8 +639,9 @@ v2 只留身份与启停：「会什么」在档案里（§3.4），「在哪跑
 | `env_not_found` | 404 | T0 / T2 | 环境或环境变量不存在：T0 是成员引用的环境被删（同时是启动失败码），T2 是共享变量 / 成员变量不存在 |
 | `env_exists` | 409 | T0 | 环境 id 已存在 |
 | `env_in_use` | 409 | T0 | 删除环境时仍有智体引用，`usedBy` 列出 id |
+| `feishu_app_in_use` | 409 | T0 / T3 | 同一个飞书应用已绑定或已被另一个运行中的 Bot 使用 |
+| `feishu_not_connected` | 409 | T3 | 当前 Bot 没有配置飞书连接，不能执行飞书群组操作 |
 | `env_key_exists` | 409 | T2 | 变量名已存在（成员专属与共享变量共用这个码） |
-| `version_not_found` | 404 | T0 | 档案版本不存在 |
 | `mcp_env_missing` | — | T1 | 档案里 MCP 的 `{{env.KEY}}` 找不到变量：启动失败码，`key` 指出缺失的变量 |
 
 ## 6. 内部模块接口

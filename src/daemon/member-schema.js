@@ -2,15 +2,26 @@
  * Member 数据模型的校验、默认值与合并补丁。契约见 docs/product/contract.md §3。
  * 只校验结构与引用格式；不访问网络，不读取密钥。
  *
- * v2：工作目录与共享变量移到环境（src/daemon/environments.js），本地智能体、权限策略、
- * MCP 服务器移到档案（src/daemon/profiles.js）。member.json 只剩身份与启停，另加两个引用：
- * environmentId（在哪跑）与 profileVersion（按哪一版档案跑）。
+ * v3：工作目录与共享变量在环境里，本地智能体、权限策略与 MCP 服务器在当前档案里。
+ * member.json 保存身份、头像、启停与环境引用；飞书连接可以为空。
  */
 import { MEMBER_ID_RE, ENV_ID_RE, ENV_SCOPE_PREFIX, envScopeOf } from '../layout.js'
 import { ApiError } from './api-error.js'
 import { isSecretRef, parseSecretRef, isInternalScope } from '../platform/common.js'
 
-export const MEMBER_SCHEMA_VERSION = 2
+export const MEMBER_SCHEMA_VERSION = 3
+const AVATAR_PRESET_RE = /^[a-z0-9-]{1,32}$/
+const AVATAR_BACKGROUND_RE = /^#[0-9a-fA-F]{6}$/
+
+function normalizeAvatar(input) {
+  if (input === undefined || input === null) return null
+  if (!isPlainObject(input)) throw bad('avatar', 'avatar 必须是对象或 null')
+  const preset = input.preset
+  const background = input.background
+  if (typeof preset !== 'string' || !AVATAR_PRESET_RE.test(preset)) throw bad('avatar', '头像预设必须是 1-32 位小写字母、数字和连字符')
+  if (typeof background !== 'string' || !AVATAR_BACKGROUND_RE.test(background)) throw bad('avatar', '头像背景必须是 # 开头的六位十六进制颜色')
+  return { preset, background }
+}
 
 /** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先选 */
 export const UNMAPPED_AGENT = 'unmapped'
@@ -156,28 +167,30 @@ export function normalizeMember(input, { id, now = new Date().toISOString() } = 
     if (rawEnvironmentId.startsWith(ENV_SCOPE_PREFIX)) throw bad('environmentId', `环境 id 不能以 ${ENV_SCOPE_PREFIX} 开头`)
     environmentId = rawEnvironmentId
   }
-  // 档案版本：内容在 profile.json 里，member.json 只记当前用哪一版
-  const profileVersion = Number.isInteger(input.profileVersion) && input.profileVersion >= 1 ? input.profileVersion : 1
+  const avatar = normalizeAvatar(input.avatar)
 
   const f = input.feishu
-  if (!isPlainObject(f)) throw bad('feishu', '缺少飞书身份')
-  const appId = str(f.appId)
-  if (!appId || /\s/.test(appId)) throw bad('feishu.appId', '飞书 appId 必填')
-  const domain = f.domain ?? 'feishu'
-  if (domain !== 'feishu' && domain !== 'lark') throw bad('feishu.domain', "domain 只能是 'feishu' 或 'lark'")
-  checkRef('feishu.appSecretRef', f.appSecretRef, mid)
-  const ownerOpenId = str(f.ownerOpenId) || null
-  const access = normalizeAccess(f, ownerOpenId)
-  const bots = normalizeBots(f)
-  const feishu = {
-    appId,
-    domain,
-    appSecretRef: f.appSecretRef,
-    botOpenId: str(f.botOpenId) || null,
-    botName: str(f.botName) || null,
-    ownerOpenId,
-    access,
-    bots,
+  if (f !== null && !isPlainObject(f)) throw bad('feishu', '飞书连接必须是对象或 null')
+  let feishu = null
+  if (f !== null) {
+    const appId = str(f.appId)
+    if (!appId || /\s/.test(appId)) throw bad('feishu.appId', '飞书 appId 必填')
+    const domain = f.domain ?? 'feishu'
+    if (domain !== 'feishu' && domain !== 'lark') throw bad('feishu.domain', "domain 只能是 'feishu' 或 'lark'")
+    checkRef('feishu.appSecretRef', f.appSecretRef, mid)
+    const ownerOpenId = str(f.ownerOpenId) || null
+    const access = normalizeAccess(f, ownerOpenId)
+    const bots = normalizeBots(f)
+    feishu = {
+      appId,
+      domain,
+      appSecretRef: f.appSecretRef,
+      botOpenId: str(f.botOpenId) || null,
+      botName: str(f.botName) || null,
+      ownerOpenId,
+      access,
+      bots,
+    }
   }
 
   const g = input.github ?? { mode: 'off' }
@@ -227,10 +240,10 @@ export function normalizeMember(input, { id, now = new Date().toISOString() } = 
     schemaVersion: MEMBER_SCHEMA_VERSION,
     id: mid,
     name,
+    avatar,
     createdAt: input.createdAt || now,
     updatedAt: now,
     enabled: input.enabled !== false,
-    profileVersion,
     environmentId,
     feishu,
     github,
@@ -260,17 +273,17 @@ export function collectSecretRefs(obj, out = new Set()) {
 
 /**
  * @typedef {object} Member
- * @property {2} schemaVersion
+ * @property {3} schemaVersion
  * @property {string} id
  * @property {string} name
+ * @property {{preset:string, background:string}|null} avatar
  * @property {string} createdAt
  * @property {string} updatedAt
  * @property {boolean} enabled
- * @property {number} profileVersion 当前使用的档案版本，内容见 members/<id>/profile.json
  * @property {string|null} environmentId 环境 id；null 表示没有可用环境（迁移前的残缺数据）
  * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null,
  *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
- *   bots:{enabled:boolean, blockedAppIds:string[]}}} feishu
+ *   bots:{enabled:boolean, blockedAppIds:string[]}}|null} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{key:string, valueRef:string}[]} env 本成员专属变量，同名时覆盖环境的
  */

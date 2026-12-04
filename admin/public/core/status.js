@@ -59,9 +59,10 @@ export function deriveStatus(member, status, agent) {
   if (state === 'stopping') return { key: 'stopping', pulse: true }
   if (state === 'error') return classify(st?.error)
   if (state === 'running') {
+    const feishuConnected = member?.channels ? member.channels.feishu === true : !!member?.feishu
     const f = st?.feishu
-    if (f && f.connected === false && f.state === 'error') return classify(f.error || { message: '' })
-    if (f && f.connected === false) return { key: 'starting', pulse: true }
+    if (feishuConnected && f && f.connected === false && f.state === 'error') return classify(f.error || { message: '' })
+    if (feishuConnected && f && f.connected === false) return { key: 'starting', pulse: true }
     return { key: 'running' }
   }
   // 已停止：还没有选择本地智能体，或本地智能体未登录，都提示先处理

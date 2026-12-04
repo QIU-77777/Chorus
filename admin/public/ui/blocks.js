@@ -10,11 +10,23 @@ import { brandOf } from '../core/brands.js'
 import { initial, hue } from '../core/util.js'
 import { outcomeText, outcomeKind } from '../core/runfmt.js'
 
+export let avatarPresets = []
+try {
+  const response = await fetch(new URL('../avatars.json', import.meta.url))
+  if (response.ok) avatarPresets = await response.json()
+} catch {}
+
+export const presetAvatar = (avatar) => avatarPresets.find((item) => item.preset === avatar?.preset) || null
+
 /**
- * 头像。有官方头像的品牌用 LobeHub 头像（整张图即头像），其余一律用名字首字。
+ * 头像。Bot 预设头像使用内置字形与颜色；品牌头像使用官方图标；其余使用名字首字。
  */
-export function Avatar({ name, size = 40, brand = null }) {
+export function Avatar({ name, size = 40, brand = null, avatar = null }) {
   const vars = `--h:${hue(name)};--s:${size}px`
+  const preset = presetAvatar(avatar)
+  if (preset) {
+    return html`<span class="avatar avatar-preset" style=${`--s:${size}px;--avatar-bg:${preset.background}`} aria-hidden="true">${preset.glyph}</span>`
+  }
   if (brand?.avatar) {
     return html`<span class="avatar avatar-brand" style=${vars} aria-hidden="true"
       ><img class="avatar-img" src=${brand.avatar} alt="" width=${size} height=${size} loading="lazy" decoding="async"
@@ -27,7 +39,7 @@ export function Avatar({ name, size = 40, brand = null }) {
 export const AgentIcon = ({ agent, size = 40 }) => html`<${Avatar} name=${agent?.name || ''} size=${size} brand=${brandOf(agent?.registryId)} />`
 
 /** Bot 头像：用这个 Bot 运行的那个本地智能体的品牌图标 */
-export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${member?.name} size=${size} brand=${brandOf(member?.agent?.registryId)} />`
+export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${member?.name} size=${size} avatar=${member?.avatar} brand=${brandOf(member?.agent?.registryId)} />`
 
 /**
  * Bot 头像 + 右下角的本地智能体角标（16px）。悬停显示本地智能体名与版本。
@@ -35,7 +47,7 @@ export const MemberAvatar = ({ member, size = 44 }) => html`<${Avatar} name=${me
 export function BotAvatar({ member, agent, size = 44 }) {
   const label = agent ? `${agent.name}${agent.version ? ` ${agent.version}` : ''}` : null
   return html`<span class="bot-avatar" style=${`--s:${size}px`} title=${label || undefined}>
-    <${Avatar} name=${member?.name} size=${size} brand=${brandOf(member?.agent?.registryId)} />
+    <${Avatar} name=${member?.name} size=${size} avatar=${member?.avatar} brand=${brandOf(member?.agent?.registryId)} />
     ${agent
       ? html`<span class="bot-avatar-badge" aria-hidden="true"><${Avatar} name=${agent.name || ''} size=${16} brand=${brandOf(agent.registryId)} /></span>`
       : null}

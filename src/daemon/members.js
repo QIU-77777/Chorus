@@ -11,7 +11,7 @@ import { atomicWriteJson, makeSecretRef } from '../platform/common.js'
 import { ENV_ID_RE, ENV_SCOPE_PREFIX, MEMBER_ID_RE, envScopeOf } from '../layout.js'
 import { normalizeMember, makeMemberId, mergePatch, collectSecretRefs, UNMAPPED_AGENT, ENV_KEY_RE } from './member-schema.js'
 import { primaryDir } from './environments.js'
-import { normalizePermissions } from './profiles.js'
+import { normalizePermissions, migrateProfileToCurrent } from './profiles.js'
 
 export class MemberRegistry {
   /**
@@ -74,10 +74,21 @@ export class MemberRegistry {
     throw new ApiError(400, 'invalid_member', `环境不存在：${environmentId}`, { field: 'environmentId' })
   }
 
+  /** 一个飞书应用只能绑定一个 Bot，否则同一条消息会被多个长连接同时处理 */
+  #checkFeishuApp(member, exceptId = null) {
+    const appId = member.feishu?.appId
+    if (!appId) return
+    const other = [...this.members.values()].find((m) => m.id !== exceptId && m.feishu?.appId === appId)
+    if (other) {
+      throw new ApiError(409, 'feishu_app_in_use', `飞书应用已被 Bot「${other.name}」使用`, { appId, memberId: other.id })
+    }
+  }
+
   /** 只校验不落盘（创建前用，避免校验失败时已经过户了密钥） */
   validate(input, { checkEnvironment = true } = {}) {
     const m = normalizeMember(input, { id: input.id })
     if (checkEnvironment) this.#checkEnvironment(m.environmentId)
+    this.#checkFeishuApp(m, m.id)
     return m
   }
 
@@ -106,6 +117,7 @@ export class MemberRegistry {
     if (this.members.has(id)) throw new ApiError(409, 'member_exists', `成员已存在：${id}`)
     const m = normalizeMember({ ...input, id }, { id })
     this.#checkEnvironment(m.environmentId)
+    this.#checkFeishuApp(m, id)
     this.#persist(m)
     this.members.set(id, m)
     this.events?.emit('member.created', { id })
@@ -117,9 +129,12 @@ export class MemberRegistry {
     const cur = this.require(id)
     const { id: _i, createdAt: _c, schemaVersion: _s, ...rest } = patch || {}
     const merged = mergePatch(cur, rest)
+    // JSON Merge Patch 用 null 删除键；飞书连接的 null 是明确的「未连接」状态
+    if (rest.feishu === null) merged.feishu = null
     // 按请求体判，不按合并结果判：合并结果里总有归一化过的 enabled，会把旧档位标记误清
     const m = normalizeMember({ ...merged, id, createdAt: cur.createdAt }, { id })
     this.#checkEnvironment(m.environmentId)
+    this.#checkFeishuApp(m, id)
     this.#persist(m)
     this.members.set(id, m)
     this.events?.emit('member.updated', { id })
@@ -189,16 +204,16 @@ export async function migrateMembersV2({ layout, environments, profiles, secrets
     } catch {
       continue
     }
-    if (v1?.schemaVersion === 2) continue
+    if (v1?.schemaVersion === 3) continue
     try {
-      await migrateOne({ layout, environments, profiles, secrets, logger, id, v1 })
+      if (v1?.schemaVersion === 2) migrateToV3(layout, id, v1)
+      else await migrateOne({ layout, environments, profiles, secrets, logger, id, v1 })
       migrated.push(id)
     } catch (err) {
-      // 保留 v1 原样：环境与档案都是新增文件，下次启动再试
-      logger?.warn?.(`迁移成员 ${id} 失败，保留 v1：${err.message}`)
+      logger?.warn?.(`迁移成员 ${id} 失败，保留原文件：${err.message}`)
     }
   }
-  if (migrated.length) logger?.info?.(`成员数据模型已升级到 v2：${migrated.join(', ')}`)
+  if (migrated.length) logger?.info?.(`成员数据模型已升级到 v3：${migrated.join(', ')}`)
   return migrated
 }
 
@@ -242,7 +257,7 @@ async function migrateOne({ layout, environments, profiles, secrets, logger, id,
     })
   }
 
-  // 3. member.json v2。先留一份 v1 原件，便于手工排查（v1 版本读不了 v2）
+  // 3. member.json v2。先留一份 v1 原件，便于手工排查
   if (!existsSync(layout.memberV1Backup(id))) writeFileSync(layout.memberV1Backup(id), JSON.stringify(v1, null, 2) + '\n', { mode: 0o600 })
   const v2 = { ...v1, schemaVersion: 2, profileVersion: 1, environmentId: envId, env: [], updatedAt: new Date().toISOString() }
   delete v2.agent
@@ -254,4 +269,14 @@ async function migrateOne({ layout, environments, profiles, secrets, logger, id,
     if (!v?.valueRef) continue
     await secrets.delete(v.valueRef).catch((err) => logger?.warn?.(`删除迁移后的旧密钥失败 ${v.valueRef}: ${err.message}`))
   }
+
+  // 5. v2 → v3：当前档案格式与可空飞书连接
+  migrateToV3(layout, id, v2)
+}
+
+function migrateToV3(layout, id, v2) {
+  migrateProfileToCurrent(layout, id)
+  const v3 = { ...v2, schemaVersion: 3, avatar: null, updatedAt: new Date().toISOString() }
+  delete v3.profileVersion
+  atomicWriteJson(layout.memberJson(id), v3)
 }

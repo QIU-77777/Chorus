@@ -530,11 +530,13 @@ test('成员分工：role 与 instructions 写进档案，热生效不要求重�
     assert.equal(r.json.restartRequired, false, '分工每回合现读，不需要重启')
     assert.deepEqual(r.json.changed, ['agent.role', 'agent.instructions'])
     const disk = JSON.parse(readFileSync(join(h.daemon.ctx.layout.memberProfileJson('mockbot')), 'utf8'))
-    const cur = disk.versions[String(disk.current)].profile.agent
+    const cur = disk.profile.agent
     assert.equal(cur.role, '审查员')
     assert.equal(cur.instructions, '只评审，不改代码')
     assert.equal(cur.registryId, 'fake-acp')
-    assert.equal(JSON.parse(readFileSync(join(h.daemon.ctx.layout.memberJson('mockbot')), 'utf8')).profileVersion, disk.current, '成员记下当前版本')
+    assert.equal('versions' in disk, false)
+    const member = JSON.parse(readFileSync(h.daemon.ctx.layout.memberJson('mockbot'), 'utf8'))
+    assert.equal('profileVersion' in member, false)
 
     r = await save({ role: 'x'.repeat(13) })
     assert.equal(r.status, 400)
