@@ -173,8 +173,8 @@ table.runs th,
 .side-brand { display: flex; align-items: center; gap: var(--sp-sm); font-size: 16px; color: var(--ink); padding: var(--sp-xs) var(--sp-md) var(--sp-md); letter-spacing: -0.2px; }
 .side-nav a, .side-foot a { display: flex; align-items: center; gap: var(--sp-sm); padding: var(--sp-sm) var(--sp-md); border-radius: var(--radius); }
 .side-nav a:hover, .side-foot a:hover, .side-bot:hover, .side-add:hover { background: var(--canvas-soft); }
-/* 选中项：白字 + 左侧一道白线，不填色块 */
-.side a[aria-current='page'] { background: var(--canvas-soft); color: var(--ink); box-shadow: inset 1px 0 0 var(--ink); }
+/* 选中项：填充色块 + 白字。不加左侧竖条——inset 描边会跟着圆角走，两端弯成小钩 */
+.side a[aria-current='page'] { background: var(--canvas-soft); color: var(--ink); }
 .side-group { display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-md); }
 .side-title { padding: var(--sp-xs) var(--sp-md); }
 .side-bots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -558,7 +558,7 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .session-list { display: flex; flex-direction: column; overflow: auto; max-height: 600px; }
 .session-item { display: flex; flex-direction: column; gap: 3px; padding: var(--sp-md) var(--sp-lg); border: 0; border-bottom: 1px solid var(--hairline); background: transparent; text-align: left; font: inherit; color: inherit; cursor: pointer; transition: background 0.15s; }
 .session-item:hover { background: var(--canvas-soft); }
-.session-item[aria-current='true'] { background: var(--canvas-soft); box-shadow: inset 1px 0 0 var(--ink); }
+.session-item[aria-current='true'] { background: var(--canvas-soft); color: var(--ink); }
 .messages { display: flex; flex-direction: column; gap: var(--sp-md); padding: 18px; overflow: auto; max-height: 600px; }
 .msg { display: flex; flex-direction: column; gap: var(--sp-xs); max-width: 86%; }
 .msg.assistant { align-self: flex-start; }
