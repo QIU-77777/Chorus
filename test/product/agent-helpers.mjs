@@ -95,7 +95,7 @@ export function fakeHub() {
 /** 启动带假身份层与假飞书层的守护进程。fakeEnv 传给假智能体进程 */
 export async function startAgentDaemon({ fakeEnv: fakeEnvIn = {}, catalogBins } = {}) {
   // 登录状态文件放在所有成员与目录探测共享的位置，与真实智能体的登录目录一致
-  const fakeEnv = { FAKE_AUTH_FILE: join(mkdtempSync(join(tmpdir(), 'ocb-fakeauth-')), 'authed'), ...fakeEnvIn }
+  const fakeEnv = { FAKE_AUTH_FILE: join(mkdtempSync(join(tmpdir(), 'chorus-fakeauth-')), 'authed'), ...fakeEnvIn }
   const hubs = fakeHub()
   let service
   const d = await startTestDaemon({

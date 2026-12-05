@@ -12,7 +12,7 @@ const BASE = at(2026, 3, 15)
 const DAY = 24 * 60 * 60 * 1000
 
 function setup({ start = BASE, memberId = 'alice' } = {}) {
-  const home = tempHome('ocb-runs-')
+  const home = tempHome('chorus-runs-')
   const dir = join(home.dir, 'members', memberId, 'runs')
   let clock = start
   const store = createRunStore({ dir, memberId, now: () => clock })
@@ -284,7 +284,7 @@ test('运行表：损坏的行跳过，不影响同一文件里的其它运行',
 })
 
 test('运行表：目录还不存在时读得出空表、写得出第一行', () => {
-  const home = tempHome('ocb-runs-empty-')
+  const home = tempHome('chorus-runs-empty-')
   try {
     const dir = join(home.dir, 'members', 'bob', 'runs')
     mkdirSync(join(home.dir, 'members', 'bob'), { recursive: true })
@@ -309,7 +309,7 @@ async function bridgeEnv(t, { withTraces = false } = {}) {
   const { createEventTranslator } = await import('../../src/agent/events.js')
   const cards = await import('../../src/cards.js')
   const { startFeishuMock } = await import('./feishu-mock.mjs')
-  const home = tempHome('ocb-runs-bridge-')
+  const home = tempHome('chorus-runs-bridge-')
   const mock = await startFeishuMock()
   const store = new Store(join(home.dir, 'state.json'))
   const runLog = createRunStore({ dir: join(home.dir, 'runs'), memberId: 'cli_a1' })

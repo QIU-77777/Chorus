@@ -34,6 +34,7 @@ test('环境变量 CRUD：值进入智体作用域，member.json 只存引用，
     assert.equal(reserved.json.field, 'env[1].key')
     await bad({ key: 'HOME', value: 'v' }, 400, 'invalid_member')
     await bad({ key: 'XDG_CONFIG_HOME', value: 'v' }, 400, 'invalid_member')
+    await bad({ key: 'CHORUS_ANYTHING', value: 'v' }, 400, 'invalid_member')
     await bad({ key: 'OCB_ANYTHING', value: 'v' }, 400, 'invalid_member')
     await bad({ key: 'lower', value: 'v' }, 400, 'invalid_member')
     await bad({ key: 'FOO', value: '' }, 400, 'invalid_request')

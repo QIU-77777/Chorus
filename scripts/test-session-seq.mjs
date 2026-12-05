@@ -41,7 +41,7 @@ function ok(cond, name, extra = '') {
 }
 
 const quiet = { info() {}, warn() {}, error() {} }
-const root = mkdtempSync(join(tmpdir(), 'ocb-seq-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-seq-'))
 
 // ---------- 1. 日期戳：本地时区 YYYYMMDD，月日补零 ----------
 {

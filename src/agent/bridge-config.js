@@ -23,7 +23,7 @@ export const BEHAVIOR_DEFAULTS = Object.freeze({
  * @param {() => import('../daemon/member-schema.js').Member|null} getMember
  * @param {{promptsPath?:string|null, groupRule?:(chatId:string)=>string, warn?:(msg:string)=>void,
  *   defaultDirectory?:string|null, getProfile?:() => object|null}} [deps]
- *   promptsPath  用户覆盖的 prompts.json（`<OCB_HOME>/prompts.json`），缺省只用内置默认
+ *   promptsPath  用户覆盖的 prompts.json（`<CHORUS_HOME>/prompts.json`），缺省只用内置默认
  *   groupRule    读某个群的规则（见 src/group-rules.js）；每回合现读，改完下一条消息生效
  *   warn         覆盖文件有问题的提示去处（写进成员日志）
  *   defaultDirectory  环境主目录：每个新会话的默认 cwd

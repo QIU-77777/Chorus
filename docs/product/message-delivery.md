@@ -125,10 +125,10 @@ npm run test:bridge
 
 本节约束开发子代理。主代理的真实环境验收依照用户另行明确授权执行，记录见第 10 节。
 
-- 在工具分配的独立 worktree 开发；从父分支 `feat/ocb` 的提交 `d6c0489` 开始。
+- 在工具分配的独立 worktree 开发；从父分支 `feat/chorus` 的提交 `d6c0489` 开始。
 - 不提交、不推送、不创建 PR。交付未提交的 diff、变更文件清单、测试日志路径、用例对应证据与尚未验证项。
 - 不修改父工作区或用户的主仓库。
-- 测试只使用临时 OCB_HOME。禁止读取或修改真实 ~/.ocb、旧桥接配置、launchd 服务与真实凭证。
+- 测试只使用临时 CHORUS_HOME。禁止读取或修改真实 ~/.chorus、旧桥接配置、launchd 服务与真实凭证。
 - 禁止停止、重启或操作 lil-p、lil-o、lil-k，禁止向真实飞书群发消息。真实环境验收由主代理另行安排。
 - 不派生子代理。遇到需求冲突、无法证明正确的身份操作或外部服务不可用，保存当前状态并向主代理报告。
 - AOCI 依照仓库规则处理。工具缺失时报告无法维护，不猜测索引内容。
@@ -145,12 +145,12 @@ npm run test:bridge
 
 ## 10. 本机验收记录
 
-- 主代理已检查实现并应用到 `feat/ocb` 当前工作区，改动未提交。
+- 主代理已检查实现并应用到 `feat/chorus` 当前工作区，改动未提交。
 - `npm run test:product`：272 项，270 通过，0 失败，2 跳过。两项 PowerShell 检查因本机没有 pwsh 跳过；未使用测试排除参数。
 - `npm run test:bridge`：12 个脚本执行完成，退出码 0。
 - 消息交付专项：30 项通过，包含初始 Get 延迟、队列消息请求前持久化、队列卡片更新不延迟执行，以及恢复表情查询的合法分页。
-- 离线验收使用临时 OCB_HOME。真实群验收经用户授权重启新 OCB、停止三个旧 app 服务；旧配置、历史文件和 lil-o.serve 保留。
-- 完整回归日志：`/tmp/ocb-cli-implementation.n0gisW/parent-product-full.log`、`/tmp/ocb-cli-implementation.n0gisW/parent-bridge-full.log`。
+- 离线验收使用临时 CHORUS_HOME。真实群验收经用户授权重启新 Chorus、停止三个旧 app 服务；旧配置、历史文件和 lil-o.serve 保留。
+- 完整回归日志：`/tmp/chorus-cli-implementation.n0gisW/parent-product-full.log`、`/tmp/chorus-cli-implementation.n0gisW/parent-bridge-full.log`。
 - 当前工作区修改的 24 个 JS/MJS 文件通过语法检查。主动 LSP 无错误，10 个确认通过，14 个结果未确认。
 - 真实飞书验收见 [message-delivery-e2e.md](message-delivery-e2e.md)：三个智体的 Get、文本答复和 DONE 通过；Lil_K 通过终端 CLI 主动 mention Lil_O，Lil_O 从前面的智体答复中读取了正确标记；未被 mention 的 Lil_P 保持安静。所有答复在同一话题，无执行卡片或额外回复。
 - CLI 协作与独立配置见 [cli-collaboration.md](cli-collaboration.md)。

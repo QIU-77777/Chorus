@@ -1,7 +1,7 @@
 #!/bin/sh
-# OCB 安装脚本（macOS）。
+# CHORUS 安装脚本（macOS）。
 #
-#   curl -fsSL https://raw.githubusercontent.com/QIU-77777/CodeBridge/main/install/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.sh | sh
 #   sh install.sh [--dry-run] [--no-open] [--no-autostart] [--package <npm 安装来源>]
 #
 # 做的事：确认 Node >= 20（没有就在用户目录安装，不用 sudo）→ npm 全局安装本包 →
@@ -9,31 +9,39 @@
 # 不需要管理员权限，不读取也不写入任何密钥。
 #
 # 环境变量：
-#   OCB_PACKAGE        安装来源（npm 包名、版本号、tgz 路径或 URL）。默认取 GitHub 最新 release。
-#   OCB_HOME           数据目录，默认 ~/.ocb
-#   OCB_NODE_MIRROR    Node 下载镜像，默认 https://nodejs.org/dist
-#   OCB_NO_MODIFY_PATH 设为 1 时不修改 shell 配置文件
-#   OCB_INSTALL_DRY_RUN 设为 1 等同 --dry-run
+#   CHORUS_PACKAGE        安装来源（npm 包名、版本号、tgz 路径或 URL）。默认取 GitHub 最新 release。
+#   CHORUS_HOME           数据目录，默认 ~/.chorus
+#   CHORUS_NODE_MIRROR    Node 下载镜像，默认 https://nodejs.org/dist
+#   CHORUS_NO_MODIFY_PATH 设为 1 时不修改 shell 配置文件
+#   CHORUS_INSTALL_DRY_RUN 设为 1 等同 --dry-run
 
 set -eu
 
 # ---- 常量。更名品牌时与 src/brand.js 一起修改（test/product/install-scripts.test.mjs 会校验）
-OCB_COMMAND="ocb"
-OCB_DISPLAY_NAME="OCB"
-OCB_RELEASE_URL="https://github.com/QIU-77777/CodeBridge/releases/latest/download/ocb.tgz"
-OCB_HOME_DIR_NAME=".ocb"
+CHORUS_COMMAND="chorus"
+CHORUS_DISPLAY_NAME="Chorus"
+CHORUS_RELEASE_URL="https://github.com/QIU-77777/Chorus/releases/latest/download/chorus.tgz"
+CHORUS_HOME_DIR_NAME=".chorus"
 NODE_MIN_MAJOR=20
 NODE_LTS_LINE="v22.x"
-PROFILE_BEGIN="# >>> ocb >>>"
-PROFILE_END="# <<< ocb <<<"
+PROFILE_BEGIN="# >>> chorus >>>"
+PROFILE_END="# <<< chorus <<<"
 
-DRY_RUN="${OCB_INSTALL_DRY_RUN:-0}"
+DRY_RUN="${CHORUS_INSTALL_DRY_RUN:-${OCB_INSTALL_DRY_RUN:-0}}"
 OPEN_BROWSER=1
 AUTOSTART=1
-PACKAGE="${OCB_PACKAGE:-$OCB_RELEASE_URL}"
-NODE_MIRROR="${OCB_NODE_MIRROR:-https://nodejs.org/dist}"
-UNAME="${OCB_INSTALL_UNAME:-$(uname -s)}"
-HOME_DIR="${OCB_HOME:-$HOME/$OCB_HOME_DIR_NAME}"
+PACKAGE="${CHORUS_PACKAGE:-${OCB_PACKAGE:-$CHORUS_RELEASE_URL}}"
+NODE_MIRROR="${CHORUS_NODE_MIRROR:-${OCB_NODE_MIRROR:-https://nodejs.org/dist}}"
+UNAME="${CHORUS_INSTALL_UNAME:-${OCB_INSTALL_UNAME:-$(uname -s)}}"
+if [ -n "${CHORUS_HOME:-}" ]; then
+  HOME_DIR="$CHORUS_HOME"
+elif [ -n "${OCB_HOME:-}" ]; then
+  HOME_DIR="$OCB_HOME"
+elif [ ! -d "$HOME/$CHORUS_HOME_DIR_NAME" ] && [ -d "$HOME/.ocb" ]; then
+  HOME_DIR="$HOME/.ocb"
+else
+  HOME_DIR="$HOME/$CHORUS_HOME_DIR_NAME"
+fi
 RUNTIME_DIR="$HOME_DIR/runtime"
 ORIGINAL_PATH="$PATH"
 TMP_DIR=""
@@ -189,9 +197,9 @@ install_node_download() {
     NODE_FROM_RUNTIME=1
     return 0
   fi
-  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ocb-install.XXXXXX")"
+  TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/chorus-install.XXXXXX")"
   curl -fsSL "$base/SHASUMS256.txt" -o "$TMP_DIR/SHASUMS256.txt" ||
-    die "无法下载 Node 校验文件（$base/SHASUMS256.txt）。请检查网络，或设置 OCB_NODE_MIRROR 使用镜像，也可以先自行安装 Node $NODE_MIN_MAJOR 或更新版本后重新运行。"
+    die "无法下载 Node 校验文件（$base/SHASUMS256.txt）。请检查网络，或设置 CHORUS_NODE_MIRROR（兼容旧 OCB_NODE_MIRROR）使用镜像，也可以先自行安装 Node $NODE_MIN_MAJOR 或更新版本后重新运行。"
   entry="$(grep " node-v[0-9.]*-darwin-$narch.tar.gz\$" "$TMP_DIR/SHASUMS256.txt" | head -n 1)"
   [ -n "$entry" ] || die "校验文件里没有 darwin-$narch 的 Node 安装包。"
   want="${entry%% *}"
@@ -220,39 +228,39 @@ ensure_node() {
 }
 
 # ---- 安装本包 ----
-OCB_BIN=""
-OCB_BIN_DIR=""
+CHORUS_BIN=""
+CHORUS_BIN_DIR=""
 
 install_package() {
-  step "安装 ${OCB_DISPLAY_NAME}（来源：${PACKAGE}）"
+  step "安装 ${CHORUS_DISPLAY_NAME}（来源：${PACKAGE}）"
   PATH="$NODE_BIN_DIR:$PATH"
   export PATH
   if [ "$DRY_RUN" = 1 ]; then
     say "  [dry-run] npm install -g $PACKAGE"
-    OCB_BIN_DIR="$NODE_BIN_DIR"
-    OCB_BIN="$OCB_BIN_DIR/$OCB_COMMAND"
+    CHORUS_BIN_DIR="$NODE_BIN_DIR"
+    CHORUS_BIN="$CHORUS_BIN_DIR/$CHORUS_COMMAND"
     return 0
   fi
   command -v npm >/dev/null 2>&1 || die "Node 自带的 npm 不可用，请重新安装 Node。"
   npm_prefix="$(npm config get prefix 2>/dev/null || true)"
   prefix_args=""
-  OCB_BIN_DIR="$npm_prefix/bin"
+  CHORUS_BIN_DIR="$npm_prefix/bin"
   if [ -z "$npm_prefix" ] || ! dir_writable "$npm_prefix"; then
     # 系统目录（如 /usr/local）需要 sudo。装到用户目录，避免要求管理员权限
     prefix_args="--prefix $HOME/.local"
-    OCB_BIN_DIR="$HOME/.local/bin"
+    CHORUS_BIN_DIR="$HOME/.local/bin"
     say "npm 全局目录 ${npm_prefix:-（未知）} 当前用户不可写，改为安装到 $HOME/.local"
   fi
-  TMP_DIR="${TMP_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/ocb-install.XXXXXX")}"
+  TMP_DIR="${TMP_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/chorus-install.XXXXXX")}"
   log="$TMP_DIR/npm-install.log"
   # shellcheck disable=SC2086  # prefix_args 是有意拆分的两个词
   if ! npm install -g $prefix_args --no-fund --no-audit "$PACKAGE" >"$log" 2>&1; then
     tail -n 20 "$log" >&2
     die "npm 安装失败（上面是日志末尾）。请检查网络和安装来源：$PACKAGE"
   fi
-  OCB_BIN="$OCB_BIN_DIR/$OCB_COMMAND"
-  [ -x "$OCB_BIN" ] || die "安装完成但找不到命令 ${OCB_BIN}。"
-  say "已安装 $OCB_DISPLAY_NAME $("$OCB_BIN" --version)"
+  CHORUS_BIN="$CHORUS_BIN_DIR/$CHORUS_COMMAND"
+  [ -x "$CHORUS_BIN" ] || die "安装完成但找不到命令 ${CHORUS_BIN}。"
+  say "已安装 $CHORUS_DISPLAY_NAME $("$CHORUS_BIN" --version)"
 }
 
 # ---- PATH ----
@@ -273,13 +281,13 @@ profile_file() {
 
 ensure_path() {
   dirs=""
-  path_has "$OCB_BIN_DIR" || dirs="$OCB_BIN_DIR"
+  path_has "$CHORUS_BIN_DIR" || dirs="$CHORUS_BIN_DIR"
   if [ "$NODE_FROM_RUNTIME" = 1 ] && ! path_has "$NODE_BIN_DIR"; then
     dirs="${dirs:+$dirs:}$NODE_BIN_DIR"
   fi
   [ -n "$dirs" ] || return 0
-  if [ "${OCB_NO_MODIFY_PATH:-0}" = 1 ]; then
-    warn "$OCB_COMMAND 所在目录不在 PATH 中。请自行把 $dirs 加入 PATH。"
+  if [ "${CHORUS_NO_MODIFY_PATH:-${OCB_NO_MODIFY_PATH:-0}}" = 1 ]; then
+    warn "$CHORUS_COMMAND 所在目录不在 PATH 中。请自行把 $dirs 加入 PATH。"
     return 0
   fi
   pf="$(profile_file)"
@@ -290,28 +298,28 @@ ensure_path() {
   fi
   touch "$pf"
   # 先删除旧的配置块再追加，重复执行不会累积
-  sed "/$PROFILE_BEGIN/,/$PROFILE_END/d" "$pf" >"$pf.ocb-tmp" && cat "$pf.ocb-tmp" >"$pf" && rm -f "$pf.ocb-tmp"
+  sed "/$PROFILE_BEGIN/,/$PROFILE_END/d" "$pf" >"$pf.chorus-tmp" && cat "$pf.chorus-tmp" >"$pf" && rm -f "$pf.chorus-tmp"
   {
     echo "$PROFILE_BEGIN"
     echo "export PATH=\"$dirs:\$PATH\""
     echo "$PROFILE_END"
   } >>"$pf"
-  say "新打开的终端里即可直接使用 $OCB_COMMAND 命令"
+  say "新打开的终端里即可直接使用 $CHORUS_COMMAND 命令"
 }
 
 # ---- 启动 ----
 start_daemon() {
-  step "启动 $OCB_DISPLAY_NAME"
+  step "启动 $CHORUS_DISPLAY_NAME"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  [dry-run] $OCB_COMMAND stop（如果旧版本正在运行）"
-    say "  [dry-run] $OCB_COMMAND start --no-open"
+    say "  [dry-run] $CHORUS_COMMAND stop（如果旧版本正在运行）"
+    say "  [dry-run] $CHORUS_COMMAND start --no-open"
     return 0
   fi
-  if "$OCB_BIN" status >/dev/null 2>&1; then
+  if "$CHORUS_BIN" status >/dev/null 2>&1; then
     say "检测到正在运行的旧版本，重启以加载新版本"
-    "$OCB_BIN" stop || die "无法停止正在运行的守护进程。请执行 $OCB_COMMAND stop --force 后重新运行本脚本。"
+    "$CHORUS_BIN" stop || die "无法停止正在运行的守护进程。请执行 $CHORUS_COMMAND stop --force 后重新运行本脚本。"
   fi
-  "$OCB_BIN" start --no-open >/dev/null ||
+  "$CHORUS_BIN" start --no-open >/dev/null ||
     die "守护进程没有启动成功。日志：$HOME_DIR/logs/daemon.log"
   say "守护进程已启动"
 }
@@ -320,11 +328,11 @@ enable_autostart() {
   [ "$AUTOSTART" = 1 ] || return 0
   step "注册开机自启（登录后自动启动）"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  [dry-run] $OCB_COMMAND autostart enable"
+    say "  [dry-run] $CHORUS_COMMAND autostart enable"
     return 0
   fi
-  if "$OCB_BIN" autostart enable; then :; else
-    warn "开机自启没有注册成功，不影响使用。以后可以在管理页面「设置」里打开，或执行 $OCB_COMMAND autostart enable。"
+  if "$CHORUS_BIN" autostart enable; then :; else
+    warn "开机自启没有注册成功，不影响使用。以后可以在管理页面「设置」里打开，或执行 $CHORUS_COMMAND autostart enable。"
   fi
 }
 
@@ -332,10 +340,10 @@ open_page() {
   [ "$OPEN_BROWSER" = 1 ] || return 0
   step "打开管理页面"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  [dry-run] $OCB_COMMAND open"
+    say "  [dry-run] $CHORUS_COMMAND open"
     return 0
   fi
-  "$OCB_BIN" open || warn "没能自动打开浏览器。执行 $OCB_COMMAND open --no-open 可得到页面链接。"
+  "$CHORUS_BIN" open || warn "没能自动打开浏览器。执行 $CHORUS_COMMAND open --no-open 可得到页面链接。"
 }
 
 main() {
@@ -347,7 +355,7 @@ main() {
   start_daemon
   enable_autostart
   open_page
-  printf '\n%s 已就绪。常用命令：\n  %s open     打开管理页面\n  %s status   查看运行状态\n  %s stop     停止\n' "$OCB_DISPLAY_NAME" "$OCB_COMMAND" "$OCB_COMMAND" "$OCB_COMMAND"
+  printf '\n%s 已就绪。常用命令：\n  %s open     打开管理页面\n  %s status   查看运行状态\n  %s stop     停止\n' "$CHORUS_DISPLAY_NAME" "$CHORUS_COMMAND" "$CHORUS_COMMAND" "$CHORUS_COMMAND"
 }
 
 main

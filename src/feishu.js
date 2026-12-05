@@ -1,5 +1,6 @@
 import * as Lark from '@larksuiteoapi/node-sdk'
 import { TopicLog, contextKeyOf, flattenContent, renderTopicContext } from './topic-context.js'
+import { envValue } from './brand.js'
 
 /**
  * 飞书侧传输层：长连接收事件 + 发/改卡片。
@@ -16,7 +17,7 @@ import { TopicLog, contextKeyOf, flattenContent, renderTopicContext } from './to
  * 终态收尾，状态不卡死。
  */
 /** 调用时读取，测试可以调小 */
-const sdkTimeoutMs = () => Number(process.env.OCB_SDK_TIMEOUT_MS) || 20_000
+const sdkTimeoutMs = () => Number(envValue('SDK_TIMEOUT_MS')) || 20_000
 
 /**
  * 发送者类型归一。飞书两处口径不一致：im.message.receive_v1 的 WS 事件报

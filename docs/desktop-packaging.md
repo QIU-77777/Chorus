@@ -1,6 +1,6 @@
 # 桌面应用打包
 
-`electron-builder.yml` 生成 CodeBridge 桌面应用。打包前需要合并桌面入口与 Electron 依赖变更，并确认仓库中存在 `desktop/` 入口。配置通过 `extraMetadata.main` 将打包入口设为 `desktop/main.js`，无需修改 `package.json` 的 `main` 字段。
+`electron-builder.yml` 生成 Chorus 桌面应用。打包前需要合并桌面入口与 Electron 依赖变更，并确认仓库中存在 `desktop/` 入口。配置通过 `extraMetadata.main` 将打包入口设为 `desktop/main.js`，无需修改 `package.json` 的 `main` 字段。
 
 ## 构建
 
@@ -40,9 +40,9 @@ Windows 配置同时生成 NSIS 安装程序与 ZIP 压缩包。Windows 安装�
 
 | 平台 | 产物 | 文件名 |
 | --- | --- | --- |
-| macOS arm64 | DMG、ZIP | `CodeBridge-<version>-mac-arm64.dmg`、`.zip` |
-| macOS x64 | DMG、ZIP | `CodeBridge-<version>-mac-x64.dmg`、`.zip` |
-| Windows x64 | NSIS 安装程序、ZIP | `CodeBridge-<version>-win-x64.exe`、`.zip` |
+| macOS arm64 | DMG、ZIP | `Chorus-<version>-mac-arm64.dmg`、`.zip` |
+| macOS x64 | DMG、ZIP | `Chorus-<version>-mac-x64.dmg`、`.zip` |
+| Windows x64 | NSIS 安装程序、ZIP | `Chorus-<version>-win-x64.exe`、`.zip` |
 
 应用内容使用 ASAR 打包。配置只包含 `desktop/`、`bin/`、`src/`、`admin/public/`、`prompts.json`、`package.json` 和生产依赖。测试、文档、Markdown 文件和 source map 不进入应用包。
 

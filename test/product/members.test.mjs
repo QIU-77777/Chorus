@@ -23,7 +23,7 @@ const input = (over = {}) => {
 }
 
 test('读盘升级：旧字段 toolAccounts 换算成 env', () => {
-  const r = new MemberRegistry({ layout: createLayout('/tmp/ocb-legacy-env'), secrets: memorySecrets() })
+  const r = new MemberRegistry({ layout: createLayout('/tmp/chorus-legacy-env'), secrets: memorySecrets() })
   const m = r.validate(input({ id: 'x1', toolAccounts: [{ name: 'npm', envKey: 'NPM_TOKEN', valueRef: 'secret://x1/tool.npm' }] }))
   assert.deepEqual(m.env, [{ key: 'NPM_TOKEN', valueRef: 'secret://x1/tool.npm' }])
   assert.equal('toolAccounts' in m, false)

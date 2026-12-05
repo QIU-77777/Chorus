@@ -4,7 +4,7 @@
 
 ## 1. 为什么换
 
-手写组件的成本集中在渲染层：模板是字符串拼接，插值转义靠 `html` 标签函数，`Raw` 与 `String` 混用会漏（已经出过一次：`hint()` 的返回值被直接 `append` 到 DOM，页面显示 `<ocb-hint text="…">` 源码）；`data-act` / `data-bind` / `data-submit` 三套约定与 `update()` 微任务合并，每个面板都要自己维护状态签名。
+手写组件的成本集中在渲染层：模板是字符串拼接，插值转义靠 `html` 标签函数，`Raw` 与 `String` 混用会漏（已经出过一次：`hint()` 的返回值被直接 `append` 到 DOM，页面显示 `<chorus-hint text="…">` 源码）；`data-act` / `data-bind` / `data-submit` 三套约定与 `update()` 微任务合并，每个面板都要自己维护状态签名。
 
 Preact + htm 只替换这一层：虚节点、属性、列表 key、受控输入、组件复用由框架提供；`copy.zh.js`、`styles.css`、`core/api.js`、`core/store.js`、`mock/mock-server.js` 的行为不变。
 
@@ -62,7 +62,7 @@ admin/public/
   mock/mock-server.js   不改
 ```
 
-删除：`core/base.js`（`OcbElement` / `define` / `t` / 焦点恢复）、`core/util.js` 里的 `html` / `Raw` / `setHtml`、所有 `customElements.define` 调用与 `ocb-*` 自定义元素标签。`t` 改由 `ui/i18n.js` 导出（内部仍转出 `copy.zh.js` 的 `copy`，保持 `copy` 缺失键的占位符行为与 `[copy]` 警告）。
+删除：`core/base.js`（`OcbElement` / `define` / `t` / 焦点恢复）、`core/util.js` 里的 `html` / `Raw` / `setHtml`、所有 `customElements.define` 调用与 `chorus-*` 自定义元素标签。`t` 改由 `ui/i18n.js` 导出（内部仍转出 `copy.zh.js` 的 `copy`，保持 `copy` 缺失键的占位符行为与 `[copy]` 警告）。
 
 ## 5. 组件映射与状态
 
@@ -106,12 +106,12 @@ admin/public/
 
 允许的测试改动，只有这四处与两条断言：
 
-- `test/product/admin-e2e.test.mjs` 的 `ocb-hint` 选择器改为 `[data-hint]`：
-  - `ocb-hint [popover]:popover-open` → `[data-hint] [popover]:popover-open`
-  - `ocb-hint button` → `[data-hint] button`
-  - `document.querySelector('ocb-hint [popover]:popover-open')` → `document.querySelector('[data-hint] [popover]:popover-open')`
-  - `document.querySelector('ocb-hint:has([popover]:popover-open)')` → `document.querySelector('[data-hint]:has([popover]:popover-open)')`
-- `assertClean` 的 `assert.doesNotMatch(text, /<ocb-/)` 改为 `assert.doesNotMatch(text, /<\/?(div|span|button|textarea|input)\b/)`：页面可见文字里不得出现标签源码。
+- `test/product/admin-e2e.test.mjs` 的 `chorus-hint` 选择器改为 `[data-hint]`：
+  - `chorus-hint [popover]:popover-open` → `[data-hint] [popover]:popover-open`
+  - `chorus-hint button` → `[data-hint] button`
+  - `document.querySelector('chorus-hint [popover]:popover-open')` → `document.querySelector('[data-hint] [popover]:popover-open')`
+  - `document.querySelector('chorus-hint:has([popover]:popover-open)')` → `document.querySelector('[data-hint]:has([popover]:popover-open)')`
+- `assertClean` 的 `assert.doesNotMatch(text, /<chorus-/)` 改为 `assert.doesNotMatch(text, /<\/?(div|span|button|textarea|input)\b/)`：页面可见文字里不得出现标签源码。
 - 新增一条断言：任何页面都不得出现 `[object Object]`。
 
 不允许削弱任何既有断言，不允许为了通过测试改文案或改行为。

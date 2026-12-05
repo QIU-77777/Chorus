@@ -74,7 +74,7 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
 }
 
 /**
- * 安装指引。命令一律是我们自己的 `ocb agent install <id>`：
+ * 安装指引。命令一律是我们自己的 `chorus agent install <id>`：
  * 三种分发方式（npx / uvx / 二进制压缩包）在页面上只呈现成一种操作，
  * 用户不需要知道这个智能体是 npm 包还是压缩包。具体怎么做在 src/agent/install.js。
  */

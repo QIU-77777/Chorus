@@ -214,7 +214,7 @@ cp docs/prompts-topic-context.proposed.json prompts.json   # 由用户执行
 # 替换后重启实例：模板在进程启动时读取
 ```
 
-**替换前必查**：实例 `~/.config/opencode-feishu-bridge/config.json` 的 `prompt.prefixes` 若给 `id=rules` 填了 `text`，或 `prompt.templates` 覆盖过 `always.topicContext` / `once.rules`，实例配置优先于仓库文件，替换仓库文件不会生效。多实例部署要逐个检查。
+**替换前必查**：实例 `~/.config/chorus/config.json` 的 `prompt.prefixes` 若给 `id=rules` 填了 `text`，或 `prompt.templates` 覆盖过 `always.topicContext` / `once.rules`，实例配置优先于仓库文件，替换仓库文件不会生效。多实例部署要逐个检查。
 
 已校验（未替换，仅针对提案文件）：
 

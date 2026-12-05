@@ -57,7 +57,7 @@ export function App() {
       setConnected(isConnected())
       // 首次进入且没有 Bot：走欢迎引导
       const r = parseHash()
-      if (r.name === 'wall' && store.membersLoaded && !store.members.length && !store.membersError && !sessionStorage.getItem('ocb.skipWelcome')) {
+      if (r.name === 'wall' && store.membersLoaded && !store.members.length && !store.membersError && !sessionStorage.getItem('chorus.skipWelcome')) {
         navigate('/welcome', { replace: true })
       }
       setPhase('ready')

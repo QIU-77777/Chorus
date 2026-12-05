@@ -37,7 +37,7 @@ export function createGithubApi({ apiBase = GITHUB_API, fetchImpl = fetch, timeo
         headers: {
           Accept: 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'ocb-identity',
+          'User-Agent': 'chorus-identity',
           ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
           ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },

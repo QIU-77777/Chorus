@@ -11,7 +11,7 @@
  *   vars 是成员专属与环境共享的变量（档案里 MCP 的 {{env.KEY}} 只能引用它们）。
  *   密钥读取失败抛出带 code 的错误（如 secret_missing），不降级；引用的环境不存在抛 env_not_found。
  * @property {(member:import('../daemon/member-schema.js').Member) => Promise<{home:string, created:string[], links:object[]}>} prepareSandbox
- *   幂等地建立 <OCB_HOME>/members/<id>/home、lark-cli 配置、gh 包装脚本与白名单链接。
+ *   幂等地建立 <CHORUS_HOME>/members/<id>/home、lark-cli 配置、gh 包装脚本与白名单链接。
  * @property {(member:import('../daemon/member-schema.js').Member) => Promise<object>} describe
  *   供 GET /api/members/:id/identity：只含环境变量名、路径与状态，不含值。
  * @property {(member:import('../daemon/member-schema.js').Member) => string[]} teardownSandbox
@@ -63,7 +63,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
   const win = platformId === 'win32'
   const delim = win ? ';' : ':'
   const api = createGithubApi({ apiBase: github.apiBase, fetchImpl: github.fetchImpl })
-  const ocbHome = layout.home
+  const chorusHome = layout.home
   const realHome = platform.homeDir
 
   const paths = (id) => {
@@ -77,7 +77,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       gh: layout.memberGhDir(id),
       lark: layout.memberLarkCliDir(id),
       bin: layout.memberBinDir(id),
-      tokenCache: join(home, '.config', 'ocb', 'github-token.json'),
+      tokenCache: join(home, '.config', 'chorus', 'github-token.json'),
     }
   }
 
@@ -97,7 +97,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     // 守护进程由 launchd 或任务计划程序启动时 PATH 很短：补上常见安装目录，成员才找得到 node、npm、gh 等
     for (const d of platform.userBinDirs()) if (!parts.includes(d) && fs.existsSync(d)) parts.push(d)
     const custom = getLarkCliPath()
-    const managed = join(ocbHome, 'tools', 'lark-cli', 'node_modules', '.bin', win ? 'lark-cli.cmd' : 'lark-cli')
+    const managed = join(chorusHome, 'tools', 'lark-cli', 'node_modules', '.bin', win ? 'lark-cli.cmd' : 'lark-cli')
     const cliDirs = [custom, managed].filter((file) => file && fs.existsSync(file)).map((file) => (win ? win32.dirname(file) : dirname(file)))
     // 自定义 CLI 优先于托管安装；保留既有目录，避免重复。
     env.PATH = [...new Set([...cliDirs, ...parts])].join(delim)
@@ -190,7 +190,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
       lit('GIT_CONFIG_KEY_0', 'github', 'credential.https://github.com.helper')
       lit('GIT_CONFIG_VALUE_0', 'github', '')
       lit('GIT_CONFIG_KEY_1', 'github', 'credential.https://github.com.helper')
-      lit('GIT_CONFIG_VALUE_1', 'github', credentialHelperValue({ platformId, nodePath, ocbHome, memberId: member.id, realHome, apiBase: github.apiBase }))
+      lit('GIT_CONFIG_VALUE_1', 'github', credentialHelperValue({ platformId, nodePath, chorusHome, memberId: member.id, realHome, apiBase: github.apiBase }))
     }
 
     // 环境（共享变量）与本成员专属变量：密钥现取现注入，同名时成员专属变量覆盖环境的。
@@ -246,13 +246,13 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     if (member.github.mode === 'off') return ''
     const p = paths(member.id)
     const realGh = platform.process.which('gh', { env: realEnv })
-    return writeGhShim({ binDir: p.bin, realGh, platformId, nodePath, ocbHome, memberId: member.id, realHome, apiBase: github.apiBase })
+    return writeGhShim({ binDir: p.bin, realGh, platformId, nodePath, chorusHome, memberId: member.id, realHome, apiBase: github.apiBase })
   }
 
   const linksFor = (member) => passthroughFor(passthrough, member.agent?.registryId, platformId).links
 
   async function prepareSandbox(member) {
-    const r = prepareSandboxDirs({ home: layout.memberHome(member.id), platformId, realHome, links: linksFor(member), protectedDir: ocbHome, fs })
+    const r = prepareSandboxDirs({ home: layout.memberHome(member.id), platformId, realHome, links: linksFor(member), protectedDir: chorusHome, fs })
     if (member.feishu) await writeLarkConfig(member)
     installGhShim(member)
     return r

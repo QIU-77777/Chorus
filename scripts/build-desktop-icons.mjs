@@ -51,7 +51,7 @@ async function main() {
   }
 
   await mkdir(output, { recursive: true });
-  const temporary = await mkdtemp(join(tmpdir(), 'ocb-desktop-icons-'));
+  const temporary = await mkdtemp(join(tmpdir(), 'chorus-desktop-icons-'));
   try {
     const largePng = join(temporary, 'icon-1024.png');
     await resize(source, largePng, 1024);

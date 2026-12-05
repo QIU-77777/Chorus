@@ -3,7 +3,7 @@
  *
  * 分层与时机见 docs/product/prompts.md：
  *   - 内置默认在仓库根的 prompts.json；
- *   - 用户覆盖在 `<OCB_HOME>/prompts.json`，按 id 覆盖，`enabled:false` 关闭，新 id 追加；
+ *   - 用户覆盖在 `<CHORUS_HOME>/prompts.json`，按 id 覆盖，`enabled:false` 关闭，新 id 追加；
  *   - `send: 'every'` 每条都发（不算哈希），`send: 'change'` 只有渲染结果变了才发。
  *
  * 本模块不写盘、不联网、不认识飞书：喂进来事实，返回要发的三段文字。

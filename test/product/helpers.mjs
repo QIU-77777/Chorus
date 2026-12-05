@@ -1,4 +1,4 @@
-/** 测试公共件：临时 OCB_HOME、内存版 secrets、启动守护进程并带会话 Cookie 的 fetch。 */
+/** 测试公共件：临时 CHORUS_HOME、内存版 secrets、启动守护进程并带会话 Cookie 的 fetch。 */
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,9 +6,9 @@ import { createDaemon } from '../../src/daemon/index.js'
 import { createPlatform } from '../../src/platform/index.js'
 
 /** 测试里不在守护进程启动时联网拉注册表、也不启动本机真实智能体做探测 */
-process.env.OCB_AGENT_AUTOSCAN = '0'
+process.env.CHORUS_AGENT_AUTOSCAN = '0'
 
-export function tempHome(prefix = 'ocb-test-') {
+export function tempHome(prefix = 'chorus-test-') {
   const dir = mkdtempSync(join(tmpdir(), prefix))
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
@@ -28,9 +28,9 @@ export function memorySecrets() {
 export async function startTestDaemon(extra = {}) {
   const t = tempHome()
   const secrets = memorySecrets()
-  const base = createPlatform({ homeDir: t.dir, env: { OCB_HOME: join(t.dir, 'ocb-home') }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+  const base = createPlatform({ homeDir: t.dir, env: { CHORUS_HOME: join(t.dir, 'chorus-home') }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
   const platform = { ...base, secrets }
-  const daemon = await createDaemon({ home: join(t.dir, 'ocb-home'), port: 0, platform, publicDir: null, ...extra })
+  const daemon = await createDaemon({ home: join(t.dir, 'chorus-home'), port: 0, platform, publicDir: null, ...extra })
   await daemon.start()
   const url = (p) => daemon.origin + p
   /** 无 Cookie 的请求 */

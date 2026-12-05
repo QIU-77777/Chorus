@@ -66,7 +66,7 @@ if (entries.length === 0) {
   process.exit(1)
 }
 
-const tmp = mkdtempSync(join(tmpdir(), 'ocb-lobehub-avatar-'))
+const tmp = mkdtempSync(join(tmpdir(), 'chorus-lobehub-avatar-'))
 try {
   console.log(`下载 ${PKG}@${VERSION} …`)
   execFileSync('npm', ['pack', `${PKG}@${VERSION}`, '--silent'], { cwd: tmp, stdio: ['ignore', 'pipe', 'inherit'] })

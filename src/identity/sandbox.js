@@ -1,5 +1,5 @@
 /**
- * 成员沙盒目录：建立 <OCB_HOME>/members/<id>/home 的骨架，并把智能体登录目录白名单透传进来。
+ * 成员沙盒目录：建立 <CHORUS_HOME>/members/<id>/home 的骨架，并把智能体登录目录白名单透传进来。
  * 全部操作幂等：每次成员启动都会调用，已正确的链接保持不动。
  */
 import * as nodeFs from 'node:fs'
@@ -9,7 +9,7 @@ import { dirname, join, resolve, sep } from 'node:path'
  * 沙盒内固定存在的目录（相对 home）。win32 另有 AppData；Windows 上很多工具认 APPDATA/LOCALAPPDATA。
  */
 export function sandboxDirs(platformId) {
-  const dirs = ['.config', '.config/gh', '.config/lark-cli', '.local/share', '.local/state', '.cache', '.ocb-bin']
+  const dirs = ['.config', '.config/gh', '.config/lark-cli', '.local/share', '.local/state', '.cache', '.chorus-bin']
   if (platformId === 'win32') dirs.push('AppData/Roaming', 'AppData/Local')
   return dirs
 }

@@ -1,5 +1,5 @@
 /**
- * OCB_HOME 目录布局的唯一出处。所有模块通过它拿路径，不自己拼字符串，
+ * CHORUS_HOME 目录布局的唯一出处。所有模块通过它拿路径，不自己拼字符串，
  * 这样 docs/product/contract.md 的布局表与代码只有一处需要同步。
  */
 import { join } from 'node:path'
@@ -19,7 +19,7 @@ export const envScopeOf = (envId) => `${ENV_SCOPE_PREFIX}${envId}`
 export const SECRET_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
 /**
- * @param {string} home OCB_HOME 绝对路径
+ * @param {string} home CHORUS_HOME 绝对路径
  */
 export function createLayout(home) {
   const members = join(home, 'members')
@@ -66,7 +66,7 @@ export function createLayout(home) {
     /** 沙盒内 gh 配置目录（GH_CONFIG_DIR） */
     memberGhDir: (id) => join(memberDir(id), 'home', '.config', 'gh'),
     /** gh 包装脚本目录（PATH 前置） */
-    memberBinDir: (id) => join(memberDir(id), 'home', '.ocb-bin'),
+    memberBinDir: (id) => join(memberDir(id), 'home', '.chorus-bin'),
     /** 运行记录（规格 §9.4）：每次运行一行，按日期分成 <yyyy-mm-dd>.jsonl */
     memberRunsDir: (id) => join(memberDir(id), 'runs'),
     /** 统一执行轨迹：每次运行一个 <runId>.json */

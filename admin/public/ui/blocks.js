@@ -18,7 +18,7 @@ try {
 
 export const presetAvatar = (avatar) => avatarPresets.find((item) => item.preset === avatar?.preset) || null
 
-/** OCB 默认 Bot 头像：机器人图标。
+/** Chorus 默认 Bot 头像：机器人图标。
  *  内联而不是 <img>：图片上下文里 SVG 拿不到 currentColor，颜色没法跟主题走。
  *  viewBox 0 0 1024 1024，尺寸交给 CSS（宽高都按 --s 的比例）。 */
 const BOT_ICON = html`<svg class="avatar-default-mark" viewBox="0 0 1024 1024" fill="currentColor" aria-hidden="true" focusable="false"

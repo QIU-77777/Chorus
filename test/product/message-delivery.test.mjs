@@ -12,7 +12,7 @@ import { startFeishuMock, groupMsg } from './feishu-mock.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 async function env(t, { appId = 'cli_a1', mock: shared, storePath } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'ocb-delivery-'))
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-delivery-'))
   const mock = shared || await startFeishuMock()
   const store = new Store(storePath || join(dir, 'state.json'))
   const config = { feishu: { appId, appSecret: mock.state.apps[appId], botOpenId: appId === 'cli_a1' ? 'ou_bot_a' : 'ou_bot_b', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true } }
@@ -266,13 +266,13 @@ test('M14: already delivered cleanup is recovered without repeating text', async
 
 test('M11: timeouts on Get do not block execution and only own recovered reaction is removed', async (t) => {
   const h = await env(t)
-  const oldTimeout = process.env.OCB_SDK_TIMEOUT_MS
-  process.env.OCB_SDK_TIMEOUT_MS = '10'
-  t.after(() => { if (oldTimeout === undefined) delete process.env.OCB_SDK_TIMEOUT_MS; else process.env.OCB_SDK_TIMEOUT_MS = oldTimeout })
+  const oldTimeout = process.env.CHORUS_SDK_TIMEOUT_MS
+  process.env.CHORUS_SDK_TIMEOUT_MS = '10'
+  t.after(() => { if (oldTimeout === undefined) delete process.env.CHORUS_SDK_TIMEOUT_MS; else process.env.CHORUS_SDK_TIMEOUT_MS = oldTimeout })
   h.mock.state.failures.reactionAdd = Array.from({ length: 3 }, () => ({ delay: 20, response: { code: 0, data: {} } }))
   await h.query()
   assert.equal(h.prompts.length, 1)
-  process.env.OCB_SDK_TIMEOUT_MS = '1000'
+  process.env.CHORUS_SDK_TIMEOUT_MS = '1000'
   h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'other-r', operator: { operator_type: 'app', operator_id: 'cli_b2' }, reaction_type: { emoji_type: 'Get' } })
   h.emit('done', { stopReason: 'end_turn' }); await h.settle()
   assert.ok(h.mock.state.reactions.some((x) => x.reaction_id === 'other-r'))

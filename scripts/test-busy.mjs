@@ -33,7 +33,7 @@ const { Store } = await import(join(REPO, 'src', 'store.js'))
 const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
 const { RunState } = await import(join(REPO, 'src', 'render.js'))
 
-const root = mkdtempSync(join(tmpdir(), 'ocb-busy-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-busy-'))
 
 /** 造一个「上一条还在跑」的现场，返回绑定键 */
 function busyRun(h, key, sessionId = 'ses_run') {

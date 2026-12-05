@@ -17,7 +17,7 @@ import * as _cards from '../src/cards.js'
 const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 const sourceStores = []
 function sourceStore(bound) {
-  const dir = mkdtempSync(join(tmpdir(), 'ocb-cards-source-'))
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-cards-source-'))
   const store = new Store(join(dir, 'state.json'))
   if (bound) store.set('oc_g', { sessionId: 'ses_x', directory: '/tmp', chatId: 'oc_g', replyTo: 'om_1' })
   sourceStores.push({ store, dir })
@@ -759,7 +759,7 @@ if (process.argv.includes('--live')) {
   const { Store } = await import('../src/store.js')
   const { Bridge } = await import('../src/handler.js')
   const { unlinkSync } = await import('node:fs')
-  const path = join(tmpdir(), 'ocb-names-test-' + Date.now() + '.json')
+  const path = join(tmpdir(), 'chorus-names-test-' + Date.now() + '.json')
 
   // 旧版在 state.json 里缓存名字（平铺 names / contacts 通讯录），已下线：
   // 攒出来的 open_id 用不上，放行名单本来就要人手工维护。启动时清存量
@@ -897,7 +897,7 @@ if (process.argv.includes('--live')) {
   const { Store } = await import('../src/store.js')
   const { Bridge } = await import('../src/handler.js')
   const { unlinkSync } = await import('node:fs')
-  const path = join(tmpdir(), 'ocb-inflight-test-' + Date.now() + '.json')
+  const path = join(tmpdir(), 'chorus-inflight-test-' + Date.now() + '.json')
 
   const st = new Store(path)
   st.setInflight('ses_z', { cardId: 'om_card', chatId: 'oc_g', replyTo: 'om_1', key: 'root:om_1', directory: '/tmp' })

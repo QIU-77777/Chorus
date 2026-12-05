@@ -43,16 +43,16 @@ function member(id, over = {}) {
 
 function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir, larkCliPath = null, environment = null } = {}) {
   const realHome = realHomeDir || fakeRealHome(t.dir)
-  const ocb = join(t.dir, 'ocb')
-  mkdirSync(ocb, { recursive: true })
-  const layout = createLayout(ocb)
+  const chorusHome = join(t.dir, 'chorus')
+  mkdirSync(chorusHome, { recursive: true })
+  const layout = createLayout(chorusHome)
   const store = memorySecrets()
-  const base = createPlatform({ platform: 'darwin', homeDir: realHome, env: { OCB_HOME: ocb }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+  const base = createPlatform({ platform: 'darwin', homeDir: realHome, env: { CHORUS_HOME: chorusHome }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
   const platform = { ...base, id: platformId, homeDir: realHome, secrets: store, userBinDirs: () => [], process: { ...base.process, which: (bin) => (bin === 'gh' ? join(t.dir, 'fakebin', 'gh') : '') } }
   const secrets = createSecretsApi({ platform })
   const env = realEnv || { PATH: `${join(t.dir, 'fakebin')}:/usr/bin:/bin`, LANG: 'zh_CN.UTF-8', GH_TOKEN: 'daemon-gh-token', AWS_SECRET_ACCESS_KEY: 'daemon-aws', FEISHU_APP_SECRET: 'daemon-feishu', SSH_AUTH_SOCK: '/tmp/agent.sock', ANTHROPIC_API_KEY: 'sk-ant-daemon' }
   const identity = createIdentityEnv({ platform, layout, secrets, realEnv: env, github, getLarkCliPath: () => larkCliPath, getEnvironment: () => environment, ...(fs ? { fs } : {}) })
-  return { realHome, layout, store, identity, platform, ocb }
+  return { realHome, layout, store, identity, platform, chorusHome }
 }
 
 async function seed(s, m, extra = {}) {
@@ -119,7 +119,7 @@ test('CLI PATH win32：自定义 .cmd 使用 Windows 目录解析与分号分隔
   const t = tempHome()
   try {
     const custom = 'C:\\Program Files\\Lark CLI\\lark-cli.cmd'
-    const managed = join(t.dir, 'ocb', 'tools', 'lark-cli', 'node_modules', '.bin', 'lark-cli.cmd')
+    const managed = join(t.dir, 'chorus', 'tools', 'lark-cli', 'node_modules', '.bin', 'lark-cli.cmd')
     const fsx = { ...realFs, existsSync: (p) => p === custom || p === managed || realFs.existsSync(p) }
     const s = setup(t, { platformId: 'win32', larkCliPath: custom, realEnv: { Path: 'C:\\Windows;C:\\Windows\\System32' }, fs: fsx })
     const m = member('alice'); await seed(s, m)
@@ -310,7 +310,7 @@ test('GitHub 关闭时给出默认 git 署名，且不写 gh 包装与凭证助�
     assert.match(env.GIT_AUTHOR_EMAIL, /^alice@/)
     assert.equal(env.GIT_CONFIG_COUNT, undefined)
     assert.equal(env.GH_TOKEN, undefined)
-    assert.ok(!env.PATH.includes('.ocb-bin'))
+    assert.ok(!env.PATH.includes('.chorus-bin'))
     assert.equal(existsSync(join(s.layout.memberBinDir('alice'), 'gh')), false)
   } finally { t.cleanup() }
 })
@@ -367,7 +367,7 @@ test('win32：describe 生成 HOMEDRIVE/HOMEPATH', async () => {
   const t = tempHome()
   try {
     const s = setup(t, { platformId: 'win32', realEnv: { Path: 'C:\\Windows' } })
-    const layout = createLayout('C:/ocb-test')
+    const layout = createLayout('C:/chorus-test')
     const identity = createIdentityEnv({ platform: s.platform, layout, secrets: createSecretsApi({ platform: s.platform }), realEnv: {} })
     const d = await identity.describe(member('alice'))
     const keys = d.env.map((e) => e.key)
@@ -377,10 +377,10 @@ test('win32：describe 生成 HOMEDRIVE/HOMEPATH', async () => {
 
 test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keychain 取得成员令牌（macOS）', { skip: process.platform !== 'darwin' }, async () => {
   const t = tempHome()
-  const service = `ocb-identity-test-${process.pid}-${Date.now()}`
+  const service = `chorus-identity-test-${process.pid}-${Date.now()}`
   const gh = await startMockGithub({ repos: ['acme/app'] })
   gh.addInstallation(555)
-  const realPlatform = createPlatform({ keychainService: service, ocbHome: join(t.dir, 'ocb') })
+  const realPlatform = createPlatform({ keychainService: service, chorusHome: join(t.dir, 'chorus') })
   const refs = ['secret://alice/feishu.appSecret', 'secret://alice/github.privateKey']
   try {
     // 需要真实的 HOME：security 命令靠它找到登录钥匙串。用白名单之外的智能体 id，不链接任何真实目录
@@ -389,7 +389,7 @@ test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keych
     await realPlatform.secrets.set(refs[0], 'feishu-secret')
     await realPlatform.secrets.set(refs[1], gh.state.pem)
     await s.store.set(refs[0], 'feishu-secret'); await s.store.set(refs[1], gh.state.pem)
-    const m = member('alice', { agent: { registryId: 'no-such-agent', model: null, cwd: '/tmp', extraArgs: [] }, github: { mode: 'app', gitName: 'ocb-test-app[bot]', gitEmail: 'e@x', pat: null, app: { appId: '4242', slug: 'ocb-test-app', botLogin: 'ocb-test-app[bot]', installationId: '555', privateKeyRef: refs[1], clientSecretRef: null, webhookSecretRef: null } } })
+    const m = member('alice', { agent: { registryId: 'no-such-agent', model: null, cwd: '/tmp', extraArgs: [] }, github: { mode: 'app', gitName: 'chorus-test-app[bot]', gitEmail: 'e@x', pat: null, app: { appId: '4242', slug: 'chorus-test-app', botLogin: 'chorus-test-app[bot]', installationId: '555', privateKeyRef: refs[1], clientSecretRef: null, webhookSecretRef: null } } })
     // gh 包装与凭证助手作为独立进程读取 member.json
     mkdirSync(s.layout.memberDir('alice'), { recursive: true })
     writeFileSync(s.layout.memberJson('alice'), JSON.stringify(m))
@@ -397,7 +397,7 @@ test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keych
     writeFileSync(join(t.dir, 'fakebin', 'gh'), '#!/bin/sh\necho "TOKEN=$GH_TOKEN CONFIG=$GH_CONFIG_DIR ARGS=$*"\n', { mode: 0o755 })
     const { env } = await s.identity.buildEnv(m)
     assert.match(env.GH_TOKEN, /^ghs_token_/)
-    const childEnv = { ...env, OCB_KEYCHAIN_SERVICE: service }
+    const childEnv = { ...env, CHORUS_KEYCHAIN_SERVICE: service }
     // gh 包装：现取令牌后转交真实 gh，并带上成员的 GH_CONFIG_DIR
     delete childEnv.GH_TOKEN
     const out = execFileSync(join(s.layout.memberBinDir('alice'), 'gh'), ['pr', 'list'], { env: childEnv, encoding: 'utf8' })
@@ -408,7 +408,7 @@ test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keych
     assert.match(cred.stdout, /password=ghs_token_\d+/)
     // 署名来自成员配置
     const ident = execFileSync('git', ['var', 'GIT_AUTHOR_IDENT'], { env: childEnv, encoding: 'utf8' })
-    assert.match(ident, /^ocb-test-app\[bot\] <e@x>/)
+    assert.match(ident, /^chorus-test-app\[bot\] <e@x>/)
     // 另一个主机不走我们的助手
     const other = spawnSync('git', ['credential', 'fill'], { env: { ...childEnv, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }, input: 'protocol=https\nhost=gitlab.example.com\n\n', encoding: 'utf8' })
     assert.ok(!/x-access-token/.test(other.stdout))

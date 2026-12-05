@@ -1,5 +1,5 @@
 /**
- * 一键安装本地智能体：`ocb agent install <注册表 id>`。
+ * 一键安装本地智能体：`chorus agent install <注册表 id>`。
  *
  * 为什么要有这条命令：注册表里有的条目是 npm 包（一条 npm 命令就能装），有的是各厂商的
  * 二进制压缩包（没有统一的安装方式）。页面上如果只对前者给安装命令，用户看到的就是
@@ -24,7 +24,7 @@ export function platformKey(platformId, arch) {
 
 /** 安装到哪个目录：探测会扫的目录，装完即被发现 */
 export function binDir(platform) {
-  if (platform.id === 'win32') return join(platform.ocbHome(), 'bin')
+  if (platform.id === 'win32') return join(platform.chorusHome(), 'bin')
   return join(platform.homeDir, '.local', 'bin')
 }
 
@@ -66,7 +66,7 @@ function fixedPackage(npx) {
 
 /** 解压与放置：二进制分发包的格式各家用得不一样，统一交给系统 tar（bsdtar 与 GNU tar 都能自动识别压缩） */
 async function installBinary(plan, { platform, exec, log }) {
-  const dir = mkdtempSync(join(tmpdir(), 'ocb-agent-'))
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-agent-'))
   try {
     const file = join(dir, basename(plan.archive) || 'archive')
     log(`下载 ${plan.archive}`)

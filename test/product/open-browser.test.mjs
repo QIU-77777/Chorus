@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { main } from '../../bin/ocb.js'
+import { main } from '../../bin/chorus.js'
 import { startTestDaemon } from './helpers.mjs'
 
-test('ocb start/open 在守护进程已运行时通过 Platform.openBrowser 打开带令牌的链接（注入 mock，不真实打开浏览器）', async () => {
+test('chorus start/open 在守护进程已运行时通过 Platform.openBrowser 打开带令牌的链接（注入 mock，不真实打开浏览器）', async () => {
   const h = await startTestDaemon()
   try {
     const opened = []
-    const platform = { ...h.daemon.ctx.platform, ocbHome: () => h.daemon.ctx.layout.home, openBrowser: async (u) => { opened.push(u) } }
+    const platform = { ...h.daemon.ctx.platform, chorusHome: () => h.daemon.ctx.layout.home, openBrowser: async (u) => { opened.push(u) } }
     const lines = []
     const code = await main(['open'], { platform, out: (l) => lines.push(l) })
     assert.equal(code, 0)

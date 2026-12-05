@@ -6,8 +6,8 @@
  * 用于在后端未就绪时开发与截图。正式环境不加载模拟层。
  */
 const params = new URLSearchParams(location.search)
-const mockMode = params.get('mock') ?? sessionStorage.getItem('ocb.mock')
-if (params.get('mock') != null) sessionStorage.setItem('ocb.mock', params.get('mock'))
+const mockMode = params.get('mock') ?? sessionStorage.getItem('chorus.mock')
+if (params.get('mock') != null) sessionStorage.setItem('chorus.mock', params.get('mock'))
 
 export const isMock = !!mockMode && mockMode !== '0'
 export const mock = isMock ? await import('../mock/mock-server.js').then((m) => m.createMock({ scenario: mockMode, params })) : null

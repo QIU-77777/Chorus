@@ -1,4 +1,4 @@
-name: Desktop Release
+name: Chorus Desktop Release
 
 on:
   push:

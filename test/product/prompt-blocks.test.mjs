@@ -2,7 +2,7 @@
  * 提示词分层（docs/product/prompts.md）：块文档的校验、合并、变量填充、哈希时机、
  * 拼装与 `[PASS]` 交付，以及个性规则、群规则的存储与接口。
  *
- * 全部在临时 OCB_HOME 下跑，不碰 ~/.ocb 与真实飞书。
+ * 全部在临时 CHORUS_HOME 下跑，不碰 ~/.chorus 与真实飞书。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -23,7 +23,7 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url))
 const sha = (s) => createHash('sha256').update(s).digest('hex')
 
 const tmp = () => {
-  const dir = mkdtempSync(join(tmpdir(), 'ocb-prompt-'))
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-prompt-'))
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) }
 }
 
@@ -584,10 +584,10 @@ test('管理页：身份页分工保存热生效，群规则对话框写进接�
     await page.getByTestId('persona-instructions').fill('只评审，不改代码')
     await page.getByTestId('profile-save').click()
     const savedProfile = () => page.evaluate(() => {
-      const p = window.__ocbMock.profiles.get('atlas')
+      const p = window.__chorusMock.profiles.get('atlas')
       return p.versions.get(p.current).profile
     })
-    await page.waitForFunction(() => window.__ocbMock.members.get('atlas').agent.role === '审查员')
+    await page.waitForFunction(() => window.__chorusMock.members.get('atlas').agent.role === '审查员')
     assert.equal((await savedProfile()).agent.instructions, '只评审，不改代码')
     assert.equal(await page.locator('[data-testid="persona-restart"]').count(), 0, '不提示重启')
 
@@ -596,10 +596,10 @@ test('管理页：身份页分工保存热生效，群规则对话框写进接�
     await page.getByTestId('chat-rules-oc_1').click()
     await page.getByTestId('rules-text').waitFor()
     // 对话框里的问号必须渲染成气泡组件，不能把标签源码当文本显示（append(Raw) 的坑）
-    assert.doesNotMatch(await page.locator('dialog.dlg').innerText(), /<ocb-/, '对话框里出现组件源码文本')
+    assert.doesNotMatch(await page.locator('dialog.dlg').innerText(), /<chorus-/, '对话框里出现组件源码文本')
     await page.getByTestId('rules-text').fill('这个群只谈发布')
     await page.getByTestId('rules-save').click()
-    await page.waitForFunction(() => window.__ocbMock.groupRules('atlas').oc_1 === '这个群只谈发布')
-    assert.deepEqual(Object.keys(await page.evaluate(() => window.__ocbMock.groupRules('atlas'))), ['oc_1'])
+    await page.waitForFunction(() => window.__chorusMock.groupRules('atlas').oc_1 === '这个群只谈发布')
+    assert.deepEqual(Object.keys(await page.evaluate(() => window.__chorusMock.groupRules('atlas'))), ['oc_1'])
   } finally { await ctx.close() }
 })

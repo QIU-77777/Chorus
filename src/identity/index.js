@@ -36,7 +36,7 @@ export function createIdentityModule(ctx, opts = {}) {
     envVars: createEnvVars(ctx, { secrets }),
     appFlows: createAppFlows(ctx, { api, webBase: opts.githubWebBase, pollMs: opts.githubPollMs }),
     githubService: createGithubService({ api, secrets }),
-    tokenCachePath: (id) => join(ctx.layout.memberHome(id), '.config', 'ocb', 'github-token.json'),
+    tokenCachePath: (id) => join(ctx.layout.memberHome(id), '.config', 'chorus', 'github-token.json'),
   })
   return { routes, identity, async start() {}, async stop() {} }
 }

@@ -1,4 +1,4 @@
-﻿# OCB 卸载脚本（Windows PowerShell 5.1 / PowerShell 7）。
+﻿# CHORUS 卸载脚本（Windows PowerShell 5.1 / PowerShell 7）。
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File uninstall.ps1 [--keep-data | --remove-data] [--yes] [--dry-run]
 #
@@ -12,17 +12,19 @@ $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 # ---- 常量。更名品牌时与 src/brand.js 一起修改（test/product/install-scripts.test.mjs 会校验）
-$OcbCommand = 'ocb'
-$OcbDisplayName = 'OCB'
-$OcbNpmName = 'ocb'
-$OcbAppDataDirName = 'ocb'
-$OcbTaskName = 'OCB Daemon'
+$ChorusCommand = 'chorus'
+$ChorusDisplayName = 'Chorus'
+$ChorusNpmName = '@qiu77777/chorus'
+$ChorusAppDataDirName = 'chorus'
+$ChorusTaskName = 'Chorus Daemon'
 
-$DryRun = ($env:OCB_INSTALL_DRY_RUN -eq '1')
+$DryRun = ($env:CHORUS_INSTALL_DRY_RUN -eq '1' -or $env:OCB_INSTALL_DRY_RUN -eq '1')
 $DataChoice = ''   # keep | remove | 空（询问）
 $AssumeYes = $false
 $AppData = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $HOME 'AppData\Roaming' }
-$HomeDir = if ($env:OCB_HOME) { $env:OCB_HOME } else { Join-Path $AppData $OcbAppDataDirName }
+$CurrentHome = Join-Path $AppData $ChorusAppDataDirName
+$LegacyHome = Join-Path $AppData 'ocb'
+$HomeDir = if ($env:CHORUS_HOME) { $env:CHORUS_HOME } elseif ($env:OCB_HOME) { $env:OCB_HOME } elseif ((-not (Test-Path $CurrentHome)) -and (Test-Path $LegacyHome)) { $LegacyHome } else { $CurrentHome }
 
 foreach ($a in $args) {
     switch (([string]$a).ToLowerInvariant().TrimStart('-')) {
@@ -56,11 +58,11 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Capture) {
     finally { $ErrorActionPreference = $old }
 }
 
-function Find-Ocb {
-    $c = Get-Command "$OcbCommand.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
+function Find-Chorus {
+    $c = Get-Command "$ChorusCommand.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($c) { return $c.Source }
     foreach ($d in @((Join-Path $HomeDir 'runtime\node'), (Join-Path $HomeDir 'npm'), (Join-Path $AppData 'npm'))) {
-        $p = Join-Path $d "$OcbCommand.cmd"
+        $p = Join-Path $d "$ChorusCommand.cmd"
         if (Test-Path -LiteralPath $p) { return $p }
     }
     return $null
@@ -70,10 +72,10 @@ $script:OcbCmd = $null
 
 function Stop-Daemon {
     Step '停止守护进程'
-    if (-not $script:OcbCmd) { Say "没有找到 $OcbCommand 命令，跳过"; return }
-    if ($DryRun) { Say "  [dry-run] $OcbCommand stop"; return }
+    if (-not $script:OcbCmd) { Say "没有找到 $ChorusCommand 命令，跳过"; return }
+    if ($DryRun) { Say "  [dry-run] $ChorusCommand stop"; return }
     $r = Invoke-Native $script:OcbCmd @('stop')
-    if ($r.Code -ne 0) { Warn "没能正常停止守护进程。可以执行 $OcbCommand stop --force 后重新运行本脚本。" }
+    if ($r.Code -ne 0) { Warn "没能正常停止守护进程。可以执行 $ChorusCommand stop --force 后重新运行本脚本。" }
 }
 
 function Remove-Autostart {
@@ -83,14 +85,14 @@ function Remove-Autostart {
         if ($r.Code -eq 0) { return }
         Warn '通过命令移除自启失败，改为直接删除计划任务。'
     }
-    if ($DryRun) { Say "  [dry-run] schtasks /Delete /TN `"$OcbTaskName`" /F"; return }
+    if ($DryRun) { Say "  [dry-run] schtasks /Delete /TN `"$ChorusTaskName`" /F"; return }
     # 命令不可用（已被卸载过一次）时直接删除任务，保证脚本可以重复执行
-    Invoke-Native 'schtasks' @('/Delete', '/TN', $OcbTaskName, '/F') -Capture | Out-Null
+    Invoke-Native 'schtasks' @('/Delete', '/TN', $ChorusTaskName, '/F') -Capture | Out-Null
 }
 
 function Remove-Package {
     Step '卸载 npm 包'
-    if (-not $script:OcbCmd) { Say "没有找到已安装的 $OcbCommand，跳过"; return }
+    if (-not $script:OcbCmd) { Say "没有找到已安装的 $ChorusCommand，跳过"; return }
     $dir = Split-Path -Parent $script:OcbCmd
     $npm = Join-Path $dir 'npm.cmd'
     $npmArgs = @('uninstall', '-g')
@@ -102,9 +104,9 @@ function Remove-Package {
         if ($dir -eq (Join-Path $HomeDir 'npm')) { $npmArgs += @('--prefix', $dir) }
     }
     else { $npmArgs += @('--prefix', $dir) }
-    if ($DryRun) { Say "  [dry-run] npm $($npmArgs -join ' ') $OcbNpmName"; return }
-    $r = Invoke-Native $npm ($npmArgs + @($OcbNpmName))
-    if ($r.Code -ne 0) { Warn "npm 卸载失败，请手动执行 npm uninstall -g $OcbNpmName" }
+    if ($DryRun) { Say "  [dry-run] npm $($npmArgs -join ' ') $ChorusNpmName"; return }
+    $r = Invoke-Native $npm ($npmArgs + @($ChorusNpmName))
+    if ($r.Code -ne 0) { Warn "npm 卸载失败，请手动执行 npm uninstall -g $ChorusNpmName" }
 }
 
 function Remove-UserPathEntries {
@@ -151,7 +153,7 @@ function Handle-Data {
 
 try {
     if ($DryRun) { Say 'dry-run 模式：只显示步骤，不修改系统' }
-    $script:OcbCmd = Find-Ocb
+    $script:OcbCmd = Find-Chorus
     Choose-Data
     Stop-Daemon
     Remove-Autostart
@@ -159,7 +161,7 @@ try {
     Remove-UserPathEntries
     Handle-Data
     Write-Host ''
-    Write-Host "$OcbDisplayName 已卸载。"
+    Write-Host "$ChorusDisplayName 已卸载。"
 }
 catch {
     Write-Host ''

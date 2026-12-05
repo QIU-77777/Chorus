@@ -18,13 +18,13 @@ async function fileServer(body, { status = 200 } = {}) {
   return { base: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) }
 }
 
-/** 生成的假平台对象：只用到 id / homeDir / ocbHome */
+/** 生成的假平台对象：只用到 id / homeDir / chorusHome */
 function fakePlatform(id = 'darwin') {
-  const home = mkdtempSync(join(tmpdir(), 'ocb-install-'))
+  const home = mkdtempSync(join(tmpdir(), 'chorus-install-'))
   return {
     id,
     homeDir: home,
-    ocbHome: () => join(home, '.ocb'),
+    chorusHome: () => join(home, '.chorus'),
     cleanup: () => rmSync(home, { recursive: true, force: true }),
   }
 }
@@ -83,7 +83,7 @@ test('安装执行：命令失败时把 stderr 带出来，缺运行器时给出
 
 test('安装执行：二进制下载、校验、解压并放到 bin 目录', async () => {
   const platform = fakePlatform('darwin')
-  const work = mkdtempSync(join(tmpdir(), 'ocb-install-pkg-'))
+  const work = mkdtempSync(join(tmpdir(), 'chorus-install-pkg-'))
   try {
     // 造一个带子目录的可执行文件，模拟 devin 那种 ./bin/devin 的布局
     mkdirSync(join(work, 'bin'), { recursive: true })
@@ -122,7 +122,7 @@ test('安装执行：二进制下载、校验、解压并放到 bin 目录', asy
 
 test('安装执行：sha256 不符时中止，不留半成品', async () => {
   const platform = fakePlatform('darwin')
-  const work = mkdtempSync(join(tmpdir(), 'ocb-install-bad-'))
+  const work = mkdtempSync(join(tmpdir(), 'chorus-install-bad-'))
   try {
     writeFileSync(join(work, 'binny'), 'x')
     const tarPath = join(work, 'p.tar.gz')
@@ -158,7 +158,7 @@ test('干跑：不下载、不执行，只说明将要做什么', async () => {
 test('Windows 的 bin 目录在数据目录下', () => {
   const platform = fakePlatform('win32')
   try {
-    assert.equal(binDir(platform), join(platform.ocbHome(), 'bin'))
+    assert.equal(binDir(platform), join(platform.chorusHome(), 'bin'))
   } finally {
     platform.cleanup()
   }

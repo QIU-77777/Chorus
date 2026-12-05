@@ -53,7 +53,7 @@ const baseChats = () => ({
 try {
   // ---------- 1. Store 单向同步 ----------
   {
-    const dir = mkdtempSync(join(tmpdir(), 'ocb-sync-'))
+    const dir = mkdtempSync(join(tmpdir(), 'chorus-sync-'))
     const path = join(dir, 'state.json')
     writeState(path, { version: 1, chats: baseChats() })
     const st = new Store(path)

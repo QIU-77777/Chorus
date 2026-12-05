@@ -19,7 +19,7 @@ function setup(options = {}) {
       updater.emit("update-not-available", updateInfo);
       return { updateInfo };
     },
-    downloadUpdate: async () => ["/tmp/ocb-2.0.0.dmg"],
+    downloadUpdate: async () => ["/tmp/chorus-2.0.0.dmg"],
     quitAndInstall: () => {},
   });
   const sent = [];
@@ -185,7 +185,7 @@ test("available update prompts and starts download only after confirmation", asy
   let downloads = 0;
   context.updater.downloadUpdate = async () => {
     downloads += 1;
-    return ["/tmp/ocb-2.0.0.dmg"];
+    return ["/tmp/chorus-2.0.0.dmg"];
   };
   context.dialogResponses.push({ response: 0 });
   await context.create({ autoDownload: false });
@@ -246,7 +246,7 @@ test("automatic download reports progress and prompts to restart after completio
   });
   context.updater.emit("update-downloaded", {
     version: "2.0.0",
-    downloadedFile: "/tmp/ocb-2.0.0.dmg",
+    downloadedFile: "/tmp/chorus-2.0.0.dmg",
   });
   await new Promise((resolve) => setImmediate(resolve));
 
@@ -266,7 +266,7 @@ test("automatic download reports progress and prompts to restart after completio
       payload: {
         state: "downloaded",
         version: "2.0.0",
-        downloadedFile: "/tmp/ocb-2.0.0.dmg",
+        downloadedFile: "/tmp/chorus-2.0.0.dmg",
         releaseNotes: undefined,
         releaseDate: undefined,
       },

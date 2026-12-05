@@ -1,6 +1,6 @@
-# OCB：把本地 coding agent 接入飞书群
+# Chorus：把本地 coding agent 接入飞书群
 
-OCB 在你的电脑上运行一个常驻守护进程，并提供一个只在本机打开的浏览器管理页面。你在页面里创建 Bot：每个 Bot 是一个本地智能体（Claude Code、Codex、Kimi 等）加一个飞书应用。把这个飞书应用拉进群，@ 它，任务就在你电脑的项目目录里执行。Bot 在原消息上添加 `Get`，执行结束后发送完整的普通文本答复。
+Chorus 在你的电脑上运行一个常驻守护进程，并提供一个只在本机打开的浏览器管理页面。你在页面里创建 Bot：每个 Bot 是一个本地智能体（Claude Code、Codex、Kimi 等）加一个飞书应用。把这个飞书应用拉进群，@ 它，任务就在你电脑的项目目录里执行。Bot 在原消息上添加 `Get`，执行结束后发送完整的普通文本答复。
 
 - 事件走飞书长连接，不需要公网 IP，不需要内网穿透。
 - 一个守护进程承载全部 Bot。页面上添加或删除 Bot 立即生效，不需要安装或卸载系统服务。
@@ -14,20 +14,20 @@ OCB 在你的电脑上运行一个常驻守护进程，并提供一个只在本�
 **macOS**（在终端里执行）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/QIU-77777/CodeBridge/main/install/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.sh | sh
 ```
 
 **Windows**（在 PowerShell 里执行）：
 
 ```powershell
-iwr -useb https://raw.githubusercontent.com/QIU-77777/CodeBridge/main/install/install.ps1 -OutFile "$env:TEMP\ocb-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ocb-install.ps1"
+iwr -useb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.ps1 -OutFile "$env:TEMP\chorus-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps1"
 ```
 
 安装脚本依次完成：
 
-1. 检查 Node 20 或更新版本。没有时先使用已有的 nvm 或 Homebrew 安装；都没有就把官方 Node 下载到 OCB 的数据目录，不需要管理员权限，也不会改动系统里的其他 Node。
-2. 用 `npm install -g` 安装 OCB。
+1. 检查 Node 20 或更新版本。没有时先使用已有的 nvm 或 Homebrew 安装；都没有就把官方 Node 下载到 Chorus 的数据目录，不需要管理员权限，也不会改动系统里的其他 Node。
+2. 用 `npm install -g` 安装 Chorus。
 3. 启动守护进程。
 4. 注册开机自启（登录系统后自动启动）。
 5. 在浏览器里打开管理页面。
@@ -37,8 +37,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ocb-install.ps1"
 已经有 Node 20 或更新版本时，也可以手动安装：
 
 ```sh
-npm install -g https://github.com/QIU-77777/CodeBridge/releases/latest/download/ocb.tgz
-ocb start
+npm install -g https://github.com/QIU-77777/Chorus/releases/latest/download/chorus.tgz
+chorus start
 ```
 
 卸载：`sh install/uninstall.sh`（Windows 为 `install\uninstall.ps1`）。脚本会停止守护进程、移除开机自启，并询问是否保留数据目录。
@@ -56,7 +56,7 @@ ocb start
    - 确认并检查摘要，然后创建并启动。
 3. 创建后默认落在「档案」，切到最后一个标签「工作台」即可对话；需要加入飞书群时，再到「账号」页配置飞书应用并邀请进群。
 
-页面随时可以用 `ocb open` 重新打开。
+页面随时可以用 `chorus open` 重新打开。
 
 ---
 
@@ -148,7 +148,7 @@ ocb start
   </tr>
 </table>
 
-页面随时可以用 `ocb open` 重新打开。
+页面随时可以用 `chorus open` 重新打开。
 
 ---
 
@@ -168,7 +168,7 @@ Bot 详情页分为：档案、环境、协作、账号、工作台（最后一�
 - **谁能派活给这个 Bot**：用户与 Bot 分开设置。用户四选一——仅创建者（默认）、自定义名单（群内勾选）、群内所有人、所有人。Bot 之间默认同群互通；有一个总开关和一份按 `app_id` 识别的黑名单。
 - **身份**：用户按 open_id 识别；飞书应用在每个应用视角下的 open_id 都不同，所以 Bot 一律按 `app_id` 识别。同一个飞书应用只能绑定一个 Bot，重复绑定会返回冲突。
 - **会话**：每条群话题对应一个独立会话，多条话题可以并行。
-- **未 @ 接手**：规则全群共用，配置只存在于飞书的 Pin 与消息历史，OCB 不保存群级设置。详见下面「未 @ 时由谁接手」。
+- **未 @ 接手**：规则全群共用，配置只存在于飞书的 Pin 与消息历史，Chorus 不保存群级设置。详见下面「未 @ 时由谁接手」。
 - **档案生效方式**：会话不固定档案内容。保存后，下一条消息使用最新档案；更换本地智能体、启动参数或 MCP 列表需要重启 Bot，管理页会给出提示。运行记录保留那次运行使用的档案哈希与更新时间。模型与思考强度在每次运行前同步。
 - **共享环境的边界**：共享环境共享目录与变量。引用同一环境的 Bot 都能读取这些变量；保存环境时，管理页会列出各 Bot 的派活范围差异。飞书与 GitHub 身份凭证仍属于单个 Bot。
 - **MCP 变量**：MCP 配置中的 `{{env.KEY}}` 只能引用 Bot 专属变量或所引用环境的共享变量，不能读取飞书密钥、GitHub 令牌等身份层变量。
@@ -229,7 +229,7 @@ Bot 主动给同伴派活或读取历史时使用飞书 CLI，派活发到群的
 
 **未 @ 时由谁接手**
 
-一条群里没 @ 任何 Bot 的用户消息，可能由某个 Bot 接手，规则是全群共用的约定，OCB 里没有群级设置：
+一条群里没 @ 任何 Bot 的用户消息，可能由某个 Bot 接手，规则是全群共用的约定，Chorus 里没有群级设置：
 
 - 话题里有 Bot 发过言：本话题最后一次发言的 Bot 接手。
 - 话题里还没有 Bot 发过言，或在主聊天流：群里最新一条「发送者是 Bot」的 Pin 消息的发送者接手。换人在飞书里 Pin 另一个 Bot 的消息，撤销就取消那条 Pin；Pin 人的消息不影响接手。
@@ -255,14 +255,14 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 
 | 命令 | 作用 |
 |---|---|
-| `ocb start [--no-open] [--port N]` | 启动守护进程并打开管理页面；已经运行时只打开页面。`--port` 指定的端口被其他程序占用时直接报错；省略 `--port` 时，默认端口 18733 被占用会自动换一个空闲端口 |
-| `ocb open [--no-open]` | 打开管理页面。`--no-open` 只打印一次性登录链接（10 分钟内有效） |
-| `ocb status` | 查看运行状态；未运行时退出码为 3 |
-| `ocb stop [--force]` | 停止守护进程。记录里的进程没有应答时需要 `--force` 才会强制结束 |
-| `ocb autostart enable\|disable\|status [--dry-run]` | 开启、关闭或查看开机自启；`--dry-run` 只打印将要执行的命令与文件 |
-| `ocb --version` | 显示版本 |
+| `chorus start [--no-open] [--port N]` | 启动守护进程并打开管理页面；已经运行时只打开页面。`--port` 指定的端口被其他程序占用时直接报错；省略 `--port` 时，默认端口 18733 被占用会自动换一个空闲端口 |
+| `chorus open [--no-open]` | 打开管理页面。`--no-open` 只打印一次性登录链接（10 分钟内有效） |
+| `chorus status` | 查看运行状态；未运行时退出码为 3 |
+| `chorus stop [--force]` | 停止守护进程。记录里的进程没有应答时需要 `--force` 才会强制结束 |
+| `chorus autostart enable\|disable\|status [--dry-run]` | 开启、关闭或查看开机自启；`--dry-run` 只打印将要执行的命令与文件 |
+| `chorus --version` | 显示版本 |
 
-`--home <目录>` 或环境变量 `OCB_HOME` 可以改变数据目录。管理页面「设置」里的「开机自启」开关与 `ocb autostart` 是同一个功能。
+`--home <目录>` 或环境变量 `CHORUS_HOME` 可以改变数据目录。旧环境变量 `OCB_HOME` 仍作为回退。新安装使用 Chorus 数据目录；如果新目录不存在且旧目录存在，则继续使用旧目录，避免已有 Bot 数据丢失。管理页面「设置」里的「开机自启」开关与 `chorus autostart` 是同一个功能。
 
 ---
 
@@ -270,10 +270,10 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 
 | 项目 | macOS | Windows |
 |---|---|---|
-| 数据目录 | `~/.ocb` | `%APPDATA%\ocb` |
+| 数据目录 | `~/.chorus`；旧 `~/.ocb` 存在时继续使用 | `%APPDATA%\chorus`；旧 `%APPDATA%\ocb` 存在时继续使用 |
 | 安装脚本 | `install.sh`（POSIX sh） | `install.ps1`（PowerShell 5.1 或 7） |
-| 开机自启 | launchd LaunchAgent `ai.ocb.daemon`，登录后启动，异常退出自动重启 | 任务计划程序任务 `OCB Daemon`，登录时运行，使用当前用户权限，不需要管理员 |
-| Bot 密钥 | 系统钥匙串（service 名 `ocb`） | DPAPI 加密文件，只有同一个 Windows 用户能解开 |
+| 开机自启 | launchd LaunchAgent `ai.qiguang.chorus`，登录后启动，异常退出自动重启 | 任务计划程序任务 `Chorus Daemon`，登录时运行，使用当前用户权限，不需要管理员 |
+| Bot 密钥 | 系统钥匙串（主 service 名 `chorus`，读取回退旧 service `ocb`，写入新 service） | DPAPI 加密文件，只有同一个 Windows 用户能解开 |
 | 停止进程 | 向进程组发送 SIGTERM，超时后 SIGKILL | `taskkill /T`，超时后 `/F` |
 | 沙盒里的登录目录 | 符号链接 | 目录联接；文件依次尝试符号链接、硬链接、复制 |
 | `gh` 包装脚本 | shell 脚本 | `.cmd` 文件 |
@@ -286,16 +286,16 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 ## 常见问题
 
 **浏览器没有自动打开。**
-执行 `ocb open --no-open`，复制输出的链接到浏览器。链接只能使用一次，10 分钟内有效。
+执行 `chorus open --no-open`，复制输出的链接到浏览器。链接只能使用一次，10 分钟内有效。
 
 **提示端口被占用。**
-默认端口 18733 被占用时，守护进程会自动换一个空闲端口，实际端口见 `ocb status`。用 `--port` 指定端口时，端口被占用会直接报错，换一个端口重试。
+默认端口 18733 被占用时，守护进程会自动换一个空闲端口，实际端口见 `chorus status`。用 `--port` 指定端口时，端口被占用会直接报错，换一个端口重试。
 
-**`ocb start` 提示启动失败。**
+**`chorus start` 提示启动失败。**
 看输出里附带的日志末尾，完整日志在数据目录的 `logs/daemon.log`。
 
-**`ocb stop` 提示无法确认进程。**
-记录里的进程仍在运行，但端口上没有应答，可能是守护进程卡住，也可能是系统重启后其他程序复用了同一个进程号。确认后执行 `ocb stop --force`。
+**`chorus stop` 提示无法确认进程。**
+记录里的进程仍在运行，但端口上没有应答，可能是守护进程卡住，也可能是系统重启后其他程序复用了同一个进程号。确认后执行 `chorus stop --force`。
 
 **Bot 在群里没有反应。**
 依次检查：Bot 状态是否为「运行中」；飞书应用是否在这个群里；消息是否 @ 了它；发消息的人是否在「谁能派活给这个 Bot」的范围内（用户看名单，Bot 看 Bot 之间的设置）；飞书应用的权限与事件订阅是否配置完整（向导会检测并给出缺少的项目）。
@@ -309,36 +309,36 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 升级后有一处行为变化：开通了 `im:message.group_msg` 的 Bot 会开始接手话题里没 @ 它的用户消息——话题里它最后发过言，或者群里 Pin 了它发的消息时。没开通这个权限的 Bot 不受影响。不想让某个 Bot 接手，就别给它开这个权限；代价是它的话题近况也会是空的，因为两件事共用这个权限。
 
 **开机自启没有生效。**
-执行 `ocb autostart status` 查看登记状态。macOS 上自启使用的 Node 路径记录在 LaunchAgent 里，Node 的位置变化后重新执行 `ocb autostart enable` 刷新。
+执行 `chorus autostart status` 查看登记状态。macOS 上自启使用的 Node 路径记录在 LaunchAgent 里，Node 的位置变化后重新执行 `chorus autostart enable` 刷新。
 
 ---
 
 ## 开发
 
 ```sh
-git clone https://github.com/QIU-77777/CodeBridge.git
-cd CodeBridge
+git clone https://github.com/QIU-77777/Chorus
+cd Chorus
 npm install
-node bin/ocb.js start        # 使用仓库里的代码启动
+node bin/chorus.js start        # 使用仓库里的代码启动
 ```
 
-所有测试使用临时数据目录，不读写真实的 `~/.ocb`，不访问真实的飞书、GitHub 或智能体：
+所有测试使用临时数据目录，不读写真实的 `~/.chorus`，不访问真实的飞书、GitHub 或智能体：
 
 | 命令 | 内容 |
 |---|---|
 | `npm run test:product` | 守护进程、Bot、身份、本地 agent 层、管理页面、安装脚本、包内容清单等离线测试 |
 | `npm run test:bridge` | 卡片渲染、命令分发、排队、话题近况等桥接层测试 |
 | `npm run test:install` | 安装与自启相关测试（`test:product` 已包含） |
-| `npm run smoke:install` | `npm pack`、在临时目录全局安装、`ocb start`、健康检查、`ocb stop`；macOS 上再用 `install.sh` 安装一遍 |
+| `npm run smoke:install` | `npm pack`、在临时目录全局安装、`chorus start`、健康检查、`chorus stop`；macOS 上再用 `install.sh` 安装一遍 |
 
-持续集成在 macOS 上使用 Node 20 与 22 运行同样的命令（[.github/workflows/ci.yml](.github/workflows/ci.yml)）。Windows 原生验证尚未加入必过矩阵。推送 `v*` 标签时，[release.yml](.github/workflows/release.yml) 把 `npm pack` 的产物上传到 GitHub Release，不会自动执行 `npm publish`。
+持续集成在 macOS 上使用 Node 20 与 22 运行同样的命令（[.github/workflows/ci.yml](.github/workflows/ci.yml)）。Windows 原生验证尚未加入必过矩阵。推送 `v*` 标签时，[release.yml](.github/workflows/release.yml) 把 `npm pack` 的产物 `qiu77777-chorus-${version}.tgz` 与固定别名 `chorus.tgz` 上传到 GitHub Release，不会自动执行 `npm publish`。
 
 品牌名与命令名集中在 [src/brand.js](src/brand.js)，更名时同时修改 `package.json` 与 `install/` 下脚本开头的常量，`npm run test:product` 会校验它们一致。
 
 ### 目录
 
 ```
-bin/ocb.js          命令行入口
+bin/chorus.js          命令行入口
 src/daemon/         守护进程：HTTP 接口、认证、Bot、环境、档案与待处理
 src/platform/       操作系统差异：路径、进程、密钥存储、开机自启、打开浏览器
 src/agent/          ACP 执行层：智能体目录与探测、会话、登录

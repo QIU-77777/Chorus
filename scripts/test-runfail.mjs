@@ -33,7 +33,7 @@ const { Store } = await import(join(REPO, 'src', 'store.js'))
 const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
 const { RunState } = await import(join(REPO, 'src', 'render.js'))
 
-const root = mkdtempSync(join(tmpdir(), 'ocb-runfail-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-runfail-'))
 
 function makeHarness() {
   const store = new Store(join(root, `state-${Math.random().toString(36).slice(2)}.json`))

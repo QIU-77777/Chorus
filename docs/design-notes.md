@@ -96,7 +96,7 @@ const replyNew = (toast, card) => {
 
 ### 绑定键 → 会话映射是唯一真相来源
 
-每个智体的映射存在 `<OCB_HOME>/members/<智体 id>/state.json`，字段见 [product/contract.md](product/contract.md) 的 §6.1.1：
+每个智体的映射存在 `<CHORUS_HOME>/members/<智体 id>/state.json`，字段见 [product/contract.md](product/contract.md) 的 §6.1.1：
 
 ```json
 { "chats": {
@@ -111,7 +111,7 @@ const replyNew = (toast, card) => {
 
 写入做了两件事：300ms 防抖（连续操作只落盘一次）、原子写（先写临时文件再改名，避免进程被杀留下半个 JSON）。
 
-同一个智体的 `state.json` 只由守护进程里的一个桥接实例读写。守护进程本身有单实例保护：开机自启与手动 `ocb start` 同时拉起时，后到的进程发现已有健康的守护进程就正常退出，避免同一条消息被回两遍。
+同一个智体的 `state.json` 只由守护进程里的一个桥接实例读写。守护进程本身有单实例保护：开机自启与手动 `chorus start` 同时拉起时，后到的进程发现已有健康的守护进程就正常退出，避免同一条消息被回两遍。
 
 ### 看门狗（`idleTimeoutMs`）
 
@@ -329,7 +329,7 @@ XML 三段布局的拼装正确性（标签闭合顺序、变量为空则整行�
 | 单元级 | `scripts/test-topic-context.mjs` | 话题近况：text/post 拉平与占位、双键缓冲、两级截断、@ 闸门之前采集、话题隔离、私聊不采集、开关、prompt 拼装与排队快照 |
 | 单元级 | `scripts/test-state-sync.mjs` | 会话绑定存储的单向同步语义 |
 | 产品级 | `test/product/*.test.mjs` | 守护进程、智体、身份、ACP 执行层、管理页面、安装与自启、包内容清单（`npm run test:product`） |
-| 安装冒烟 | `scripts/smoke-install.mjs` | `npm pack` → 临时目录全局安装 → `ocb start` / 健康检查 / `ocb stop`（`npm run smoke:install`） |
+| 安装冒烟 | `scripts/smoke-install.mjs` | `npm pack` → 临时目录全局安装 → `chorus start` / 健康检查 / `chorus stop`（`npm run smoke:install`） |
 
 `npm run test:bridge` 运行上表中的桥接层单元测试。`scripts/test-cards.mjs --live` 会额外真实发送并 patch 一张卡片，需要真实飞书凭证。
 

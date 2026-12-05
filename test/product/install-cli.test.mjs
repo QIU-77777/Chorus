@@ -1,6 +1,6 @@
 /**
- * T6：`ocb autostart` 与 `ocb start/stop` 的边界行为（离线）。
- * 全部使用临时 OCB_HOME；开机自启只用 mock 执行器，绝不真实注册；
+ * T6：`chorus autostart` 与 `chorus start/stop` 的边界行为（离线）。
+ * 全部使用临时 CHORUS_HOME；开机自启只用 mock 执行器，绝不真实注册；
  * 子进程测试带硬超时，finally 里确认没有残留进程。
  */
 import test from 'node:test'
@@ -10,12 +10,12 @@ import { createServer } from 'node:net'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { main } from '../../bin/ocb.js'
+import { main } from '../../bin/chorus.js'
 import { createPlatform } from '../../src/platform/index.js'
 import { createLayout } from '../../src/layout.js'
 import { startTestDaemon, tempHome } from './helpers.mjs'
 
-const BIN = fileURLToPath(new URL('../../bin/ocb.js', import.meta.url))
+const BIN = fileURLToPath(new URL('../../bin/chorus.js', import.meta.url))
 const isAlive = (pid) => createPlatform({ platform: process.platform === 'win32' ? 'win32' : 'darwin' }).process.isAlive(pid)
 
 function run(args, env) {
@@ -41,7 +41,7 @@ function fakePlatform(home, { installed = false } = {}) {
     calls,
     platform: {
       ...base,
-      ocbHome: () => home,
+      chorusHome: () => home,
       autostart: {
         plan: base.autostart.plan,
         async install(o, f) { calls.push(['install', o, f]); return { dryRun: !!f?.dryRun, kind: 'mock', o } },
@@ -62,7 +62,7 @@ const lines = () => {
 test('通过符号链接调用（npm 全局安装的 bin 形态）也能执行命令', { skip: process.platform === 'win32' ? 'Windows 的 npm 用 .cmd 垫片，不使用符号链接' : false }, () => {
   const t = tempHome()
   try {
-    const link = join(t.dir, 'ocb')
+    const link = join(t.dir, 'chorus')
     symlinkSync(BIN, link)
     const r = spawnSync(process.execPath, [link, '--version'], { encoding: 'utf8', timeout: 15_000 })
     assert.equal(r.stdout.trim(), JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version)
@@ -108,7 +108,7 @@ test('autostart enable/disable（守护进程未运行）：调用 Platform 并�
     assert.equal(await main(['autostart', 'enable'], { platform, out: lines() }), 0)
     assert.equal(calls[0][0], 'install')
     assert.equal(calls[0][1].home, home)
-    assert.ok(calls[0][1].scriptPath.endsWith(join('bin', 'ocb.js')))
+    assert.ok(calls[0][1].scriptPath.endsWith(join('bin', 'chorus.js')))
     assert.equal(calls[0][1].nodePath, process.execPath)
     assert.equal(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).autostart, true)
     assert.equal(await main(['autostart', 'disable'], { platform, out: lines() }), 0)
@@ -148,7 +148,7 @@ test('autostart（守护进程运行中）：经守护进程的设置端点切�
   try {
     const layout = h.daemon.ctx.layout
     const cliCalls = []
-    const cliPlatform = { ...base, ocbHome: () => layout.home, autostart: { ...base.autostart, install: async () => { cliCalls.push('cli-install') }, uninstall: async () => { cliCalls.push('cli-uninstall') } } }
+    const cliPlatform = { ...base, chorusHome: () => layout.home, autostart: { ...base.autostart, install: async () => { cliCalls.push('cli-install') }, uninstall: async () => { cliCalls.push('cli-uninstall') } } }
     assert.equal(await main(['autostart', 'enable'], { platform: cliPlatform, out: lines() }), 0)
     assert.deepEqual(cliCalls, [], 'CLI 自己不执行安装')
     assert.deepEqual(calls.map((c) => c[0]), ['install'])
@@ -162,13 +162,13 @@ test('autostart（守护进程运行中）：经守护进程的设置端点切�
 test('start：端口参数不合法时退出码 2', () => {
   const t = tempHome()
   try {
-    const env = { OCB_HOME: join(t.dir, 'h') }
+    const env = { CHORUS_HOME: join(t.dir, 'h') }
     for (const bad of ['80', 'abc', '70000']) {
       const r = run(['start', '--no-open', '--port', bad], env)
       assert.equal(r.status, 2, bad)
       assert.match(r.stdout, /端口必须是 1024-65535/)
     }
-    assert.equal(existsSync(join(env.OCB_HOME, 'daemon.json')), false)
+    assert.equal(existsSync(join(env.CHORUS_HOME, 'daemon.json')), false)
   } finally { t.cleanup() }
 })
 
@@ -178,7 +178,7 @@ test('start --port：端口被其他程序占用时明确报错，不启动守�
   await new Promise((r) => blocker.listen(0, '127.0.0.1', r))
   try {
     const port = blocker.address().port
-    const env = { OCB_HOME: join(t.dir, 'h') }
+    const env = { CHORUS_HOME: join(t.dir, 'h') }
     const r = await new Promise((resolve) => {
       const c = spawn(process.execPath, [BIN, 'start', '--no-open', '--port', String(port)], { env: { ...process.env, ...env } })
       let out = ''
@@ -188,7 +188,7 @@ test('start --port：端口被其他程序占用时明确报错，不启动守�
     })
     assert.equal(r.code, 1)
     assert.match(r.out, new RegExp(`端口 ${port} 已被其他程序占用`))
-    assert.equal(existsSync(join(env.OCB_HOME, 'daemon.json')), false)
+    assert.equal(existsSync(join(env.CHORUS_HOME, 'daemon.json')), false)
   } finally { blocker.close(); t.cleanup() }
 })
 
@@ -222,7 +222,7 @@ test('stop / status：daemon.json 指向已退出的进程时清理记录，不�
     mkdirSync(home, { recursive: true })
     const rec = { pid: 2 ** 22 + 11, port: 1, version: '0', startedAt: new Date().toISOString() }
     writeFileSync(join(home, 'daemon.json'), JSON.stringify(rec))
-    const env = { OCB_HOME: home }
+    const env = { CHORUS_HOME: home }
     assert.equal(run(['status'], env).status, 3)
     const s = run(['stop'], env)
     assert.equal(s.status, 0)
@@ -239,7 +239,7 @@ test('stop：pid 存活但端口无应答时不终止（可能是被复用的无
     const home = join(t.dir, 'h')
     mkdirSync(home, { recursive: true })
     writeFileSync(join(home, 'daemon.json'), JSON.stringify({ pid: bystander.pid, port: 9, version: '0', startedAt: new Date().toISOString() }))
-    const env = { OCB_HOME: home }
+    const env = { CHORUS_HOME: home }
     const refuse = run(['stop'], env)
     assert.equal(refuse.status, 1)
     assert.match(refuse.stdout, /无法确认/)
@@ -258,18 +258,18 @@ test('stop：pid 存活但端口无应答时不终止（可能是被复用的无
 
 test('daemon：已有健康的守护进程时第二个 daemon 进程正常退出（单实例）', () => {
   const t = tempHome()
-  const env = { OCB_HOME: join(t.dir, 'h') }
+  const env = { CHORUS_HOME: join(t.dir, 'h') }
   try {
     const s = run(['start', '--no-open', '--port', '0'], env)
     assert.equal(s.status, 0, s.stdout)
-    const first = JSON.parse(readFileSync(join(env.OCB_HOME, 'daemon.json'), 'utf8'))
+    const first = JSON.parse(readFileSync(join(env.CHORUS_HOME, 'daemon.json'), 'utf8'))
     const second = run(['daemon'], env)
     assert.equal(second.status, 0, second.stdout + second.stderr)
     assert.match(second.stdout, /已在运行/)
-    assert.equal(JSON.parse(readFileSync(join(env.OCB_HOME, 'daemon.json'), 'utf8')).pid, first.pid, 'daemon.json 不被覆盖')
+    assert.equal(JSON.parse(readFileSync(join(env.CHORUS_HOME, 'daemon.json'), 'utf8')).pid, first.pid, 'daemon.json 不被覆盖')
     assert.equal(isAlive(first.pid), true)
   } finally {
-    const p = join(env.OCB_HOME, 'daemon.json')
+    const p = join(env.CHORUS_HOME, 'daemon.json')
     run(['stop'], env)
     if (existsSync(p)) { try { process.kill(JSON.parse(readFileSync(p, 'utf8')).pid, 'SIGKILL') } catch { /* 已退出 */ } }
     t.cleanup()
@@ -282,12 +282,12 @@ test('start：settings.openBrowserOnStart=false 时只打印链接', () => {
   try {
     mkdirSync(home, { recursive: true })
     writeFileSync(createLayout(home).settingsJson, JSON.stringify({ openBrowserOnStart: false }))
-    const s = run(['start', '--port', '0'], { OCB_HOME: home })
+    const s = run(['start', '--port', '0'], { CHORUS_HOME: home })
     assert.equal(s.status, 0, s.stdout)
     assert.match(s.stdout, /管理页面（一次性链接/)
     assert.ok(!/已在浏览器中打开/.test(s.stdout))
   } finally {
-    run(['stop'], { OCB_HOME: home })
+    run(['stop'], { CHORUS_HOME: home })
     t.cleanup()
   }
 })

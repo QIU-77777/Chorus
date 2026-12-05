@@ -9,7 +9,7 @@
  * @property {Record<string,string|undefined>} [env]  默认 process.env
  * @property {Exec} [exec]  命令执行器；测试注入 mock
  * @property {string} [homeDir]  用户主目录；测试用临时目录
- * @property {string} [ocbHome]  Windows 实现用来定位密文文件的数据目录（默认由 ocbHome() 得出）
+ * @property {string} [chorusHome]  Windows 实现用来定位密文文件的数据目录（默认由 chorusHome() 得出）
  * @property {string} [keychainService]  macOS：Keychain service 名（测试用临时名）
  * @property {string} [launchAgentsDir]  macOS：LaunchAgents 目录（测试用临时目录）
  * @property {number} [uid]  macOS：用户 uid
@@ -24,7 +24,7 @@
  * @typedef {object} Platform
  * @property {'darwin'|'win32'} id
  * @property {string} homeDir  用户主目录
- * @property {() => string} ocbHome  数据目录：环境变量 OCB_HOME > 平台默认
+ * @property {() => string} chorusHome  数据目录：CHORUS_HOME > OCB_HOME > 平台默认
  * @property {() => string[]} userBinDirs  扫描本地 agent 时附加的常见安装目录
  * @property {{
  *   set(ref:string, value:string): Promise<void>,

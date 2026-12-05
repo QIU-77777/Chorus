@@ -61,9 +61,9 @@ test('已有 App 校验：取回 [bot] 署名与安装仓库；私钥格式错�
   try {
     const ok = await x.h.api('POST', '/api/github/credentials/verify', { mode: 'app', appId: '4242', privateKey: x.gh.state.pem, installationId: '555' })
     assert.equal(ok.json.ok, true, JSON.stringify(ok.json))
-    assert.equal(ok.json.botLogin, 'ocb-test-app[bot]')
-    assert.equal(ok.json.gitName, 'ocb-test-app[bot]')
-    assert.equal(ok.json.gitEmail, '9001+ocb-test-app[bot]@users.noreply.github.com')
+    assert.equal(ok.json.botLogin, 'chorus-test-app[bot]')
+    assert.equal(ok.json.gitName, 'chorus-test-app[bot]')
+    assert.equal(ok.json.gitEmail, '9001+chorus-test-app[bot]@users.noreply.github.com')
     assert.equal(ok.json.installations[0].account, 'acme')
     assert.deepEqual(ok.json.installations[0].repositories.map((r) => r.fullName), ['acme/app', 'acme/web'])
     assert.equal(await x.h.secrets.get(ok.json.stagedRefs.privateKey), x.gh.state.pem)
@@ -80,7 +80,7 @@ test('已有 App 校验：取回 [bot] 署名与安装仓库；私钥格式错�
 test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调 → 检测 → 完成，成员创建时密钥过户', async () => {
   const x = await harness({ repos: ['acme/app'] })
   try {
-    const created = await x.h.api('POST', '/api/github/app-flows', { appName: 'ocb-alice', owner: { type: 'user' } })
+    const created = await x.h.api('POST', '/api/github/app-flows', { appName: 'chorus-alice', owner: { type: 'user' } })
     assert.equal(created.status, 202)
     const flow = created.json
     assert.equal(flow.kind, 'github.app')
@@ -95,7 +95,7 @@ test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调
     assert.match(page.headers.get('content-type'), /text\/html/)
     const { action, state, manifest } = parseManifestPage(page.text)
     assert.equal(action.split('?')[0], 'https://github.test/settings/apps/new')
-    assert.equal(manifest.name, 'ocb-alice')
+    assert.equal(manifest.name, 'chorus-alice')
     assert.equal(manifest.redirect_url, `${x.h.daemon.origin}/github/callback`)
     assert.equal(manifest.setup_url, `${x.h.daemon.origin}/github/installed`)
     assert.equal(manifest.public, false)
@@ -117,9 +117,9 @@ test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调
     assert.equal((await x.h.raw(`/github/callback?code=good-code&state=${state}`)).status, 400, 'state 对回调只能用一次')
 
     const f2 = await waitFlow(x.h, flow.id, (f) => f.step === 'install')
-    assert.equal(f2.data.appSlug, 'ocb-test-app')
-    assert.equal(f2.data.botLogin, 'ocb-test-app[bot]')
-    assert.equal(f2.data.installUrl, `https://github.test/apps/ocb-test-app/installations/new?state=${state}`)
+    assert.equal(f2.data.appSlug, 'chorus-test-app')
+    assert.equal(f2.data.botLogin, 'chorus-test-app[bot]')
+    assert.equal(f2.data.installUrl, `https://github.test/apps/chorus-test-app/installations/new?state=${state}`)
     assert.ok(!JSON.stringify(f2).includes('BEGIN PRIVATE KEY') && !JSON.stringify(f2).includes('cs_secret_value'))
 
     x.gh.addInstallation(555, 'octo')
@@ -129,10 +129,10 @@ test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调
     const g = done.result.github
     assert.equal(g.mode, 'app')
     assert.equal(g.app.appId, '4242')
-    assert.equal(g.app.slug, 'ocb-test-app')
-    assert.equal(g.app.botLogin, 'ocb-test-app[bot]')
+    assert.equal(g.app.slug, 'chorus-test-app')
+    assert.equal(g.app.botLogin, 'chorus-test-app[bot]')
     assert.equal(g.app.installationId, '555')
-    assert.equal(g.gitName, 'ocb-test-app[bot]')
+    assert.equal(g.gitName, 'chorus-test-app[bot]')
     assert.deepEqual(done.result.repositories, [{ fullName: 'acme/app' }])
     for (const k of ['privateKeyRef', 'clientSecretRef', 'webhookSecretRef']) assert.match(g.app[k], /^secret:\/\/_flow-fl[0-9a-f]+\//, k)
     assert.equal(await x.h.secrets.get(g.app.privateKeyRef), x.gh.state.pem)
@@ -150,7 +150,7 @@ test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调
 
     // 成员 GitHub 状态与安装仓库
     const st = await x.h.api('GET', '/api/members/alice/github')
-    assert.deepEqual({ ...st.json, checkedAt: undefined }, { mode: 'app', botLogin: 'ocb-test-app[bot]', installationId: '555', tokenValid: true, checkedAt: undefined, error: null })
+    assert.deepEqual({ ...st.json, checkedAt: undefined }, { mode: 'app', botLogin: 'chorus-test-app[bot]', installationId: '555', tokenValid: true, checkedAt: undefined, error: null })
     const ins = await x.h.api('GET', '/api/members/alice/github/installations')
     assert.deepEqual(ins.json.installations.map((i) => ({ id: i.id, account: i.account, repos: i.repositories.map((r) => r.fullName) })), [{ id: 555, account: 'octo', repos: ['acme/app'] }])
 
@@ -159,7 +159,7 @@ test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调
     assert.equal(idv.status, 200)
     assert.ok(idv.json.env.some((e) => e.key === 'GH_TOKEN' && e.secret))
     assert.ok(!idv.text.includes('ghs_token') && !idv.text.includes('BEGIN PRIVATE KEY'))
-    assert.equal(idv.json.github.botLogin, 'ocb-test-app[bot]')
+    assert.equal(idv.json.github.botLogin, 'chorus-test-app[bot]')
   } finally { await x.close() }
 })
 

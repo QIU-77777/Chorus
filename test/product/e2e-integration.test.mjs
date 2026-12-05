@@ -1,6 +1,6 @@
 /**
  * 联调：真实守护进程 + 真实身份层 + 真实 ACP 执行层 + 真实飞书层（mock 飞书 HTTP 与长连接）+ 假 ACP 智能体。
- * 只用临时 OCB_HOME 与内存密钥存储；不触达真实飞书、GitHub、Keychain；子进程只有假智能体，测试结束后确认无残留。
+ * 只用临时 CHORUS_HOME 与内存密钥存储；不触达真实飞书、GitHub、Keychain；子进程只有假智能体，测试结束后确认无残留。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -21,7 +21,7 @@ const NAME = { alice: 'Alice Bot', bob: 'Bob Bot' }
 
 /** 搭建整套环境。boot() 可重复调用，用同一数据目录与密钥存储模拟「守护进程被杀后重启」 */
 async function stack() {
-  const t = tempHome('ocb-e2e-')
+  const t = tempHome('chorus-e2e-')
   const mock = await startFeishuMock()
   mock.state.apps.cli_fixture_p = 'FIXTURE-SECRET-P'
   mock.state.bots.cli_fixture_p = { open_id: 'ou_bot_p', app_name: 'Lil_P' }
@@ -30,8 +30,8 @@ async function stack() {
   const gh = await startMockGithub()
   const ws = fakeWs()
   const secrets = memorySecrets()
-  const home = join(t.dir, 'ocb-home')
-  const base = createPlatform({ homeDir: join(t.dir, 'user-home'), env: { OCB_HOME: home }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+  const home = join(t.dir, 'chorus-home')
+  const base = createPlatform({ homeDir: join(t.dir, 'user-home'), env: { CHORUS_HOME: home }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
   const platform = { ...base, secrets }
   const daemons = []
   const agentPids = new Set()

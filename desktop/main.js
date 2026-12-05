@@ -8,7 +8,7 @@ import { createPlatform } from '../src/platform/index.js'
 import { createLayout } from '../src/layout.js'
 
 const platform = createPlatform()
-const layout = createLayout(resolve(platform.ocbHome()))
+const layout = createLayout(resolve(platform.chorusHome()))
 const daemon = createDaemonController({
   runtime: resolveNodeRuntime({ packaged: app.isPackaged, execPath: process.execPath }),
 })

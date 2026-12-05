@@ -8,12 +8,12 @@
 #
 # 用法：
 #   . "$ROOT/scripts/lib/launchd-path.sh"
-#   LAUNCHD_PATH="$(ocb_launchd_path)"
+#   LAUNCHD_PATH="$(chorus_launchd_path)"
 
 # 输出一份 PATH：系统目录打底，再加上当前用户常见的 bin 目录。
 # npm 全局目录用 `npm config get prefix` 算，不写死 ~/.npm-global——
 # 有人用 nvm、有人用 homebrew 的 node，prefix 各不相同。
-ocb_launchd_path() {
+chorus_launchd_path() {
   local path="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   local npm_prefix d
   npm_prefix="$(npm config get prefix 2>/dev/null || true)"

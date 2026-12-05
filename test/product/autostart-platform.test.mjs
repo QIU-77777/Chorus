@@ -17,7 +17,7 @@ function setup(t, { execImpl, env = {} } = {}) {
     return execImpl ? execImpl(file, args, calls) : { code: 0, stdout: '', stderr: '' }
   }
   const p = createPlatform({ platform: 'darwin', homeDir: t.dir, uid: 501, exec, env })
-  const o = { nodePath: '/usr/local/bin/node', scriptPath: '/opt/ocb/bin/ocb.js', home: join(t.dir, 'ocb-home'), logFile: join(t.dir, 'ocb-home', 'logs', 'daemon.log') }
+  const o = { nodePath: '/usr/local/bin/node', scriptPath: '/opt/chorus/bin/chorus.js', home: join(t.dir, 'chorus-home'), logFile: join(t.dir, 'chorus-home', 'logs', 'daemon.log') }
   const plist = join(t.dir, 'Library', 'LaunchAgents', `${BRAND.launchdLabel}.plist`)
   return { p, calls, o, plist }
 }
@@ -29,8 +29,8 @@ test('launchd 安装：写 plist、先 bootout 再 bootstrap，并创建日志�
     const r = await p.autostart.install(o)
     assert.equal(r.dryRun, false)
     assert.ok(existsSync(plist))
-    assert.ok(readFileSync(plist, 'utf8').includes('<string>/opt/ocb/bin/ocb.js</string>'))
-    assert.ok(existsSync(join(t.dir, 'ocb-home', 'logs')), 'launchd 不会替 StandardOutPath 建目录')
+    assert.ok(readFileSync(plist, 'utf8').includes('<string>/opt/chorus/bin/chorus.js</string>'))
+    assert.ok(existsSync(join(t.dir, 'chorus-home', 'logs')), 'launchd 不会替 StandardOutPath 建目录')
     assert.deepEqual(calls.filter((c) => c[1] !== 'print').map((c) => c.slice(0, 3)), [
       ['launchctl', 'bootout', `gui/501/${BRAND.launchdLabel}`],
       ['launchctl', 'bootstrap', 'gui/501'],
@@ -77,8 +77,8 @@ test('launchd：当前进程就是该 LaunchAgent 拉起的守护进程时，卸
     assert.deepEqual(managed.calls, [], '不得 bootout 自己')
     assert.equal(existsSync(managed.plist), false)
     // 自己被 launchd 管理时重新安装：只更新 plist，不调用 launchctl bootout / bootstrap
-    await managed.p.autostart.install({ ...managed.o, scriptPath: '/new/ocb.js' })
-    assert.ok(readFileSync(managed.plist, 'utf8').includes('/new/ocb.js'))
+    await managed.p.autostart.install({ ...managed.o, scriptPath: '/new/chorus.js' })
+    assert.ok(readFileSync(managed.plist, 'utf8').includes('/new/chorus.js'))
     assert.deepEqual(managed.calls, [])
   } finally { t.cleanup() }
 })

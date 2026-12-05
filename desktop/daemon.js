@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-export const DEFAULT_CLI_PATH = fileURLToPath(new URL('../bin/ocb.js', import.meta.url))
+export const DEFAULT_CLI_PATH = fileURLToPath(new URL('../bin/chorus.js', import.meta.url))
 
 function execute(command, args, options) {
   return new Promise((resolve) => {

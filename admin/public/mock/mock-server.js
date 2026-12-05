@@ -8,7 +8,7 @@
  *   &legacy=1    一个还没有选择本地智能体的 Bot
  *   &delay=毫秒  向导、登录等流程的推进速度
  *   &latency=毫秒  每个请求的模拟延迟
- * 测试可用 window.__ocbMock 直接改状态、推事件、推进在跑的任务。
+ * 测试可用 window.__chorusMock 直接改状态、推事件、推进在跑的任务。
  */
 const iso = (ms = 0) => new Date(Date.now() + ms).toISOString()
 // structuredClone 对纯数据不需要 JSON 往返，也不会因解析失败抛错
@@ -60,7 +60,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   }
 
   const settings = { port: null, autostart: false, openBrowserOnStart: true, logLevel: 'info', registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json', larkCliPath: null, favoriteDirs: [] }
-  const system = { name: 'ocb', command: 'ocb', version: '0.1.0', platform: 'darwin', node: 'v22.11.0', pid: 40213, startedAt: iso(-3 * 3600e3), port: 18733, home: '/Users/demo/.ocb', autostart: { installed: false, loaded: false, path: '/Users/demo/Library/LaunchAgents/ai.ocb.daemon.plist' } }
+  const system = { name: 'chorus', command: 'chorus', version: '0.1.0', platform: 'darwin', node: 'v22.11.0', pid: 40213, startedAt: iso(-3 * 3600e3), port: 18733, home: '/Users/demo/.chorus', autostart: { installed: false, loaded: false, path: '/Users/demo/Library/LaunchAgents/ai.qiguang.chorus.plist' } }
 
   // 数据 ------------------------------------------------------------------
   const members = new Map()
@@ -589,7 +589,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   }
 
   // 在跑的任务：定时器按脚本循环追加事件，模拟 run.updated。运行一直保持「进行中」，
-  // 想收尾就调 window.__ocbMock.finishRun；追加上限 60 条，避免开一整天把页面撑大。
+  // 想收尾就调 window.__chorusMock.finishRun；追加上限 60 条，避免开一整天把页面撑大。
   const LIVE_STEPS = () => [
     { type: 'thought', text: '再看看调用方是不是也传了原始错误，一起换掉。' },
     { type: 'tool_call', name: 'search_code', kind: 'search', input: { query: 'callbackError' } },
@@ -1397,7 +1397,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     // GitHub
     if (path === '/api/github/app-flows') {
       const f = newFlow('github.app', 'open_manifest')
-      const slug = (body.appName || 'ocb-bot').toLowerCase().replace(/[^a-z0-9]+/g, '-')
+      const slug = (body.appName || 'chorus-bot').toLowerCase().replace(/[^a-z0-9]+/g, '-')
       play(f, [
         [0.4, { state: 'awaiting_user', step: 'open_manifest', data: { openUrl: `/github/manifest/${f.id}` } }],
         [3, { state: 'awaiting_user', step: 'install', data: { installUrl: `https://github.com/apps/${slug}/installations/new`, appSlug: slug, botLogin: `${slug}[bot]` } }],
@@ -1430,7 +1430,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     },
   }
   // 测试与演示入口
-  window.__ocbMock = {
+  window.__chorusMock = {
     delay,
     emit,
     settings,

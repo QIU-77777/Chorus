@@ -1,5 +1,5 @@
-appId: com.codebridge.ocb
-productName: CodeBridge
+appId: com.qiu77777.chorus
+productName: Chorus
 
 directories:
   output: dist/desktop

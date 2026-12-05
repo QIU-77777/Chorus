@@ -2,8 +2,8 @@
  * lark-cli 的查找与安装。成员的智能体在沙盒里用它以机器人身份操作飞书，
  * 所以守护进程负责保证机器上有一份可用的 lark-cli。
  *
- * 查找顺序：设置里的 larkCliPath > 守护进程自己装的一份（<OCB_HOME>/tools/lark-cli）> PATH。
- * 都没有时用 npm 装进 <OCB_HOME>/tools/lark-cli，不动全局目录。
+ * 查找顺序：设置里的 larkCliPath > 守护进程自己装的一份（<CHORUS_HOME>/tools/lark-cli）> PATH。
+ * 都没有时用 npm 装进 <CHORUS_HOME>/tools/lark-cli，不动全局目录。
  * 所有子进程调用都带硬超时，避免 lark-cli 的交互式命令挂住守护进程。
  */
 import { existsSync } from 'node:fs'

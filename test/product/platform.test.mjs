@@ -14,8 +14,13 @@ const isDarwin = process.platform === 'darwin'
 
 test('品牌常量：package.json 的 name 与 bin 取自 src/brand.js', () => {
   const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'))
-  assert.equal(pkg.name, BRAND.npmName)
-  assert.deepEqual(Object.keys(pkg.bin), [BRAND.command])
+  assert.equal(pkg.name, '@qiu77777/chorus')
+  assert.deepEqual(Object.keys(pkg.bin), ['chorus'])
+  assert.equal(pkg.bin.chorus, 'bin/chorus.js')
+  assert.equal(BRAND.displayName, 'Chorus')
+  assert.equal(BRAND.launchdLabel, 'ai.qiguang.chorus')
+  assert.equal(BRAND.windowsTaskName, 'Chorus Daemon')
+  assert.equal(BRAND.cookieName, 'chorus_sid')
 })
 
 test('密钥引用：格式、作用域、非法输入', () => {
@@ -30,11 +35,32 @@ test('createPlatform 在不支持的系统上抛错', () => {
   assert.throws(() => createPlatform({ platform: 'linux' }), (e) => e.code === 'unsupported_platform')
 })
 
-test('OCB_HOME：环境变量覆盖，否则取各平台默认', () => {
-  assert.equal(createPlatform({ platform: 'darwin', env: { OCB_HOME: '/x/y' }, homeDir: '/Users/u' }).ocbHome(), '/x/y')
-  assert.equal(createPlatform({ platform: 'darwin', env: {}, homeDir: '/Users/u' }).ocbHome(), join('/Users/u', '.ocb'))
-  assert.equal(createPlatform({ platform: 'win32', env: { APPDATA: 'C:\\Users\\u\\AppData\\Roaming' }, homeDir: 'C:\\Users\\u' }).ocbHome(), join('C:\\Users\\u\\AppData\\Roaming', 'ocb'))
-  assert.equal(createPlatform({ platform: 'win32', env: { OCB_HOME: 'D:\\data' }, homeDir: 'C:\\Users\\u' }).ocbHome(), 'D:\\data')
+test('CHORUS_HOME 优先，并回退读取 OCB_HOME', () => {
+  assert.equal(createPlatform({ platform: 'darwin', env: { CHORUS_HOME: '/new', OCB_HOME: '/old' }, homeDir: '/Users/u' }).chorusHome(), '/new')
+  assert.equal(createPlatform({ platform: 'darwin', env: { OCB_HOME: '/old' }, homeDir: '/Users/u' }).chorusHome(), '/old')
+  assert.equal(createPlatform({ platform: 'win32', env: { CHORUS_HOME: 'D:\\data', OCB_HOME: 'C:\\old' }, homeDir: 'C:\\Users\\u' }).chorusHome(), 'D:\\data')
+  assert.equal(createPlatform({ platform: 'win32', env: { OCB_HOME: 'C:\\old' }, homeDir: 'C:\\Users\\u' }).chorusHome(), 'C:\\old')
+})
+
+test('新安装使用 Chorus 数据目录，旧数据目录存在时继续使用', () => {
+  const t = tempHome()
+  try {
+    const mac = createPlatform({ platform: 'darwin', env: {}, homeDir: t.dir })
+    assert.equal(mac.chorusHome(), join(t.dir, '.chorus'))
+    mkdirSync(join(t.dir, '.ocb'))
+    assert.equal(mac.chorusHome(), join(t.dir, '.ocb'))
+    mkdirSync(join(t.dir, '.chorus'))
+    assert.equal(mac.chorusHome(), join(t.dir, '.chorus'))
+
+    const appData = join(t.dir, 'AppData', 'Roaming')
+    mkdirSync(appData, { recursive: true })
+    const win = createPlatform({ platform: 'win32', env: { APPDATA: appData }, homeDir: t.dir })
+    assert.equal(win.chorusHome(), join(appData, 'chorus'))
+    mkdirSync(join(appData, 'ocb'))
+    assert.equal(win.chorusHome(), join(appData, 'ocb'))
+    mkdirSync(join(appData, 'chorus'))
+    assert.equal(win.chorusHome(), join(appData, 'chorus'))
+  } finally { t.cleanup() }
 })
 
 // Windows 没有可执行权限位：findInPath 在 Windows 上只看是否为文件，用例里的 chmod 断言不适用
@@ -76,7 +102,7 @@ test('进程：spawnDetached 写日志、isAlive、terminate 终止整个进程�
 })
 
 test('macOS Keychain：真实往返（临时 service 名，结束后清理）', { skip: !isDarwin }, async () => {
-  const service = `ocb-test-${randomBytes(6).toString('hex')}`
+  const service = `chorus-test-${randomBytes(6).toString('hex')}`
   const p = createPlatform({ platform: 'darwin', keychainService: service })
   const ref = makeSecretRef('alice', 'feishu.appSecret')
   const multi = '-----BEGIN KEY-----\nline "2" \\ \'q\' 中文 $HOME `x`\n-----END KEY-----\n'
@@ -115,21 +141,45 @@ test('macOS Keychain：密钥值不出现在命令行参数里（走 stdin）', 
   await assert.rejects(() => failing.secrets.set('secret://alice/k', 'v'), /写入 Keychain 失败/)
 })
 
+test('macOS Keychain：读取新 service，未找到时回退旧 service；写入和删除使用新 service', async () => {
+  const calls = []
+  const value = Buffer.from('legacy-secret').toString('base64')
+  const exec = async (file, args, o) => {
+    calls.push({ file, args, input: o?.input })
+    if (args[0] === 'find-generic-password') {
+      return args[2] === 'chorus'
+        ? { code: 44, stdout: '', stderr: 'not found' }
+        : { code: 0, stdout: value, stderr: '' }
+    }
+    if (args[0] === 'delete-generic-password') return { code: 0, stdout: '', stderr: '' }
+    return { code: 0, stdout: '', stderr: '' }
+  }
+  const p = createPlatform({ platform: 'darwin', exec })
+  assert.equal(await p.secrets.get('secret://alice/k'), 'legacy-secret')
+  assert.deepEqual(calls.map((c) => c.args[2]), ['chorus', 'ocb'])
+  await p.secrets.set('secret://alice/k', 'new-secret')
+  assert.match(calls.at(-1).input, /-s "chorus"/)
+  assert.equal(await p.secrets.delete('secret://alice/k'), true)
+  assert.deepEqual(calls.slice(-2).map((c) => c.args[2]), ['chorus', 'ocb'])
+  assert.deepEqual(calls.at(-2).args, ['delete-generic-password', '-s', 'chorus', '-a', 'alice/k'])
+  assert.deepEqual(calls.at(-1).args, ['delete-generic-password', '-s', 'ocb', '-a', 'alice/k'])
+})
+
 test('macOS 自启：plist 与 launchctl 命令（dry-run，不真实注册）', async () => {
   const t = tempHome()
   try {
     const calls = []
     const p = createPlatform({ platform: 'darwin', homeDir: t.dir, uid: 501, exec: async (f, a) => { calls.push([f, ...a]); return { code: 0, stdout: '', stderr: '' } } })
-    const o = { nodePath: '/usr/local/bin/node', scriptPath: '/opt/ocb/bin/ocb.js', home: '/Users/u/.ocb', logFile: '/Users/u/.ocb/logs/daemon.log' }
+    const o = { nodePath: '/usr/local/bin/node', scriptPath: '/opt/chorus/bin/chorus.js', home: '/Users/u/.chorus', logFile: '/Users/u/.chorus/logs/daemon.log' }
     const plan = await p.autostart.install(o, { dryRun: true })
     assert.equal(plan.dryRun, true)
     assert.equal(plan.kind, 'launchd')
     assert.equal(plan.files[0].path, join(t.dir, 'Library', 'LaunchAgents', `${BRAND.launchdLabel}.plist`))
     assert.match(plan.files[0].content, new RegExp(`<key>Label</key><string>${BRAND.launchdLabel}</string>`))
-    assert.match(plan.files[0].content, /<string>\/opt\/ocb\/bin\/ocb\.js<\/string>/)
+    assert.match(plan.files[0].content, /<string>\/opt\/chorus\/bin\/chorus\.js<\/string>/)
     assert.match(plan.files[0].content, /<key>RunAtLoad<\/key><true\/>/)
     assert.deepEqual(plan.installCommands.map((c) => c.args.slice(0, 2)), [['bootout', `gui/501/${BRAND.launchdLabel}`], ['bootstrap', 'gui/501']])
-    assert.ok(!plan.files[0].content.includes('ai.qiguang.ocbridge'), '不与旧桥接服务同名')
+    assert.ok(plan.files[0].content.includes(`<string>${BRAND.launchdLabel}</string>`), '使用 Chorus LaunchAgent 标签')
     assert.equal(calls.length, 0, 'dry-run 不执行任何命令')
     assert.equal(existsSync(plan.files[0].path), false, 'dry-run 不写文件')
     const un = await p.autostart.uninstall({ dryRun: true })
@@ -150,15 +200,15 @@ test('macOS 自启：plist 对特殊字符转义', () => {
 function winPlatform(t, execImpl) {
   const calls = []
   const exec = async (file, args, o) => { calls.push({ file, args, input: o?.input }); return execImpl ? execImpl(file, args, o) : { code: 0, stdout: '', stderr: '' } }
-  const ocbHome = join(t.dir, 'ocb')
-  const p = createPlatform({ platform: 'win32', exec, homeDir: t.dir, env: { OCB_HOME: ocbHome, APPDATA: join(t.dir, 'AppData', 'Roaming') } })
-  return { p, calls, ocbHome }
+  const chorusHome = join(t.dir, 'chorus')
+  const p = createPlatform({ platform: 'win32', exec, homeDir: t.dir, env: { CHORUS_HOME: chorusHome, APPDATA: join(t.dir, 'AppData', 'Roaming') } })
+  return { p, calls, chorusHome }
 }
 
 test('Windows DPAPI：加密走 stdin，密文落成员 secrets 目录；解密读回；删除', async () => {
   const t = tempHome()
   try {
-    const { p, calls, ocbHome } = winPlatform(t, (file, args, o) => {
+    const { p, calls, chorusHome } = winPlatform(t, (file, args, o) => {
       if (args.at(-1) === POWERSHELL_SCRIPTS.encrypt) return { code: 0, stdout: 'CIPHER-' + Buffer.from(o.input).toString('hex'), stderr: '' }
       if (args.at(-1) === POWERSHELL_SCRIPTS.decrypt) return { code: 0, stdout: Buffer.from(o.input.trim().slice(7), 'hex').toString(), stderr: '' }
       return { code: 1, stdout: '', stderr: 'unexpected' }
@@ -172,7 +222,7 @@ test('Windows DPAPI：加密走 stdin，密文落成员 secrets 目录；解密�
     assert.ok(enc.args.at(-1).includes('ConvertFrom-SecureString'))
     assert.ok(!JSON.stringify(enc.args).includes('PLAINTEXT'), '明文不在命令行')
     assert.equal(enc.input, 'PLAINTEXT')
-    const file = createLayout(ocbHome).memberSecretsDir('alice') + '/feishu.appSecret.dpapi'
+    const file = createLayout(chorusHome).memberSecretsDir('alice') + '/feishu.appSecret.dpapi'
     assert.ok(existsSync(file))
     assert.ok(!readFileSync(file, 'utf8').includes('PLAINTEXT'))
     assert.equal(await p.secrets.get(ref), 'PLAINTEXT')
@@ -182,16 +232,16 @@ test('Windows DPAPI：加密走 stdin，密文落成员 secrets 目录；解密�
     assert.equal(await p.secrets.delete(ref), false)
     // 内部作用域落 <home>/secrets/<scope>/
     await p.secrets.set('secret://_flow-abc/k', 'v')
-    assert.ok(existsSync(join(ocbHome, 'secrets', '_flow-abc', 'k.dpapi')))
+    assert.ok(existsSync(join(chorusHome, 'secrets', '_flow-abc', 'k.dpapi')))
   } finally { t.cleanup() }
 })
 
 test('Windows DPAPI：加密失败抛错且不落盘', async () => {
   const t = tempHome()
   try {
-    const { p, ocbHome } = winPlatform(t, () => ({ code: 1, stdout: '', stderr: 'boom' }))
+    const { p, chorusHome } = winPlatform(t, () => ({ code: 1, stdout: '', stderr: 'boom' }))
     await assert.rejects(() => p.secrets.set('secret://alice/k', 'v'), /DPAPI 加密失败/)
-    assert.equal(existsSync(join(ocbHome, 'members', 'alice', 'secrets', 'k.dpapi')), false)
+    assert.equal(existsSync(join(chorusHome, 'members', 'alice', 'secrets', 'k.dpapi')), false)
   } finally { t.cleanup() }
 })
 
@@ -199,7 +249,7 @@ test('Windows 自启：Register-ScheduledTask 命令构造（dry-run）', async 
   const t = tempHome()
   try {
     const { p, calls } = winPlatform(t)
-    const o = { nodePath: 'C:\\Program Files\\nodejs\\node.exe', scriptPath: "C:\\Users\\o'brien\\ocb.js", home: 'C:\\Users\\u\\AppData\\Roaming\\ocb', logFile: 'x' }
+    const o = { nodePath: 'C:\\Program Files\\nodejs\\node.exe', scriptPath: "C:\\Users\\o'brien\\chorus.js", home: 'C:\\Users\\u\\AppData\\Roaming\\chorus', logFile: 'x' }
     const plan = await p.autostart.install(o, { dryRun: true })
     assert.equal(plan.kind, 'schtasks')
     const c = plan.installCommands[0]
