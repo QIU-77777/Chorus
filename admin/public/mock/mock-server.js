@@ -1177,15 +1177,19 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       stats.traceRequests += 1
       const key = decodeURIComponent(m[2])
       const before = query.get('before')
-      const limit = Math.min(50, Math.max(1, Number(query.get('limit')) || 20))
+      const limit = Math.min(200, Math.max(1, Number(query.get('limit')) || 20))
       const all = memberRuns(id)
         .filter((run) => run.sessionKey === key && traces.has(run.runId))
-        .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
-        .map((run, index) => ({ ...clone(traces.get(run.runId)), index }))
-      const older = before ? all.filter((turn) => Date.parse(turn.startedAt) < Date.parse(before)) : all
-      const page = older.slice(-limit)
-      const nextCursor = older.length > limit ? page[0].startedAt : null
-      return ok({ turns: page, nextCursor })
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+      const anchor = before ? all.findIndex((run) => run.runId === before) : -1
+      const start = anchor >= 0 ? anchor + 1 : 0
+      const page = all.slice(start, start + limit)
+      const nextCursor = start + limit < all.length ? page.at(-1)?.runId || null : null
+      const turns = page
+        .slice()
+        .reverse()
+        .map((run, index) => ({ ...clone(traces.get(run.runId)), index: all.length - start - page.length + index }))
+      return ok({ turns, nextCursor })
     }
 
     // 运行记录

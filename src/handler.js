@@ -27,10 +27,11 @@ export class Bridge {
    *   sendCard / patchCard / sendText / nameOf / cards。Bridge 只依赖它与 HubHandlers.onMessage 传进来的
    *   标准化消息（sender / mentionedMe / workspace / memberId / chatName…），不接触任何协作空间的私有概念
    * @param {object} [opts.runs] 运行表（src/runs.js 的 RunStore）；不传时桥接只做运行时不落记录
+   * @param {import('./agent/trace.js').TraceStore} [opts.traces] 统一执行轨迹存储
    * @param {(type:string, data:object) => void} [opts.emit] 推送 SSE 事件的出口
    * @param {() => object|null} [opts.getMember] 现读成员，取档案版本与模型
    */
-  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, emit = null, getMember = null, getProfileMeta = null }) {
+  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, traces = null, emit = null, getMember = null, getProfileMeta = null }) {
     // oc 是历史变量名：现在是 ACP 后端（src/agent/backend.js），
     // 事件形状沿用 RunState 消费的 session.* 一族。
     this.oc = oc
@@ -44,6 +45,7 @@ export class Bridge {
 
     /** 运行表：每次运行一行记录（规格 §9.4）。名字与下面的运行态表区分开，两个都在用 */
     this.runLog = runs
+    this.traces = traces
     this.emitEvent = emit || (() => {})
     this.getMember = getMember || (() => null)
     this.getProfileMeta = getProfileMeta || (() => ({ hash: null, updatedAt: null }))
@@ -90,6 +92,10 @@ export class Bridge {
   async start() {
     this.serverInfo = await this.oc.health().catch((e) => ({ ok: false, error: e.message }))
     this.lastEnv = await this.oc.location().catch(() => null)
+    this.oc.setDriverEventSink?.((ev) => {
+      const run = ev.runId ? [...this.runs.values()].find((item) => item.runId === ev.runId) : this.runs.get(ev.sessionId)
+      run?.trace?.recordDriverEvent(ev)
+    })
     this.stopEvents = this.oc.subscribe(
       (ev) => this.onEvent(ev),
       (s) => {
@@ -728,6 +734,9 @@ export class Bridge {
       )
     }
 
+    const raw = msg.text || ''
+    const promptText = raw.length > MAX_PROMPT_CHARS ? raw.slice(0, MAX_PROMPT_CHARS) : raw
+    let body = promptText
     const task = await this.delivery.accept(msg, ctx)
     task.phase = 'running'
     this.store.saveDelivery(task)
@@ -759,6 +768,15 @@ export class Bridge {
           error: err.message,
         })
         if (failedRunId) this.runLog.update(failedRunId, { channel: this.channelOf(msg) })
+        if (failedRunId && this.traces) {
+          try {
+            const trace = this.traces.start({ memberId: this.memberId(), runId: failedRunId, sessionKey: ctx.key, userMessage: { text: promptText || raw, senderName: this.senderLabel(msg.sender) || null }, prompt: body })
+            trace.recordDriverEvent({ type: 'error', sessionId: null, data: { message: err.message } })
+            trace.finish({ status: 'failed', error: err.message })
+          } catch (traceErr) {
+            this.log.warn?.(`记录执行轨迹失败（${failedRunId}）：${traceErr.message}`)
+          }
+        }
         await this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
@@ -766,8 +784,6 @@ export class Bridge {
       }
     }
 
-    const raw = msg.text || ''
-    const promptText = raw.length > MAX_PROMPT_CHARS ? raw.slice(0, MAX_PROMPT_CHARS) : raw
     /**
      * 发给模型的 body 由块拼成（docs/product/prompts.md）：
      *   <profile>   身份、团队规则、个性规则、群规则、同伴 —— 只在块变了或者没有记录时出现
@@ -779,7 +795,6 @@ export class Bridge {
      * 没有 facts 的消息（内部调用、手工构造）没有来源、发送者与近况，拼出来只会是
      * 一个各字段都空着的空壳，这类调用直接给正文。
      */
-    let body = promptText
     let marks = null
     if (msg.facts) {
       const rendered = renderBlocks({
@@ -805,7 +820,7 @@ export class Bridge {
     const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta }
     this.runs.set(session.id, run)
     // 运行记录先写一行再发回合：进程中途被杀时这一行没有终态，下次启动补成 interrupted
-    this._startRunRecord(run, { msg, ctx, sessionId: session.id, chatName: msg.chatName || binding?.chatName || null })
+    this._startRunRecord(run, { msg, ctx, sessionId: session.id, chatName: msg.chatName || binding?.chatName || null, body, userText: promptText })
     task.sessionId = session.id
     task.startedAt = state.startedAt
     // meta 保留为交付记录的审计字段，finish() 不再消费
@@ -847,7 +862,7 @@ export class Bridge {
   }
 
   /** 开一次运行：先落一行记录，再推 run.started */
-  _startRunRecord(run, { msg, ctx, sessionId, chatName }) {
+  _startRunRecord(run, { msg, ctx, sessionId, chatName, body, userText }) {
     run.channel = this.channelOf(msg)
     if (!this.runLog) return
     const member = this.getMember?.() || {}
@@ -868,6 +883,17 @@ export class Bridge {
       thoughtLevel: profile.agent?.thoughtLevel ?? null,
     })
     run.runId = runId
+    if (this.traces) {
+      try {
+        run.trace = this.traces.start({
+          memberId: this.memberId(), runId, sessionKey: ctx.key, startedAt: run.state.startedAt ? new Date(run.state.startedAt).toISOString() : null,
+          userMessage: { text: userText ?? msg.text ?? '', senderName: this.senderLabel(msg.sender) || null, at: run.state.startedAt ? new Date(run.state.startedAt).toISOString() : null },
+          prompt: body,
+        })
+      } catch (err) {
+        this.log.warn?.(`记录执行轨迹失败（${runId}）：${err.message}`)
+      }
+    }
     this.emitEvent('run.started', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(runId) })
   }
 
@@ -906,6 +932,7 @@ export class Bridge {
       this.runLog.update(run.runId, this._runPatch(run))
       this.runLog.end(run.runId, forced)
       this.emitEvent('run.ended', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(run.runId) })
+      this.#finishTrace(run, { status: forced.outcome === 'interrupted' ? 'interrupted' : 'failed', error: forced.outcomeDetail || forced.error })
       return
     }
     const st = run.state
@@ -934,7 +961,14 @@ export class Bridge {
     })
     this._dropApprovalsOfSession(st.sessionId)
     this.emitEvent('run.ended', { id: this.memberId(), channel: run.channel, run: this.runLog.summary(run.runId) })
+    this.#finishTrace(run, { status: st.status === 'done' ? 'succeeded' : st.status === 'aborted' ? 'cancelled' : st.status, endedAt: new Date(st.endedAt || run.terminalAt || Date.now()).toISOString(), error: st.error?.message || null })
     if (outcome === 'uncertain') this._notifyInbox()
+  }
+
+  #finishTrace(run, { status, endedAt = null, error = null }) {
+    if (!run?.trace) return
+    try { run.trace.finish({ status, endedAt, error }) } catch (err) { this.log.warn?.(`保存执行轨迹失败（${run.runId}）：${err.message}`) }
+    run.trace = null
   }
 
   _notifyInbox() {

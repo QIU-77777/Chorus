@@ -110,6 +110,11 @@ export class AcpBackend {
 
   // ---------- Bridge 接口 ----------
 
+  /** Bridge 订阅原始驱动事件，用于统一轨迹；卡片时间线仍走 translate。 */
+  setDriverEventSink(sink) {
+    this.driverEventSink = sink || null
+  }
+
   async health() {
     const st = this.driver.status?.() || {}
     return { ok: st.running !== false, version: st.version || '', label: this.label }
@@ -180,6 +185,9 @@ export class AcpBackend {
     const opt = kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean)
     const asked = this.acc.get(sessionId)?.events.find((e) => e.type === 'permission' && e.id === requestId)
     if (asked) asked.decision = opt?.kind || 'cancelled'
+    const chosenDecision = opt?.kind || 'cancelled'
+    // 权限决定写进轨迹；回复失败时保留已作出的决定。
+    this.driverEventSink?.({ type: 'permission_decision', sessionId, data: { id: requestId, decision: chosenDecision } })
     // 拒绝但智能体没给拒绝选项：按取消处理
     return this.driver.answerPermission(requestId, opt ? opt.optionId : null)
   }
@@ -226,6 +234,7 @@ export class AcpBackend {
   }
 
   async close() {
+    this.driverEventSink = null
     this.driver.events.off('event', this.onEvent)
     this.driver.events.off('exit', this.onExit)
   }
@@ -242,6 +251,7 @@ export class AcpBackend {
     const acc = this.acc.get(sid)
     if (ev.turnId && ev.turnId !== acc?.turnId) return
     if (ev.runId && ev.runId !== acc?.runId) return
+    this.driverEventSink?.(ev)
     if (acc) recordEvent(acc.events, ev)
     switch (ev.type) {
       case 'session': {
@@ -283,12 +293,14 @@ export class AcpBackend {
           this.driver.answerPermission(d.id, once.optionId)
           const asked = acc?.events.findLast((e) => e.type === 'permission' && e.id === d.id)
           if (asked) asked.decision = 'auto_allow'
+          this.driverEventSink?.({ type: 'permission_decision', sessionId: sid, data: { id: d.id, decision: 'auto_allow' } })
           return
         }
         if (decision === 'deny') {
           const reject = (d.options || []).find((o) => o.kind === 'reject_once') || (d.options || []).find((o) => o.kind === 'reject_always')
           this.log.info?.(`权限请求按档案策略拒绝（${kind}）：${d.title || d.id}`)
           this.driver.answerPermission(d.id, reject ? reject.optionId : null)
+          this.driverEventSink?.({ type: 'permission_decision', sessionId: sid, data: { id: d.id, decision: reject ? reject.kind : 'cancelled' } })
           return
         }
         this.permOptions.set(d.id, d.options || [])

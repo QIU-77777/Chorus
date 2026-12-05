@@ -154,6 +154,8 @@ GET /api/members/:id/runs/:runId/trace
 
 ### 6.2 会话轨迹
 
+每页选取最近的轨迹，页内按 `startedAt` 正序返回。`before` 使用上一页的 `nextCursor`。
+
 ```http
 GET /api/members/:id/sessions/:key/trace?limit=20&before=...
 ```
@@ -175,11 +177,12 @@ GET /api/members/:id/sessions/:key/trace?limit=20&before=...
 {
   "memberId": "lil-k",
   "runId": "r_1",
+  "sessionKey": "chat:oc_1",
   "at": "2026-12-05T10:00:00.000Z"
 }
 ```
 
-前端收到后按 500–800ms 防抖刷新。不得为每个文本增量广播事件。
+前端收到后按 500–800ms 防抖刷新，并按 `sessionKey` 跳过无关会话。不得为每个文本增量广播事件。
 
 ## 7. 管理页视图
 

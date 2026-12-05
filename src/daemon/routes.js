@@ -65,6 +65,7 @@ export const ROUTES = Object.freeze(
     ['POST', '/api/agents/:registryId/login', 'T1'],
     ['GET', '/api/members/:id/sessions', 'T1'],
     ['GET', '/api/members/:id/sessions/:key/messages', 'T1'],
+    ['GET', '/api/members/:id/sessions/:key/trace', 'T1'],
     // —— admin 本地对话 ——
     ['POST', '/api/members/:id/admin/messages', 'T1'],
     ['GET', '/api/members/:id/admin/messages', 'T1'],
@@ -72,6 +73,7 @@ export const ROUTES = Object.freeze(
     // —— 运行记录与用量 ——
     ['GET', '/api/members/:id/runs', 'T1'],
     ['GET', '/api/members/:id/runs/:runId', 'T1'],
+    ['GET', '/api/members/:id/runs/:runId/trace', 'T1'],
     ['POST', '/api/members/:id/runs/:runId/cancel', 'T1'],
     ['GET', '/api/members/:id/usage', 'T1'],
     // —— GitHub 身份与环境变量 ——
