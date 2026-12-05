@@ -35,30 +35,20 @@ test('createPlatform 在不支持的系统上抛错', () => {
   assert.throws(() => createPlatform({ platform: 'linux' }), (e) => e.code === 'unsupported_platform')
 })
 
-test('CHORUS_HOME 优先，并回退读取 OCB_HOME', () => {
-  assert.equal(createPlatform({ platform: 'darwin', env: { CHORUS_HOME: '/new', OCB_HOME: '/old' }, homeDir: '/Users/u' }).chorusHome(), '/new')
-  assert.equal(createPlatform({ platform: 'darwin', env: { OCB_HOME: '/old' }, homeDir: '/Users/u' }).chorusHome(), '/old')
-  assert.equal(createPlatform({ platform: 'win32', env: { CHORUS_HOME: 'D:\\data', OCB_HOME: 'C:\\old' }, homeDir: 'C:\\Users\\u' }).chorusHome(), 'D:\\data')
-  assert.equal(createPlatform({ platform: 'win32', env: { OCB_HOME: 'C:\\old' }, homeDir: 'C:\\Users\\u' }).chorusHome(), 'C:\\old')
+test('CHORUS_HOME 覆盖平台默认数据目录', () => {
+  assert.equal(createPlatform({ platform: 'darwin', env: { CHORUS_HOME: '/chorus' }, homeDir: '/Users/u' }).chorusHome(), '/chorus')
+  assert.equal(createPlatform({ platform: 'win32', env: { CHORUS_HOME: 'D:\\data' }, homeDir: 'C:\\Users\\u' }).chorusHome(), 'D:\\data')
 })
 
-test('新安装使用 Chorus 数据目录，旧数据目录存在时继续使用', () => {
+test('平台默认只使用 Chorus 数据目录', () => {
   const t = tempHome()
   try {
     const mac = createPlatform({ platform: 'darwin', env: {}, homeDir: t.dir })
-    assert.equal(mac.chorusHome(), join(t.dir, '.chorus'))
-    mkdirSync(join(t.dir, '.ocb'))
-    assert.equal(mac.chorusHome(), join(t.dir, '.ocb'))
-    mkdirSync(join(t.dir, '.chorus'))
     assert.equal(mac.chorusHome(), join(t.dir, '.chorus'))
 
     const appData = join(t.dir, 'AppData', 'Roaming')
     mkdirSync(appData, { recursive: true })
     const win = createPlatform({ platform: 'win32', env: { APPDATA: appData }, homeDir: t.dir })
-    assert.equal(win.chorusHome(), join(appData, 'chorus'))
-    mkdirSync(join(appData, 'ocb'))
-    assert.equal(win.chorusHome(), join(appData, 'ocb'))
-    mkdirSync(join(appData, 'chorus'))
     assert.equal(win.chorusHome(), join(appData, 'chorus'))
   } finally { t.cleanup() }
 })
@@ -141,28 +131,22 @@ test('macOS Keychain：密钥值不出现在命令行参数里（走 stdin）', 
   await assert.rejects(() => failing.secrets.set('secret://alice/k', 'v'), /写入 Keychain 失败/)
 })
 
-test('macOS Keychain：读取新 service，未找到时回退旧 service；写入和删除使用新 service', async () => {
+test('macOS Keychain：读取、写入和删除只使用 Chorus service', async () => {
   const calls = []
-  const value = Buffer.from('legacy-secret').toString('base64')
   const exec = async (file, args, o) => {
     calls.push({ file, args, input: o?.input })
-    if (args[0] === 'find-generic-password') {
-      return args[2] === 'chorus'
-        ? { code: 44, stdout: '', stderr: 'not found' }
-        : { code: 0, stdout: value, stderr: '' }
-    }
+    if (args[0] === 'find-generic-password') return { code: 44, stdout: '', stderr: 'not found' }
     if (args[0] === 'delete-generic-password') return { code: 0, stdout: '', stderr: '' }
     return { code: 0, stdout: '', stderr: '' }
   }
   const p = createPlatform({ platform: 'darwin', exec })
-  assert.equal(await p.secrets.get('secret://alice/k'), 'legacy-secret')
-  assert.deepEqual(calls.map((c) => c.args[2]), ['chorus', 'ocb'])
+  assert.equal(await p.secrets.get('secret://alice/k'), null)
+  assert.deepEqual(calls.map((c) => c.args[2]), ['chorus'])
   await p.secrets.set('secret://alice/k', 'new-secret')
   assert.match(calls.at(-1).input, /-s "chorus"/)
   assert.equal(await p.secrets.delete('secret://alice/k'), true)
-  assert.deepEqual(calls.slice(-2).map((c) => c.args[2]), ['chorus', 'ocb'])
-  assert.deepEqual(calls.at(-2).args, ['delete-generic-password', '-s', 'chorus', '-a', 'alice/k'])
-  assert.deepEqual(calls.at(-1).args, ['delete-generic-password', '-s', 'ocb', '-a', 'alice/k'])
+  assert.deepEqual(calls.at(-1).args, ['delete-generic-password', '-s', 'chorus', '-a', 'alice/k'])
+  assert.deepEqual(calls.filter((c) => c.args[0] !== '-i').map((c) => c.args[2]), ['chorus', 'chorus'])
 })
 
 test('macOS 自启：plist 与 launchctl 命令（dry-run，不真实注册）', async () => {

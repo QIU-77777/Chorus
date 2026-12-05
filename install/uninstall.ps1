@@ -18,13 +18,11 @@ $ChorusNpmName = '@qiu77777/chorus'
 $ChorusAppDataDirName = 'chorus'
 $ChorusTaskName = 'Chorus Daemon'
 
-$DryRun = ($env:CHORUS_INSTALL_DRY_RUN -eq '1' -or $env:OCB_INSTALL_DRY_RUN -eq '1')
+$DryRun = ($env:CHORUS_INSTALL_DRY_RUN -eq '1')
 $DataChoice = ''   # keep | remove | 空（询问）
 $AssumeYes = $false
 $AppData = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $HOME 'AppData\Roaming' }
-$CurrentHome = Join-Path $AppData $ChorusAppDataDirName
-$LegacyHome = Join-Path $AppData 'ocb'
-$HomeDir = if ($env:CHORUS_HOME) { $env:CHORUS_HOME } elseif ($env:OCB_HOME) { $env:OCB_HOME } elseif ((-not (Test-Path $CurrentHome)) -and (Test-Path $LegacyHome)) { $LegacyHome } else { $CurrentHome }
+$HomeDir = if ($env:CHORUS_HOME) { $env:CHORUS_HOME } else { Join-Path $AppData $ChorusAppDataDirName }
 
 foreach ($a in $args) {
     switch (([string]$a).ToLowerInvariant().TrimStart('-')) {

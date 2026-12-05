@@ -88,30 +88,13 @@ export function inboxTotal(counts = store.inbox.counts) {
   return (counts.approval || 0) + (counts.attention || 0) + (counts.uncertain || 0) + (counts.chain || 0)
 }
 
-const LEGACY_FAV_KEY = 'ocb.favDirs'
 const MAX_FAVS = 12
 
-/**
- * 载入常用目录。旧版本把它存在浏览器 localStorage 里：设置里还没有常用目录而本地有时，
- * 一次性迁移进设置并删除本地副本，之后只认设置。
- */
+/** 载入设置中的常用目录。 */
 export async function loadFavorites() {
   try {
     const { favoriteDirs = [] } = await api.settings()
-    let list = favoriteDirs
-    let legacy = []
-    try {
-      const v = JSON.parse(localStorage.getItem(LEGACY_FAV_KEY) || '[]')
-      legacy = Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x.startsWith('/')) : []
-    } catch {}
-    if (legacy.length) {
-      if (!list.length) {
-        list = [...new Set(legacy)].slice(0, MAX_FAVS)
-        await api.patchSettings({ favoriteDirs: list })
-      }
-      localStorage.removeItem(LEGACY_FAV_KEY)
-    }
-    store.favoriteDirs = list
+    store.favoriteDirs = favoriteDirs
   } catch {
     // 读取失败时保留当前列表，目录选择仍可使用
   }

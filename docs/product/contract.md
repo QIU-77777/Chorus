@@ -26,7 +26,7 @@
 
 ## 2. 目录布局
 
-`CHORUS_HOME`：环境变量 `CHORUS_HOME` 优先，并回退读取旧 `OCB_HOME`；否则 macOS `~/.chorus`，Windows `%APPDATA%\chorus`。新目录不存在且旧数据目录（`~/.ocb` 或 `%APPDATA%\ocb`）存在时，继续使用旧数据目录。目录权限 700，文件权限 600（Windows 不做权限位）。所有写 JSON 的地方使用 `atomicWriteJson`（先写临时文件再改名）。
+`CHORUS_HOME`：环境变量 `CHORUS_HOME` 优先；否则 macOS `~/.chorus`，Windows `%APPDATA%\chorus`。目录权限 700，文件权限 600（Windows 不做权限位）。所有写 JSON 的地方使用 `atomicWriteJson`（先写临时文件再改名）。
 
 ```
 <CHORUS_HOME>/
@@ -73,7 +73,7 @@
 
 - `scope`：智体 id、环境作用域 `env-<环境 id>`，或内部作用域 `_flow-<flowId>`（向导暂存，见 §5.4）。正则 `^(?:[a-z0-9][a-z0-9-]{0,31}|_[a-z0-9-]{1,48})$`。
 - `key`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。约定的 key：`feishu.appSecret`、`github.privateKey`、`github.clientSecret`、`github.webhookSecret`、`github.pat`、`env.<KEY>`。
-- macOS：Keychain，主 service 名 `chorus`（`BRAND.keychainService`），读取时回退旧 service `ocb`，写入新 service；account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
+- macOS：Keychain，service 名 `chorus`（`BRAND.keychainService`），account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
 - Windows：DPAPI 密文文件，位置见 §2。
 - 智体只能引用自己的作用域、`_flow-` 暂存作用域，以及自己所引用环境的作用域 `env-<environmentId>`；环境变量只能引用本环境的作用域或 `_flow-` 暂存。校验在 `normalizeMember`（§3.2）与 `normalizeEnvironment`（§3.3）。共享环境等于共享密钥，这条是隔离边界。
 
@@ -124,7 +124,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 
 规则：
 
-- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ CHORUS_ OCB_`）。环境的共享变量用同一套规则。
+- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ CHORUS_`）。环境的共享变量用同一套规则。
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **运行状态不写进 member.json**，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
 - 运行时视图：`ctx.members.runtime(id)` 把当前档案的 `agent` 字段与环境的**主目录**合到成员上（`agent.cwd` = 环境主目录），交给驱动层与身份层。引用的环境不存在时抛 `env_not_found`。
@@ -343,7 +343,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 
 ### 5.3 T0 端点详情
 
-**`GET /healthz`** → `{ok:true, name:'@qiu77777/chorus', version}`。CLI 健康检查同时接受旧名称 `ocb`，用于识别升级前仍在运行的守护进程。
+**`GET /healthz`** → `{ok:true, name:'@qiu77777/chorus', version}`。
 
 **`GET /api/session`** → `{authenticated:true, expiresAt}`。
 
@@ -792,7 +792,7 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 
 | 智体 | darwin | win32 |
 |---|---|---|
-| `chorusHome()` | `CHORUS_HOME` > `OCB_HOME` > `~/.chorus`；旧 `~/.ocb` 存在时回退 | `CHORUS_HOME` > `OCB_HOME` > `%APPDATA%\chorus`；旧 `%APPDATA%\ocb` 存在时回退 |
+| `chorusHome()` | `CHORUS_HOME` 或 `~/.chorus` | `CHORUS_HOME` 或 `%APPDATA%\chorus` |
 | `secrets.set/get/has/delete(ref)` | `security -i`（值经 stdin、base64）/ `find-generic-password -w` / `delete-generic-password`；not found → `get` 返回 null | PowerShell DPAPI：`ConvertFrom-SecureString` 加密，密文文件落 §2 位置 |
 | `process.spawnDetached(cmd, args, {cwd, env, logFile})` → `{pid}` | 新进程组，输出追加到 logFile | `detached`，隐藏窗口 |
 | `process.isAlive(pid)` / `terminate(pid, {graceMs})` | SIGTERM 进程组 → 超时 SIGKILL | `taskkill /T`，超时 `/F` |

@@ -25,7 +25,7 @@ test('--version 与 --help', () => {
   assert.equal(run(['bogus']).status, 2)
 })
 
-test('CLI 健康检查接受 Chorus 与旧 OCB 守护进程', async () => {
+test('CLI 健康检查只接受 Chorus 守护进程', async () => {
   const t = tempHome()
   const home = join(t.dir, 'home')
   mkdirSync(home, { recursive: true })
@@ -40,8 +40,6 @@ test('CLI 健康检查接受 Chorus 与旧 OCB 守护进程', async () => {
     writeFileSync(layout.daemonJson, JSON.stringify({ pid: process.pid, port: server.address().port, version: '0.1.2', startedAt: new Date().toISOString() }))
     const platform = { chorusHome: () => home, process: { isAlive: () => true } }
     const out = []
-    assert.equal(await main(['status'], { platform, out: (line) => out.push(line) }), 0)
-    name = 'ocb'
     assert.equal(await main(['status'], { platform, out: (line) => out.push(line) }), 0)
     name = 'other'
     assert.equal(await main(['status'], { platform, out: (line) => out.push(line) }), 3)

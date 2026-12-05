@@ -27,21 +27,13 @@ NODE_LTS_LINE="v22.x"
 PROFILE_BEGIN="# >>> chorus >>>"
 PROFILE_END="# <<< chorus <<<"
 
-DRY_RUN="${CHORUS_INSTALL_DRY_RUN:-${OCB_INSTALL_DRY_RUN:-0}}"
+DRY_RUN="${CHORUS_INSTALL_DRY_RUN:-0}"
 OPEN_BROWSER=1
 AUTOSTART=1
-PACKAGE="${CHORUS_PACKAGE:-${OCB_PACKAGE:-$CHORUS_RELEASE_URL}}"
-NODE_MIRROR="${CHORUS_NODE_MIRROR:-${OCB_NODE_MIRROR:-https://nodejs.org/dist}}"
-UNAME="${CHORUS_INSTALL_UNAME:-${OCB_INSTALL_UNAME:-$(uname -s)}}"
-if [ -n "${CHORUS_HOME:-}" ]; then
-  HOME_DIR="$CHORUS_HOME"
-elif [ -n "${OCB_HOME:-}" ]; then
-  HOME_DIR="$OCB_HOME"
-elif [ ! -d "$HOME/$CHORUS_HOME_DIR_NAME" ] && [ -d "$HOME/.ocb" ]; then
-  HOME_DIR="$HOME/.ocb"
-else
-  HOME_DIR="$HOME/$CHORUS_HOME_DIR_NAME"
-fi
+PACKAGE="${CHORUS_PACKAGE:-$CHORUS_RELEASE_URL}"
+NODE_MIRROR="${CHORUS_NODE_MIRROR:-https://nodejs.org/dist}"
+UNAME="${CHORUS_INSTALL_UNAME:-$(uname -s)}"
+HOME_DIR="${CHORUS_HOME:-$HOME/$CHORUS_HOME_DIR_NAME}"
 RUNTIME_DIR="$HOME_DIR/runtime"
 ORIGINAL_PATH="$PATH"
 TMP_DIR=""
@@ -199,7 +191,7 @@ install_node_download() {
   fi
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/chorus-install.XXXXXX")"
   curl -fsSL "$base/SHASUMS256.txt" -o "$TMP_DIR/SHASUMS256.txt" ||
-    die "无法下载 Node 校验文件（$base/SHASUMS256.txt）。请检查网络，或设置 CHORUS_NODE_MIRROR（兼容旧 OCB_NODE_MIRROR）使用镜像，也可以先自行安装 Node $NODE_MIN_MAJOR 或更新版本后重新运行。"
+    die "无法下载 Node 校验文件（$base/SHASUMS256.txt）。请检查网络，或设置 CHORUS_NODE_MIRROR 使用镜像，也可以先自行安装 Node $NODE_MIN_MAJOR 或更新版本后重新运行。"
   entry="$(grep " node-v[0-9.]*-darwin-$narch.tar.gz\$" "$TMP_DIR/SHASUMS256.txt" | head -n 1)"
   [ -n "$entry" ] || die "校验文件里没有 darwin-$narch 的 Node 安装包。"
   want="${entry%% *}"
@@ -286,7 +278,7 @@ ensure_path() {
     dirs="${dirs:+$dirs:}$NODE_BIN_DIR"
   fi
   [ -n "$dirs" ] || return 0
-  if [ "${CHORUS_NO_MODIFY_PATH:-${OCB_NO_MODIFY_PATH:-0}}" = 1 ]; then
+  if [ "${CHORUS_NO_MODIFY_PATH:-0}" = 1 ]; then
     warn "$CHORUS_COMMAND 所在目录不在 PATH 中。请自行把 $dirs 加入 PATH。"
     return 0
   fi

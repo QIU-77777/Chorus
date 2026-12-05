@@ -24,7 +24,7 @@
  * @typedef {object} Platform
  * @property {'darwin'|'win32'} id
  * @property {string} homeDir  用户主目录
- * @property {() => string} chorusHome  数据目录：CHORUS_HOME > OCB_HOME > 平台默认
+ * @property {() => string} chorusHome  数据目录：CHORUS_HOME > 平台默认
  * @property {() => string[]} userBinDirs  扫描本地 agent 时附加的常见安装目录
  * @property {{
  *   set(ref:string, value:string): Promise<void>,

@@ -65,7 +65,7 @@ export function createAgentModule(ctx, inject = {}) {
 
     /**
      * 守护进程启动后：后台刷新注册表并扫描本机智能体（决策 5），不阻塞启动。
-     * 环境变量 CHORUS_AGENT_AUTOSCAN=0 关闭启动时的自动扫描（兼容旧 OCB_AGENT_AUTOSCAN）。
+     * 环境变量 CHORUS_AGENT_AUTOSCAN=0 关闭启动时的自动扫描。
      */
     async start() {
       if (!traceSweep) traceSweep = setInterval(() => traces.sweep(), 60 * 60_000)
