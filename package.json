@@ -36,6 +36,7 @@
     "src",
     "admin/public",
     "install",
+    "desktop",
     "prompts.json",
     "!**/*.test.*",
     "!src/**/*.md",
@@ -76,13 +77,20 @@
     "smoke:install": "node scripts/smoke-install.mjs",
     "test:e2e": "node --test test/product/e2e-integration.test.mjs",
     "icons:vendor": "node scripts/vendor-icons.mjs",
-    "ui:vendor": "node scripts/vendor-ui.mjs"
+    "ui:vendor": "node scripts/vendor-ui.mjs",
+    "desktop:dev": "electron desktop/main.js",
+    "desktop:build": "electron-builder --dir",
+    "desktop:dist": "electron-builder",
+    "test:desktop": "node --test \"test/desktop/*.test.mjs\""
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",
-    "@larksuiteoapi/node-sdk": "^1.76.0"
+    "@larksuiteoapi/node-sdk": "^1.76.0",
+    "electron-updater": "^6.8.11"
   },
   "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "htm": "^3.1.1",
     "playwright-core": "^1.64.0",
     "preact": "^10.29.8"
