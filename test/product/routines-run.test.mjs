@@ -7,12 +7,12 @@ import { RoutineManager, normalizeRoutine } from '../../src/routines.js'
 import { createRunStore } from '../../src/runs.js'
 
 const member = { id: 'alice', feishu: { ownerOpenId: 'ou_owner', access: { mode: 'owner' } } }
-function setup({ concurrency = 2, now = () => Date.parse('2026-12-05T00:00:00Z') } = {}) {
+function setup({ concurrency = 2, maxGlobalPerMinute = 10, now = () => Date.parse('2026-12-05T00:00:00Z') } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'routine-run-'))
   const runs = createRunStore({ dir: join(dir, 'runs'), memberId: 'alice', now })
   const calls = []
   const live = { bridge: { routineRun: async (routine, trigger) => { calls.push(routine.id); return 'delivered' } } }
-  const manager = new RoutineManager({ layout: { memberRoutinesJson: () => join(dir, 'routines.json') }, secrets: {}, getMember: () => member, members: () => [member], liveOf: () => live, runsOf: () => runs, now, concurrency })
+  const manager = new RoutineManager({ layout: { memberRoutinesJson: () => join(dir, 'routines.json') }, secrets: {}, getMember: () => member, members: () => [member], liveOf: () => live, runsOf: () => runs, now, concurrency, maxGlobalPerMinute })
   return { dir, runs, calls, manager, live }
 }
 const raw = (id, extra = {}) => ({ id, name: id, enabled: true, schedule: { cron: '0 21 * * *', tz: 'Asia/Shanghai' }, instruction: '检查', delivery: { kind: 'dm', delegate: 'ou_owner' }, ...extra })
@@ -38,6 +38,19 @@ test('立即运行记录 manual，串行跳过与失败三次暂停、恢复清�
   } finally { rmSync(ctx.dir, { recursive: true, force: true }) }
 })
 
+test('管理器识别结构化启动失败并释放槽位、增加失败计数', async () => {
+  const ctx = setup()
+  try {
+    await ctx.manager.save('alice', raw('start-failure'))
+    ctx.live.bridge.routineRun = async () => ({ routineOutcome: 'failed', outcomeDetail: '会话创建失败' })
+    await ctx.manager.trigger('alice', 'start-failure')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(ctx.manager.activeRoutines.size, 0)
+    assert.equal(ctx.manager.running.get('alice') || 0, 0)
+    assert.equal(ctx.manager.get('alice', 'start-failure').failures, 1)
+  } finally { rmSync(ctx.dir, { recursive: true, force: true }) }
+})
+
 test('并发上限排队，超时跳过；频率超限记 skipped', async () => {
   let now = Date.parse('2026-12-05T00:00:00Z')
   const ctx = setup({ concurrency: 1, now: () => now })
@@ -60,6 +73,31 @@ test('并发上限排队，超时跳过；频率超限记 skipped', async () => 
   } finally { rmSync(ctx.dir, { recursive: true, force: true }) }
 })
 
+test('出队重新检查全局频率上限，20 个排队任务最多启动 10 个', async () => {
+  const ctx = setup({ concurrency: 2, maxGlobalPerMinute: 10 })
+  try {
+    for (let i = 0; i < 20; i++) await ctx.manager.save('alice', raw(`task-${i}`))
+    const releases = []
+    ctx.live.bridge.routineRun = async (routine) => {
+      ctx.calls.push(routine.id)
+      const index = ctx.calls.length - 1
+      if (index < 2) await new Promise((resolve) => releases.push(resolve))
+      return 'delivered'
+    }
+    await ctx.manager.trigger('alice', 'task-0')
+    await ctx.manager.trigger('alice', 'task-1')
+    for (let i = 2; i < 20; i++) await ctx.manager.trigger('alice', `task-${i}`)
+    assert.equal(ctx.manager.queues.get('alice').length, 18)
+    for (const release of releases) release()
+    for (let i = 0; i < 100 && ((ctx.manager.queues.get('alice') || []).length || (ctx.manager.running.get('alice') || 0)); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(ctx.calls.length, 10)
+    assert.equal(ctx.manager.queues.get('alice').length, 0)
+    assert.equal(ctx.runs.list({ outcome: 'skipped' }).runs.length, 10)
+  } finally { rmSync(ctx.dir, { recursive: true, force: true }) }
+})
+
 test('批准超时按失败处理并通知代办人私聊', async () => {
   const { Bridge } = await import('../../src/handler.js')
   const sent = []
@@ -77,6 +115,64 @@ test('批准超时按失败处理并通知代办人私聊', async () => {
   assert.equal(sent[0].id, 'ou_owner')
   assert.match(sent[1].card.text, /等待批准超时/)
   bridge.stop()
+})
+
+test('例行任务会话创建失败仍写失败记录、交付说明并清理运行态', async () => {
+  const { Bridge } = await import('../../src/handler.js')
+  const dir = mkdtempSync(join(tmpdir(), 'routine-create-failure-'))
+  const sent = []
+  const traces = []
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendDirectText: async (id, text) => { sent.push({ id, text }); return 'om_failed' }, splitText: (t) => [t] }
+  const store = {
+    data: { chats: {}, deliveries: {}, queue: {}, inflight: {} },
+    get: () => null, set() {}, saveDelivery(record) { this.data.deliveries[record.taskId] = record }, clearDelivery(id) { delete this.data.deliveries[id] },
+    flush() {}, setInflight() {}, clearInflight() {}, inflightList() { return Object.entries(this.data.inflight).map(([sessionId, value]) => ({ sessionId, ...value })) },
+    promptMarks: () => ({}), setPromptMarks() {}, nextSessionSeq: () => 1,
+  }
+  const oc = { createSession: async () => { throw new Error('create failed') }, routineApprovals: new Map() }
+  const runLog = createRunStore({ dir: join(dir, 'runs'), memberId: 'alice' })
+  const traceStore = { start: (input) => { traces.push(input); return { recordDriverEvent() {}, finish() {} } } }
+  const bridge = new Bridge({ oc, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: {}, getPrompts: () => null, getPersona: () => ({}) }, transport, runs: runLog, traces: traceStore })
+  try {
+    const routine = normalizeRoutine(raw('create-failure', { instruction: '检查 {{input}}', delivery: { kind: 'dm', delegate: 'ou_owner' } }), member)
+    await bridge.routineRun(routine, { type: 'trigger', input: '昨天' })
+    const run = runLog.last()
+    assert.equal(run.outcome, 'failed')
+    assert.equal(run.outcomeDetail, '会话创建失败')
+    assert.equal(run.routineId, routine.id)
+    assert.equal(run.trigger.type, 'trigger')
+    assert.equal(sent.length, 1)
+    assert.match(sent[0].text, /create failed/)
+    assert.match(traces[0].userMessage.text, /昨天/)
+    assert.deepEqual(store.inflightList(), [])
+    assert.deepEqual(store.data.deliveries, {})
+  } finally {
+    bridge.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('例行任务达到 Bot 并行上限时写失败记录并返回明确失败结果', async () => {
+  const { Bridge } = await import('../../src/handler.js')
+  const dir = mkdtempSync(join(tmpdir(), 'routine-parallel-failure-'))
+  const sent = []
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async (id, text) => { sent.push({ id, text }); return 'om_busy' }, splitText: (t) => [t] }
+  const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null }
+  const oc = { routineApprovals: new Map() }
+  const runLog = createRunStore({ dir: join(dir, 'runs'), memberId: 'alice' })
+  const bridge = new Bridge({ oc, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: { maxParallel: 1 } }, transport, runs: runLog })
+  bridge.runningCount = () => 1
+  try {
+    const routine = normalizeRoutine(raw('parallel-failure', { delivery: { kind: 'chat', chatId: 'oc_test' } }), member)
+    const result = await bridge.routineRun(routine, { type: 'schedule' })
+    assert.deepEqual(result, { routineOutcome: 'failed', outcomeDetail: 'Bot 并行任务已达上限' })
+    assert.equal(runLog.last().outcome, 'failed')
+    assert.equal(runLog.last().routineId, routine.id)
+    assert.equal(sent.length, 1)
+  } finally {
+    bridge.stop()
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('单次 token 上限由 usage 累加中止', async () => {

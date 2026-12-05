@@ -2,7 +2,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { dirname } from 'node:path'
-import { Cron, CronDate } from 'croner'
+import { Cron } from 'croner'
 import { ApiError } from './daemon/api-error.js'
 
 export const ROUTINE_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/
@@ -30,30 +30,8 @@ export function validateCron(cron, tz) {
   return true
 }
 
-function zonedParts(date, tz) {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(date)
-  const get = (type) => Number(parts.find((p) => p.type === type)?.value)
-  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') }
-}
-function wallToInstant(date, tz) {
-  const wall = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours(), date.getUTCMinutes(), date.getUTCSeconds())
-  let guess = wall
-  for (let i = 0; i < 4; i++) {
-    const p = zonedParts(new Date(guess), tz)
-    const represented = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
-    const delta = wall - represented
-    guess += delta
-    if (!delta) break
-  }
-  return new Date(guess)
-}
 function cronNext(cron, tz, after) {
-  const job = new Cron(cron, { timezone: tz })
-  // croner 11 的 nextRun() 在某些 ICU 环境返回错误瞬时值；使用同一解析器
-  // 的 CronDate 字段计算，再按 IANA 时区还原，避免宿主时区影响结果。
-  const cursor = new Date(after.getTime() + 1000)
-  const wall = job._next(undefined, cursor)
-  return wall ? wallToInstant(new Date(Date.UTC(wall.year, wall.month, wall.day, wall.hour, wall.minute, wall.second)), tz) : null
+  return new Cron(cron, { timezone: tz }).nextRun(after)
 }
 
 export function nextRun(routine, after = new Date()) {
@@ -176,8 +154,9 @@ export function sameToken(a, b) {
 export function makeTriggerToken() { return randomBytes(24).toString('base64url') }
 
 export class RoutineScheduler {
-  constructor({ store, run, skipped, now = () => Date.now(), pauseMs = 30_000 }) {
+  constructor({ store = null, entries = null, run, skipped, now = () => Date.now(), pauseMs = 30_000 }) {
     this.store = store
+    this.entries = entries
     this.run = run
     this.skipped = skipped
     this.now = now
@@ -196,7 +175,8 @@ export class RoutineScheduler {
     this.ticking = true
     try {
       const at = this.now()
-      for (const routine of this.store.list()) {
+      const entries = this.entries ? this.entries() : this.store.list().map((routine) => ({ routine, store: this.store, memberId: null }))
+      for (const { routine, store, memberId } of entries) {
         if (!routine.enabled || routine.pausedBy || !routine.nextRunAt) continue
         const due = Date.parse(routine.nextRunAt)
         if (!Number.isFinite(due) || due > at) continue
@@ -210,10 +190,10 @@ export class RoutineScheduler {
         }
         const selected = routine.schedule.catchUp === 'once' ? occurrences.slice(-1) : occurrences
         for (const occurrence of selected) {
-          if (routine.schedule.catchUp === 'skip') this.skipped(routine, '错过时间点', occurrence)
-          else await this.run(routine, { type: 'schedule', at: occurrence })
+          if (routine.schedule.catchUp === 'skip') this.skipped(routine, '错过时间点', occurrence, memberId)
+          else await this.run(routine, { type: 'schedule', at: occurrence }, memberId)
         }
-        this.store.patch(routine.id, { nextRunAt: nextRun(routine, new Date(at)) })
+        store.patch(routine.id, { nextRunAt: nextRun(routine, new Date(at)) })
       }
     } finally { this.ticking = false }
   }
@@ -237,7 +217,7 @@ export class RoutineManager {
     this.activeRoutines = new Set()
     this.queues = new Map()
     this.globalStarts = []
-    this.schedulers = new Map()
+    this.scheduler = null
     this.routineStarts = new Map()
   }
   storeOf(id) {
@@ -265,7 +245,6 @@ export class RoutineManager {
     if (prior) store.patch(prior.id, routine)
     else store.create(routine)
     await this.refreshSchedule(id, routine.id)
-    this.ensureScheduler(id)
     return this.get(id, routine.id)
   }
   async remove(id, routineId) {
@@ -356,12 +335,19 @@ export class RoutineManager {
   }
   async execute(id, routine, trigger) {
     const live = this.liveOf(id)
-    if (!live?.bridge) return
+    if (!live?.bridge) {
+      await this.finished(id, routine, 'failed', 'Bot 未运行')
+      return
+    }
     this.running.set(id, (this.running.get(id) || 0) + 1)
     this.activeRoutines.add(`${id}:${routine.id}`)
     this.noteStart(id, routine.id)
     try {
       const started = await live.bridge.routineRun?.(routine, trigger)
+      if (started?.routineOutcome === 'failed') {
+        await this.finished(id, routine, 'failed', started.outcomeDetail || '例行运行启动失败')
+        return
+      }
       const outcome = typeof started === 'string' ? started : await new Promise((resolve) => {
         const check = () => {
           const active = [...(live.bridge.runs?.values() || [])].find((r) => r.routineId === routine.id)
@@ -407,6 +393,8 @@ export class RoutineManager {
     while (queue.length && (this.running.get(id) || 0) < this.concurrency) {
       const item = queue.shift()
       if (this.now() - item.queuedAt > 10 * 60_000) { this.skip(id, item.routine, '排队超过 10 分钟', item.at); continue }
+      const reason = this.limitReason(id, item.routine.id)
+      if (reason) { this.skip(id, item.routine, reason, item.at); continue }
       void this.execute(id, item.routine, item)
     }
     this.queues.set(id, queue)
@@ -416,15 +404,16 @@ export class RoutineManager {
     if (!routine) return
     this.storeOf(id).patch(routineId, { nextRunAt: routine.enabled && !routine.pausedBy ? nextRun(routine) : null })
   }
-  ensureScheduler(id) {
-    if (this.schedulers.has(id)) return
-    const scheduler = new RoutineScheduler({ store: this.storeOf(id), now: this.now, run: (r, trigger) => this.trigger(id, r.id, { ...trigger, type: 'schedule' }).catch((e) => { if (e.code === 'routine_rate_limited') this.skip(id, r, '触发频率超限') }), skipped: (r, reason, at) => this.skip(id, r, reason, at) })
-    scheduler.start()
-    this.schedulers.set(id, scheduler)
-  }
   async start() {
-    for (const member of this.members()) this.ensureScheduler(member.id)
+    if (this.scheduler) return
+    this.scheduler = new RoutineScheduler({
+      entries: () => this.members().flatMap((member) => this.storeOf(member.id).list().map((routine) => ({ routine, store: this.storeOf(member.id), memberId: member.id }))),
+      now: this.now,
+      run: (routine, trigger, memberId) => this.trigger(memberId, routine.id, { ...trigger, type: 'schedule' }).catch((err) => { if (err.code === 'routine_rate_limited') this.skip(memberId, routine, '触发频率超限') }),
+      skipped: (routine, reason, at, memberId) => this.skip(memberId, routine, reason, at),
+    })
+    this.scheduler.start()
   }
   members() { return this.memberList?.() || [] }
-  stop() { for (const scheduler of this.schedulers.values()) scheduler.stop(); this.schedulers.clear() }
+  stop() { this.scheduler?.stop(); this.scheduler = null }
 }

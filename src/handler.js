@@ -728,6 +728,7 @@ export class Bridge {
   }
 
   async _runPrompt(msg, ctx) {
+    const routine = msg.routine || null
     // 接力上限挡在受理之前：Bot 之间互相 @ 没有次数上限，两个 Bot 礼貌互谢就能把额度烧完
     if (msg.isBot && this.chainStopped(msg, ctx)) return
 
@@ -795,14 +796,23 @@ export class Bridge {
     // 话题之间可以并行，但不能无限并行：每个会话都在真跑 bash / node，开太多会打满本机
     const cap = Number(this.cfg.behavior?.maxParallel) || 0
     if (cap > 0 && this.runningCount() >= cap) {
-      return this.t.sendText(
+      if (routine) {
+        this.runLog?.append({
+          memberId: this.memberId(), channel: this.channelOf(msg), sessionKey: ctx.key,
+          chatId: ctx.chatId, chatName: msg.chatName || null, threadRootId: ctx.replyTo || null,
+          trigger: { type: msg.routineTrigger?.type || 'manual', name: '例行任务' },
+          routineId: routine.id, routineName: routine.name, skippedReason: null,
+          outcome: 'failed', outcomeDetail: 'Bot 并行任务已达上限',
+        })
+      }
+      await this.t.sendText(
         ctx.chatId,
         `现在已经有 ${cap} 个任务在同时执行（同一个成员的并行上限），等一个结束再发。`,
         { replyTo: ctx.replyTo },
       )
+      return routine ? { routineOutcome: 'failed', outcomeDetail: 'Bot 并行任务已达上限' } : undefined
     }
 
-    const routine = msg.routine || null
     const now = new Date()
     const date = now.toLocaleDateString('en-CA')
     const time = now.toLocaleTimeString('zh-CN', { hour12: false })
@@ -855,7 +865,7 @@ export class Bridge {
         if (failedRunId) this.runLog.update(failedRunId, { channel: this.channelOf(msg) })
         if (failedRunId && this.traces) {
           try {
-            const trace = this.traces.start({ memberId: this.memberId(), runId: failedRunId, sessionKey: ctx.key, userMessage: { text: promptText || raw, senderName: this.senderLabel(msg.sender) || null }, prompt: body })
+            const trace = this.traces.start({ memberId: this.memberId(), runId: failedRunId, sessionKey: ctx.key, userMessage: { text: promptText, senderName: this.senderLabel(msg.sender) || null }, prompt: body })
             trace.recordDriverEvent({ type: 'error', sessionId: null, data: { message: err.message } })
             trace.finish({ status: 'failed', error: err.message })
           } catch (traceErr) {
@@ -865,7 +875,7 @@ export class Bridge {
         await this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
-        return
+        return routine ? { routineOutcome: 'failed', outcomeDetail: '会话创建失败' } : undefined
       }
     }
 

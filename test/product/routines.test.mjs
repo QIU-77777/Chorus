@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Cron } from 'croner'
-import { RoutineStore, normalizeRoutine, nextRun, validateCron, delegateOf, RoutineScheduler } from '../../src/routines.js'
+import { RoutineStore, RoutineManager, normalizeRoutine, nextRun, validateCron, delegateOf, RoutineScheduler } from '../../src/routines.js'
 
 const home = () => mkdtempSync(join(tmpdir(), 'chorus-routine-'))
 const member = { id: 'alice', feishu: { ownerOpenId: 'ou_owner', access: { mode: 'owner', allowFrom: [] } } }
@@ -17,12 +17,49 @@ test('cron 计算下一次时间并识别夏令时切换', () => {
   assert.equal(new Cron('0 21 * * *', { timezone: 'Asia/Shanghai' }).nextRun(after).toISOString(), '2026-03-08T13:00:00.000Z')
 })
 
+test('nextRun 与 croner 公开 API 在秋季重复小时和春季缺失小时完全一致', () => {
+  const cases = [
+    { cron: '30 1 * * *', tz: 'America/New_York', after: '2026-11-01T04:30:00.000Z' },
+    { cron: '30 1 * * *', tz: 'America/New_York', after: '2026-11-01T05:45:00.000Z' },
+    { cron: '30 2 * * *', tz: 'America/New_York', after: '2026-03-08T06:45:00.000Z' },
+    { cron: '0 9 * * *', tz: 'Asia/Shanghai', after: '2026-12-05T00:00:00.000Z' },
+  ]
+  for (const item of cases) {
+    const after = new Date(item.after)
+    const expected = new Cron(item.cron, { timezone: item.tz }).nextRun(after)?.toISOString() || null
+    assert.equal(nextRun({ schedule: { cron: item.cron, tz: item.tz } }, after), expected)
+  }
+})
+
 test('cron 最小间隔检查覆盖密集边界，时区必须合法', () => {
   assert.throws(() => validateCron('*/4 * * * *', 'Asia/Shanghai'), (e) => e.code === 'routine_too_frequent')
   assert.throws(() => validateCron('0 0 1 * *', 'Mars/Olympus'), (e) => e.code === 'routine_invalid' && e.extra?.field === 'schedule.tz')
   assert.throws(() => validateCron('0 0 * * * *', 'Asia/Shanghai'), (e) => e.code === 'routine_invalid')
   assert.doesNotThrow(() => validateCron('0 0 1 1 *', 'Asia/Shanghai'))
   assert.equal(nextRun({ schedule: { cron: '0 21 * * *', tz: 'Asia/Shanghai' } }, new Date('2026-12-31T13:00:00Z')), '2027-01-01T13:00:00.000Z')
+})
+
+test('全局调度器只创建一个 30 秒定时器，重复 start 幂等，stop 清理', async () => {
+  const originalSet = globalThis.setInterval
+  const originalClear = globalThis.clearInterval
+  let created = 0
+  let cleared = 0
+  globalThis.setInterval = (...args) => { created++; return originalSet(...args) }
+  globalThis.clearInterval = (...args) => { cleared++; return originalClear(...args) }
+  const manager = new RoutineManager({ layout: { memberRoutinesJson: () => join(home(), 'routines.json') }, secrets: {}, getMember: () => member, members: () => [member], liveOf: () => null, runsOf: () => null })
+  try {
+    await manager.start()
+    await manager.start()
+    assert.equal(created, 1)
+    assert.equal(manager.scheduler.pauseMs, 30_000)
+    manager.stop()
+    assert.equal(cleared, 1)
+    assert.equal(manager.scheduler, null)
+  } finally {
+    manager.stop()
+    globalThis.setInterval = originalSet
+    globalThis.clearInterval = originalClear
+  }
 })
 
 test('例行任务原子持久化、修改和删除', () => {
