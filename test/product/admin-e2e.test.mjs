@@ -482,16 +482,16 @@ test('模拟层：工作台右栏三块、运行详情事实头与轨迹、实�
   assert.match(facts, /交付/)
   const trace = page.getByTestId('run-trace')
   await trace.waitFor()
-  const before = await trace.locator('.trace-event').count()
+  const before = await trace.locator('.trace-event-row').count()
   await page.evaluate(() => window.__ocbMock.advanceRun('r_live', 2))
-  await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-trace"] .trace-event').length > n, before)
+  await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-trace"] .trace-event-row').length > n, before)
   assert.match(await trace.innerText(), /run_tests|修改|支付/)
   await shotForDocs(page, '21-run-detail')
   await assertClean(page)
   await page.ctx.close()
 })
 
-test('模拟层：运行轨迹显示三泳道，可展开上下文、搜索，并按防抖刷新', skip, async () => {
+test('模拟层：运行轨迹显示紧凑三泳道，可查看上下文详情、搜索，并按防抖刷新', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('1', '#/runs/r_done_1?m=atlas'))
   const trace = page.getByTestId('run-trace')
@@ -499,13 +499,16 @@ test('模拟层：运行轨迹显示三泳道，可展开上下文、搜索，�
   assert.equal(await trace.locator('.trace-lane').count(), 3, '轨迹应显示输入、模型、工具三条泳道')
   await trace.getByText(/登录页在深色模式下按钮看不清/).first().waitFor()
 
-  const context = trace.locator('.trace-event-context details')
-  await context.locator('summary').click()
-  await context.getByText(/你是小K/).waitFor()
+  const context = trace.locator('.trace-event-context')
+  await context.click()
+  const inspector = trace.getByTestId('trace-inspector')
+  await inspector.getByText(/你是小K/).waitFor()
+  await inspector.getByRole('button', { name: '关闭详情' }).click()
 
   const search = trace.getByTestId('trace-search')
+  const eventsBefore = await trace.locator('.trace-event-row').count()
   await search.fill('login.css')
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid="run-trace"] .trace-event').length < 7)
+  await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-trace"] .trace-event-row').length < n, eventsBefore)
   assert.equal(await trace.locator('.trace-lane').count(), 3, '搜索只过滤详情，时序图保留整体轮廓')
   await search.fill('')
 
