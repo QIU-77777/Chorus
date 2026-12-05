@@ -57,6 +57,7 @@
  * @property {(messageId:string, reactionId:string) => Promise<void>} clearTaskStatus  仅清除本身份保存的状态
  * @property {(messageId:string, status:'accepted'|'done'|'failed') => Promise<string|null>} findTaskStatus  请求结果不明时查找本身份的状态
  * @property {(text:string) => string[]} splitText  按本空间的消息大小限制分片，保留字符与 mention
+ * @property {(chatId:string, text:string) => Promise<string>} resolveMentions  最终答复发送前解析纯文本同伴 mention
  * @property {(o:{chatId:string, threadId?:string|null, limit?:number}) => Promise<RecentMessage[]>} fetchRecent
  * @property {() => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
  * @property {(chatId:string) => Promise<{openId:string, name:string, avatar:string|null, isBot:boolean}[]>} listChatMembers

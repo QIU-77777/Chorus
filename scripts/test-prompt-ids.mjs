@@ -86,7 +86,7 @@ function bodyOf(facts, doc = BUILTIN) {
   ok(facts.scope === '话题内', '话题内：位置描述', facts.scope)
   ok(facts.sender === '邱琪光 · ou_human', '话题内：发送者名字+id', facts.sender)
   ok(!facts.peers.includes('ou_me=Lil_P'), '话题内：同伴列表不含自己', facts.peers)
-  ok(facts.peers.includes('Lil_O=ou_peer'), '话题内：同伴 id 成对给出', facts.peers)
+  ok(facts.peers.includes('Lil_O') && !facts.peers.includes('ou_peer'), '话题内：同伴只提供 mention 名字', facts.peers)
 
   const body = bodyOf({ ...facts, text: '帮我看下' })
   for (const token of ['chat oc_chat1', 'thread omt_thread1', 'root om_root1', 'msg om_msg1', 'self ou_me']) {
@@ -148,7 +148,7 @@ function bodyOf(facts, doc = BUILTIN) {
   ok(facts.where === '私聊', '私聊：位置描述', facts.where)
   ok(facts.peers === '', '私聊：没有群可 @，同伴名单为空')
   const body = bodyOf({ ...facts, text: 'x' })
-  ok(!body.includes('**可 @ 的同伴**：'), '私聊：不出现同伴块', body)
+  ok(!body.includes('**可 @ 的 Bot**：'), '私聊：不出现同伴块', body)
   ok(!body.includes('与同伴协作'), '私聊：不出现同伴 mention 规则')
   ok(body.includes('msg om_msg3') && body.includes('self ou_me'), '私聊：msg 与 self 落到 <context>')
   ok(!/\{\{/.test(body), '私聊：没有未替换的占位符', body)
@@ -164,7 +164,7 @@ function bodyOf(facts, doc = BUILTIN) {
   // 可 @ 名单，否则模型会 @ 自己，直接起循环
   const cfgSelf = makeTransport({ names: { ou_peer: 'Lil_O', ou_me2: 'Lil_P' } })
   const facts2 = cfgSelf.buildFacts({ m: threadMsg, self: { open_id: null, name: 'Lil_P' }, userId: 'ou_human' })
-  ok(facts2.peers.includes('Lil_O=ou_peer'), '自身 id 缺失：同伴照常列出', facts2.peers)
+  ok(facts2.peers.includes('Lil_O'), '自身 id 缺失：同伴照常列出', facts2.peers)
   ok(!facts2.peers.includes('ou_me2'), '自身 id 缺失：同名自己不进可 @ 名单', facts2.peers)
 }
 
@@ -174,7 +174,7 @@ function bodyOf(facts, doc = BUILTIN) {
   const facts = t.buildFacts({ m: threadMsg, self: SELF, userId: 'ou_human', chatName: '群' })
   ok(facts.peers === '', '没有 names：同伴名单为空')
   const body = bodyOf({ ...facts, text: 'x' })
-  ok(!body.includes('**可 @ 的同伴**：'), '没有 names：不输出同伴块', body)
+  ok(!body.includes('**可 @ 的 Bot**：'), '没有 names：不输出同伴块', body)
   ok(!/\{\{/.test(body), '没有 names：没有未替换的占位符', body)
 }
 
@@ -199,7 +199,7 @@ function bodyOf(facts, doc = BUILTIN) {
   const t = makeTransport()
   const facts = t.buildFacts({ m: threadMsg, self: SELF, userId: 'ou_human', chatName: '群' })
   ok(
-    bodyOf({ ...facts, text: 'x' }, doc).includes('IDS c=oc_chat1 t=omt_thread1 r=om_root1 m=om_msg1 s=ou_me p=邱琪光=ou_human，Lil_O=ou_peer'),
+    bodyOf({ ...facts, text: 'x' }, doc).includes('IDS c=oc_chat1 t=omt_thread1 r=om_root1 m=om_msg1 s=ou_me p=邱琪光，Lil_O'),
     '自定义 ids 块：全部变量可取',
     bodyOf({ ...facts, text: 'x' }, doc),
   )

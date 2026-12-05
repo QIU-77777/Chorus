@@ -357,10 +357,12 @@ export class Bridge {
       if (run.state.status === 'running') return
       if (run.deliveryPromise) return run.deliveryPromise
       run.state.endedAt ??= run.terminalAt || Date.now()
-      this.delivery.finish(run.task, run.state)
-      // 留住交付记录：交付成功后 store 会把记录删掉，运行记录还要用它写交付结果
-      run.delivery = this.store.data?.deliveries?.[run.task.taskId] || null
-      run.deliveryPromise = this.delivery.deliver(run.task).finally(() => this._finalizeRun(sid, run))
+      run.deliveryPromise = (async () => {
+        await this.delivery.finish(run.task, run.state)
+        // 留住交付记录：交付成功后 store 会把记录删掉，运行记录还要用它写交付结果
+        run.delivery = this.store.data?.deliveries?.[run.task.taskId] || null
+        await this.delivery.deliver(run.task)
+      })().finally(() => this._finalizeRun(sid, run))
       return run.deliveryPromise
     }
     if (!run?.cardId) return
@@ -757,7 +759,7 @@ export class Bridge {
           error: err.message,
         })
         if (failedRunId) this.runLog.update(failedRunId, { channel: this.channelOf(msg) })
-        this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
+        await this.delivery.finish(task, { status: 'failed', error: { message: err.message } })
         await this.delivery.deliver(task)
         this.scheduleDrainIfIdle(ctx.key)
         return

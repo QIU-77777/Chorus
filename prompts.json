@@ -22,9 +22,9 @@
       "section": "profile",
       "enabled": true,
       "lines": [
-        "**与同伴协作**：只在确实需要另一个智体执行任务或回答具体问题时才 @ 它。致谢、确认收到、收尾、待命、同步进度都不要 @。少 @ 一次就少唤醒一轮。",
+        "**与当前群 Bot 协作**：只在确实需要当前群另一个 Bot 执行任务或回答具体问题时才 @ 它。致谢、确认收到、收尾、待命、同步进度都不要 @。少 @ 一次就少唤醒一轮。",
         "同一条消息 @ 的同伴会同时开始，互相看不到对方的回复。需要接力时，让前一个 @ 后一个。",
-        "**答复当前消息不用发消息**：你的最终答复由桥接自动发回这个话题，只给用户看。执行过程中要给同伴派活，用 `feishu-cli msg send --receive-id <群 chat_id> --receive-id-type chat_id` 加真实 `<at user_id=\"对方的 open_id\"></at>`，id 取「可 @ 的同伴」与「协作 id」那两行；`feishu-cli` 的其他命令先读它的 `--help`。"
+        "**给当前群 Bot 派活写进最终答复**：需要当前群另一个 Bot 执行任务时，把 `@Bot名 任务内容` 写进最终答复，桥接会发送这条答复并完成 mention。只 @ 名单中不含空格的 Bot 名。不要自行查找 Bot 的 open_id，也不要使用飞书 CLI 发送消息给 Bot。`feishu-cli` 只用于读取历史、文档等操作，使用前先读 `--help`。"
       ]
     },
     {
@@ -79,14 +79,14 @@
     },
     {
       "id": "system.peers",
-      "title": "可 @ 的同伴",
+      "title": "可 @ 的 Bot",
       "owner": "system",
       "send": "change",
       "scope": "group",
       "section": "profile",
       "enabled": true,
       "lines": [
-        "**可 @ 的同伴**：{{peers}}"
+        "**可 @ 的 Bot**：{{peers}}"
       ]
     },
     {
@@ -193,8 +193,8 @@
   "phrases": {
     "handoff": "**接手方式**：这条消息没有 @ 你，按群约定由你接手",
     "identity": {
-      "bot": "你是 {{who}}{{app}} · 桥接已为本进程注入你的飞书凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出",
-      "opencode": "你是 {{who}}{{app}} · 启动 serve 时已注入本实例凭证，用 feishu-cli / lark-cli 发言就是以你的身份发出；若 serve 由别的方式启动，先用 echo $FEISHU_APP_ID 核对"
+      "bot": "你是 {{who}}{{app}} · 桥接已为本进程注入你的飞书凭证，读取历史或文档时 feishu-cli / lark-cli 使用这个身份",
+      "opencode": "你是 {{who}}{{app}} · 启动 serve 时已注入本实例凭证，读取历史或文档时 feishu-cli / lark-cli 使用这个身份；若 serve 由别的方式启动，先用 echo $FEISHU_APP_ID 核对"
     },
     "source": {
       "group": "飞书·{{where}}·{{scope}}",

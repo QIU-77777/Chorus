@@ -471,6 +471,25 @@ test('M11 M13: an indivisible oversized mention preserves the answer without blo
   assert.equal(h.prompts.length, 2)
 })
 
+test('纯文本 mention：成功最终答复在分片前解析，失败系统文本不解析', async (t) => {
+  const h = await env(t)
+  const seen = []
+  h.transport.resolveMentions = async (chatId, text) => {
+    seen.push({ chatId, text })
+    return text.replace('@Lil_O', '<at user_id="ou_lil"></at>')
+  }
+  await h.query('mention', { rootId: 'root' })
+  h.emit('text', { delta: '@Lil_O 请检查' }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
+  assert.deepEqual(seen, [{ chatId: 'oc_1', text: '@Lil_O 请检查' }])
+  assert.equal(JSON.parse(replies(h)[0].body.content).text, '<at user_id="ou_lil"></at> 请检查')
+  assert.equal(replies(h)[0].path, '/open-apis/im/v1/messages/root/reply')
+
+  await h.query('failed', { rootId: 'failed-root' })
+  h.emit('text', { delta: '@Lil_O 不发送' }); h.emit('error', { message: '@Lil_O 失败' }); await h.settle()
+  assert.equal(seen.length, 1)
+  assert.match(JSON.parse(replies(h).at(-1).body.content).text, /@Lil_O 失败/)
+})
+
 test('M17: [PASS] 不区分大小写，三种写法都不发文本，只换完成表情', async (t) => {
   for (const text of ['[PASS]', '[pass]', ' [Pass] ']) {
     const h = await env(t)

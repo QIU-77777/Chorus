@@ -3,10 +3,7 @@
  *
  * 两套身份分开判：
  *  - 用户（真人）：按 access.mode 四档 + 自定义名单，身份键是 open_id；
- *  - 智体（飞书应用）：默认同群互通，另有一个总开关与一份黑名单，身份键是 app_id。
- *    同一应用在不同应用视角下的 open_id 不同，用 open_id 做名单会随应用漂移。
- *    白名单做不了：第三方 app_id 要等它在这个群发过言才解析得出来，名单永远残缺。
- *    黑名单与可获得的信息同构——见过面才挡得住，没见过面本来也拦不住。
+ *  - Bot：群内 mention 默认允许，私聊拒绝，不再应用总开关、黑名单或 app_id 门禁。
  *
  * 全部是纯判断，成员配置由调用方每次现读，改了立即生效。
  */
@@ -26,25 +23,16 @@ export const USER_POLICY = {
  * @param {string|null} p.selfOpenId
  * @param {boolean} p.isBot
  * @param {boolean} p.isGroup
- * @param {{memberId:string, appId:string}|null} p.peer  发送者若是本守护进程里的另一个成员
- * @param {string} p.senderAppId   智体发送者的 app_id（用户消息为空）
- * @param {boolean} p.unresolved   查过接口但拿不到 cli_ 开头的 app_id（不可识别）
  * @returns {{allow:boolean, reason:string}}
  */
-export function decide({ feishu, userId, selfOpenId, isBot, isGroup, peer = null, senderAppId = '', unresolved = false }) {
+export function decide({ feishu, userId, selfOpenId, isBot, isGroup }) {
   // 自己发出来的消息（含卡片回流）一律不收，与发送者类型无关
   if (selfOpenId && userId === selfOpenId) return { allow: false, reason: 'self' }
 
   if (isBot) {
-    // 智体之间只走群聊：私聊里的智体对话没有上下文，也容易被误触发
+    // Bot 只在群内触发；私聊没有群上下文，保持拒绝。
     if (!isGroup) return { allow: false, reason: 'bot_in_private' }
-    // 接口查过了却拿不到 app_id：黑名单无从判定，宁可拦下
-    if (unresolved) return { allow: false, reason: 'sender_unresolved' }
-    if (feishu?.bots?.enabled !== true) return { allow: false, reason: 'bot_disabled' }
-    const blocked = feishu?.bots?.blockedAppIds || []
-    if (senderAppId && blocked.includes(senderAppId)) return { allow: false, reason: 'bot_blocked' }
-    // 默认互通：同一个群里被 @ 到的智体都放行，多台机器上的智体拉进同一个群也能协作
-    return { allow: true, reason: peer ? 'bot_peer' : 'bot_same_chat' }
+    return { allow: true, reason: 'bot_same_chat' }
   }
 
   const mode = feishu?.access?.mode || 'owner'

@@ -571,7 +571,7 @@ if (process.argv.includes('--live')) {
   ok(f1.senderType === '机器人', '发送者类型：机器人')
   ok(f1.chat === 'oc_g' && f1.msg === 'om_o1' && f1.self === 'ou_me', '协作 id：chat / msg / self', JSON.stringify(f1))
   ok(f1.app === '（飞书应用 cli_x）', '身份句的应用部分来自配置', f1.app)
-  ok(f1.peers === '同伴甲=ou_peer', '可 @ 的同伴给本应用视角的 open_id', f1.peers)
+  ok(f1.peers === '同伴甲', '可 @ 的同伴只给名字，由桥接解析', f1.peers)
   ok(f1.peerOnly === '1', '发送者是同伴时带答复去向的开关')
   // 句子与排版全在 prompts.json 的块里：事实里只有值，没有来源标注这类拼好的前缀
   ok(got[0]?.origin === undefined && got[0]?.oncePrefix === undefined && got[0]?.topicContext === undefined && got[0]?.layout === undefined,

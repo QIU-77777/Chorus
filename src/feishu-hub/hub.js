@@ -36,6 +36,7 @@ import { BotIdBook } from './bot-ids.js'
 import { ExternalBotBook } from './external-bots.js'
 import { HandoffArbiter } from './handoff.js'
 import { decide } from './gate.js'
+import { resolveMentionText } from '../mention-resolution.js'
 
 /** 卡片更新节流：飞书对单条消息的更新有频率限制 */
 const PATCH_MIN_INTERVAL_MS = 1000
@@ -77,6 +78,9 @@ export function createFeishuHub(ctx, deps = {}) {
   const pending = new Map()
   /** 最近一次连接失败的原因：条目已回收，页面仍要能看到错误 */
   const lastErrors = new Map()
+  /** 当前群的机器人名单短期缓存；失败也缓存，避免每条答复都撞接口 */
+  const mentionChats = new Map()
+  const MENTION_CHAT_CACHE_MS = deps.mentionChatCacheMs ?? 60_000
 
   const log = (id) => ({
     info: (m) => ctx.logger.info(`[飞书 ${id}] ${m}`),
@@ -95,17 +99,60 @@ export function createFeishuHub(ctx, deps = {}) {
     return memberId ? ctx.members.get(memberId)?.feishu?.appId || '' : ''
   }
 
-  /** 本智体视角下可 @ 的同伴：互通关着就是空表，且只列已认出 open_id 的智体 */
+  /** 本智体视角下可 @ 的本地同伴：冷启动用合成 key，旧互通开关不再控制名单 */
   function peerNames(id, peers) {
     const out = {}
-    const me = ctx.members.get(id)
-    if (me?.feishu?.bots?.enabled !== true) return out
     for (const o of ctx.members.list()) {
-      if (o.id === id) continue
-      const openId = peers.idOf(o.id)
-      if (openId) out[openId] = o.feishu?.botName || o.name
+      if (o.id === id || !o.feishu?.appId) continue
+      const openId = peers.idOf(o.id) || `member:${o.id}`
+      out[openId] = o.feishu?.botName || o.name
     }
     return out
+  }
+
+  function mentionTargets(entry, chatId, bots) {
+    const targets = []
+    if (bots) {
+      // 群机器人名单直接提供当前应用视角下的 name/open_id，本机与外部 Bot 同规则。
+      for (const bot of bots) {
+        if (!bot.openId || !bot.name) continue
+        entry.botIds.rememberName(bot.openId, bot.name)
+        targets.push({ name: bot.name, openId: bot.openId })
+      }
+      return targets
+    }
+    // 接口不可用时只使用已经在当前群确认过的映射；旧数据没有 chatId 时不猜群范围。
+    for (const openId of entry.peers.idsInChat(chatId)) {
+      const peer = entry.peers.get(openId)
+      if (peer?.name) targets.push({ name: peer.name, openId })
+    }
+    return targets
+  }
+
+  function clearMentionChats(id) {
+    for (const key of mentionChats.keys()) if (key.startsWith(`${id}:`)) mentionChats.delete(key)
+  }
+
+  async function resolveMentions(id, chatId, text) {
+    if (!String(text || '').includes('@')) return text
+    const entry = await ensure(id)
+    const key = `${id}:${chatId}`
+    const now = Date.now()
+    let cached = mentionChats.get(key)
+    if (!cached || now - cached.at >= MENTION_CHAT_CACHE_MS) {
+      cached = { at: now, promise: entry.conn.listChatBots(chatId).catch((err) => {
+        log(id).warn(`[warn] mention_bot_list_failed chat=${chatId}: ${err.message}`)
+        return null
+      }) }
+      mentionChats.set(key, cached)
+      if (mentionChats.size > 500) mentionChats.delete(mentionChats.keys().next().value)
+    }
+    const bots = await cached.promise
+    if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return text
+    const me = ctx.members.get(id)
+    return resolveMentionText(text, mentionTargets(entry, chatId, bots), (warning) => {
+      log(id).warn(`[warn] ${warning.reason} bot=${me?.feishu?.botName || me?.name || id} member=${id} chat=${chatId} name=${warning.name}`)
+    })
   }
 
   async function build(id) {
@@ -144,9 +191,8 @@ export function createFeishuHub(ctx, deps = {}) {
       if (!m) return false
       let peer = null
       let senderAppId = ''
-      let unresolved = false
       if (p.isBot && p.isGroup) {
-        // 先查身份缓存：认不出的智体每来一条消息都要查一次接口，默认互通后会被打爆
+        // 身份缓存仍供接手判定与 Bot 候选使用，但不参与 Bot 唤醒门禁。
         senderAppId = botIds.appIdOf(p.userId)
         peer = peers.get(p.userId)
         if (!peer && !senderAppId) {
@@ -158,12 +204,8 @@ export function createFeishuHub(ctx, deps = {}) {
             failed = true
           }
           if (failed) {
-            // 接口不可达：黑名单无从判定，按默认互通放行，但必须留痕
             logger.warn(`[warn] sender_lookup_failed sender=${p.userId} msg=${p.m.message_id}`)
-          } else if (!s || s.idType !== 'app_id' || !String(s.id).startsWith('cli_')) {
-            // 接口通了却拿不到 app_id：识别不出是谁，黑名单判不了，宁可拦下
-            unresolved = true
-          } else {
+          } else if (s?.idType === 'app_id' && String(s.id).startsWith('cli_')) {
             senderAppId = s.id
             botIds.learn(p.userId, senderAppId)
           }
@@ -172,14 +214,14 @@ export function createFeishuHub(ctx, deps = {}) {
         if (senderAppId) arbiter.noteSpeaker({ chatId: p.m.chat_id, threadKey: contextKeyOf(p.m), appId: senderAppId })
         const other = senderAppId ? ctx.members.list().find((x) => x.id !== id && x.feishu?.appId === senderAppId) : null
         if (other) {
-          peers.learn(p.userId, other.id, other.feishu?.botName || other.name)
+          peers.learn(p.userId, other.id, other.feishu?.botName || other.name, p.m.chat_id)
           peer = { memberId: other.id, appId: senderAppId }
         } else if (senderAppId) {
           // 认不出是本机智体的，登记下来供黑名单列表使用，名字从身份缓存里取
           entry.externalBots.learn(senderAppId, botIds.nameOf(p.userId))
         }
       }
-      const verdict = decide({ feishu: m.feishu, userId: p.userId, selfOpenId: p.self?.open_id || null, isBot: p.isBot, isGroup: p.isGroup, peer, senderAppId, unresolved })
+      const verdict = decide({ feishu: m.feishu, userId: p.userId, selfOpenId: p.self?.open_id || null, isBot: p.isBot, isGroup: p.isGroup })
       if (verdict.allow) {
         // 默认互通之后，谁在唤醒它必须看得见
         if (p.isBot) logger.info(`[allow] ${verdict.reason} app=${senderAppId || '?'} msg=${p.m.message_id}`)
@@ -196,7 +238,7 @@ export function createFeishuHub(ctx, deps = {}) {
     const gateAction = async ({ userId }) => {
       const m = ctx.members.get(id)
       if (!m) return false
-      return decide({ feishu: m.feishu, userId, selfOpenId: entry.conn?.self?.open_id || null, isBot: false, isGroup: true, peer: null, senderAppId: '' }).allow
+      return decide({ feishu: m.feishu, userId, selfOpenId: entry.conn?.self?.open_id || null, isBot: false, isGroup: true }).allow
     }
     const observe = ({ m, mentions, self, data }) => {
       // 群里的 Bot 发言一律记一笔：本话题最后一次发言的 Bot 是接手判定的第一顺位（§10.7）
@@ -212,7 +254,7 @@ export function createFeishuHub(ctx, deps = {}) {
         const openId = x?.id?.open_id
         if (!openId || openId === self?.open_id || !x.name) continue
         const other = ctx.members.list().find((o) => o.id !== id && (o.feishu?.botName === x.name || o.name === x.name))
-        if (other) peers.learn(openId, other.id, other.feishu?.botName || other.name)
+        if (other) peers.learn(openId, other.id, other.feishu?.botName || other.name, m.chat_id)
       }
     }
 
@@ -300,6 +342,7 @@ export function createFeishuHub(ctx, deps = {}) {
     const e = entries.get(id)
     if (!e) return
     entries.delete(id)
+    clearMentionChats(id)
     await e.conn.stop().catch((err) => log(id).warn(`关闭长连接失败：${err.message}`))
   }
 
@@ -330,6 +373,7 @@ export function createFeishuHub(ctx, deps = {}) {
           // 换绑飞书应用后 open_id 全部失效：同伴表与身份缓存是「我这个视角」的派生数据，整表丢弃
           e.peers.clear()
           e.botIds.clear()
+          clearMentionChats(id)
           e.appId = member.feishu.appId
         }
         const cur = ctx.members.get(id)
@@ -365,6 +409,7 @@ export function createFeishuHub(ctx, deps = {}) {
         listChats: () => hub.listChats(id),
         listChatMembers: (chatId) => hub.listChatMembers(id, chatId),
         nameOf: (openId) => entries.get(id)?.peers.get(openId)?.name || '',
+        resolveMentions: (chatId, text) => resolveMentions(id, chatId, text),
       }
     },
 

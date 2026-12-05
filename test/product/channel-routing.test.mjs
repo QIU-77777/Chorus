@@ -87,6 +87,16 @@ test('ChannelTransport 按 chatId 路由，两个频道共用 Bridge 卡片构�
   assert.equal(events.filter((event) => event.type === 'admin.card').length, 2)
 })
 
+test('ChannelTransport 仅对飞书会话解析纯文本 mention，admin 保持原文', async () => {
+  const feishu = feishuStub()
+  feishu.resolveMentions = async (chatId, text) => `<at user_id="ou_bot"></at> ${text}`
+  const transport = new ChannelTransport({ memberId: 'alice', feishu, emit: () => {} })
+  assert.equal(await transport.resolveMentions('admin:alice', '@Bob'), '@Bob')
+  assert.equal(await transport.resolveMentions('oc_chat', '@Bob'), '<at user_id="ou_bot"></at> @Bob')
+  const adminOnly = new ChannelTransport({ memberId: 'alice', feishu: null, emit: () => {} })
+  assert.equal(await adminOnly.resolveMentions('admin:alice', '@Bob'), '@Bob')
+})
+
 test('ChannelTransport 没有飞书连接时只提供 admin 能力', async () => {
   const transport = new ChannelTransport({ memberId: 'alice', feishu: null, emit: () => {} })
   assert.equal(transport.label, '本地对话')
