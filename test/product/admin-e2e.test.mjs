@@ -496,7 +496,7 @@ test('模拟层：运行轨迹显示紧凑三泳道，可查看上下文详情�
   await page.goto(mockUrl('1', '#/runs/r_done_1?m=atlas'))
   const trace = page.getByTestId('run-trace')
   await trace.waitFor()
-  assert.equal(await trace.locator('.trace-lane').count(), 3, '轨迹应显示输入、模型、工具三条泳道')
+  assert.equal(await trace.locator('.trace-timeline').count(), 0, '轨迹默认不显示三泳道时间线')
   await trace.getByText(/登录页在深色模式下按钮看不清/).first().waitFor()
 
   const context = trace.locator('.trace-event-context')
@@ -509,7 +509,7 @@ test('模拟层：运行轨迹显示紧凑三泳道，可查看上下文详情�
   const eventsBefore = await trace.locator('.trace-event-row').count()
   await search.fill('login.css')
   await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-trace"] .trace-event-row').length < n, eventsBefore)
-  assert.equal(await trace.locator('.trace-lane').count(), 3, '搜索只过滤详情，时序图保留整体轮廓')
+  assert.equal(await trace.locator('.trace-timeline').count(), 0, '搜索只过滤事件流')
   await search.fill('')
 
   await page.waitForFunction(() => window.__ocbMock.stats.traceRequests >= 1)
