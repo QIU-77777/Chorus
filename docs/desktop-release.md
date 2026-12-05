@@ -1,0 +1,127 @@
+# 桌面应用发布
+
+桌面发布由 `.github/workflows/desktop-release.yml` 执行。推送 `v*` 标签后，工作流在 macOS 和 Windows 上分别运行桌面单元测试、构建、签名和产物验证。macOS 产物还会通过 Apple 公证并装订票据。两个平台成功后，工作流上传 GitHub Release 和自动更新元数据。
+
+`.github/workflows/desktop-ci.yml` 在每个拉取请求上运行 macOS 与 Windows 桌面单元测试及无签名构建检查。拉取请求工作流不读取签名证书。
+
+## 桌面构建契约
+
+桌面相关代码合并后，根目录 `package.json` 必须提供：
+
+- `test:desktop`：运行桌面单元测试。
+- `desktop:build`：构建当前平台的桌面产物，输出到 `dist/desktop`，并接受 electron-builder 命令行参数。
+
+`desktop/electron-builder.yml` 必须满足：
+
+- macOS 目标包含 `dmg` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`。
+- Windows 目标包含 `nsis`。自动更新需要安装包及其 `.blockmap`。
+- `publish` 配置为当前 GitHub 仓库的 GitHub Provider。
+- macOS 启用 `hardenedRuntime`，并配置签名权限文件。
+- macOS 与 Windows 产物使用包含版本号和架构的文件名。
+- electron-builder 生成 `latest-mac.yml` 与 `latest.yml`。
+
+发布工作流执行 `npm run desktop:build -- --publish never`，并附加平台目标。构建过程不会直接发布到 GitHub。公证完成后，工作流重新计算 `latest-mac.yml` 中的文件大小与 SHA512，避免装订票据改变文件内容后校验值失效。
+
+## GitHub Secrets
+
+在仓库的 **Settings → Secrets and variables → Actions** 中配置以下 Secrets。Secret 值使用 Base64 编码，不要添加换行。
+
+| Secret | 内容 |
+| --- | --- |
+| `MAC_CSC_LINK` | 包含私钥的 Developer ID Application P12 证书，Base64 编码。 |
+| `MAC_CSC_KEY_PASSWORD` | 导出 P12 证书时设置的密码。 |
+| `MAC_CSC_NAME` | 完整 Developer ID Application 证书身份名称，例如团队名称加证书名称。 |
+| `APPLE_API_KEY` | Apple App Store Connect API 的 `.p8` 私钥文件，Base64 编码。 |
+| `APPLE_API_KEY_ID` | 上述 API Key 的 Key ID。 |
+| `APPLE_API_ISSUER_ID` | 创建 API Key 的账户 Issuer ID，为 UUID 格式。 |
+| `WIN_CSC_LINK` | 包含私钥的 Windows Authenticode PFX 证书，Base64 编码。 |
+| `WIN_CSC_KEY_PASSWORD` | 导出 PFX 证书时设置的密码。 |
+
+macOS 证书类型必须为 **Developer ID Application**。Apple API Key 需要具备 App Manager 或 Admin 权限，以便使用 `notarytool` 提交公证。Windows 证书必须支持代码签名，并使用有效的时间戳服务；证书过期后需要更新 Secret 并重新签名发布。
+
+GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流只给发布作业授予写入权限。构建与测试作业仅获得读取权限。
+
+## 证书准备
+
+### macOS
+
+1. 在 Apple Developer 账户中创建 Developer ID Application 证书。
+2. 从 Keychain  Access 导出证书和私钥为 `.p12` 文件。
+3. 将 P12 文件转换为单行 Base64，并保存为 `MAC_CSC_LINK`。
+4. 将 P12 密码保存为 `MAC_CSC_KEY_PASSWORD`。
+5. 将 Keychain Access 中显示的完整证书名称保存为 `MAC_CSC_NAME`。
+6. 在 App Store Connect 的 Users and Access → Integrations → Keys 中创建 API Key。
+7. 下载 `.p8` 文件，转换为单行 Base64，保存为 `APPLE_API_KEY`。
+8. 将 Key ID 和 Issuer ID 分别保存为 `APPLE_API_KEY_ID` 与 `APPLE_API_ISSUER_ID`。
+
+`.p8` 私钥只能下载一次。工作流使用临时 Keychain 导入 P12，并在作业结束时删除密钥和临时文件。
+
+### Windows
+
+1. 购买或签发支持代码签名的 Authenticode 证书。
+2. 从 Windows 证书存储导出包含私钥的 PFX 文件。
+3. 将 PFX 文件转换为单行 Base64，保存为 `WIN_CSC_LINK`。
+4. 将 PFX 密码保存为 `WIN_CSC_KEY_PASSWORD`。
+5. 确认 electron-builder 的 Windows 签名配置启用安装包签名与可执行文件签名。
+6. 在 Windows 构建日志中确认签名成功。工作流会检查发布目录中的 EXE 文件是否具有有效的 Authenticode 签名。
+
+## 发布步骤
+
+1. 合并桌面应用、自动更新和本发布工作流。
+2. 更新根目录 `package.json` 的版本号与锁文件，并提交到 `main`。
+3. 确认 `package.json` 的版本号与待发布标签一致。例如版本 `0.2.0` 对应标签 `v0.2.0`。
+4. 在 `main` 的最新提交上创建并推送标签：
+
+   ```sh
+   git switch main
+   git pull --ff-only
+   git tag -a v0.2.0 -m "Release v0.2.0"
+   git push origin v0.2.0
+   ```
+
+5. 在 GitHub Actions 中观察 `Desktop Release` 工作流。macOS 和 Windows 作业必须全部成功。
+6. 检查 GitHub Release 是否包含以下文件：
+   - macOS DMG、ZIP 和 `.blockmap`。
+   - Windows EXE 和 `.blockmap`。
+   - `latest-mac.yml` 与 `latest.yml`。
+   - `SHA256SUMS` 与内容相同的 `desktop-SHA256SUMS`。
+7. 从 Release 下载 macOS ZIP，确认可以挂载或安装，并检查签名和公证状态。
+8. 从 Release 下载 Windows EXE，确认可以安装，并检查数字签名选项卡。
+9. 验证更新检查能够读取当前版本的 `latest-mac.yml` 与 `latest.yml`。
+
+已有 Release 会继续保留原有资产。新建 Release 先保存为草稿，全部桌面上传完成后公开发布。同一标签上的 npm 发布工作流可以并行运行，两者保留各自资产。
+
+macOS 公证可能因 Apple 服务队列或网络问题失败。修复凭据或服务问题后，在 GitHub Actions 中重新运行失败作业。不要移动已经推送的版本标签。
+
+## 校验和验证
+
+`desktop-SHA256SUMS` 覆盖 Release 中的全部桌面产物、更新元数据和 blockmap 文件。`SHA256SUMS` 提供相同内容。仓库现有 npm 发布工作流也使用 `SHA256SUMS` 资产名；桌面校验请使用 `desktop-SHA256SUMS`，避免两个工作流争用资产名。macOS 上使用以下命令验证：
+
+```sh
+shasum -a 256 -c desktop-SHA256SUMS
+```
+
+Windows PowerShell 使用以下命令验证：
+
+```powershell
+Get-Content desktop-SHA256SUMS | ForEach-Object {
+  $expected, $file = $_ -split '  ', 2
+  $actual = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($actual -ne $expected) { throw "校验失败: $file" }
+}
+```
+
+`latest-mac.yml` 与 `latest.yml` 中的 SHA512 由 electron-builder 生成。macOS 装订公证票据后，工作流会刷新这些值。客户端使用这些元数据验证下载文件。
+
+## 回滚
+
+桌面更新依赖 `latest-mac.yml` 与 `latest.yml`。回滚时优先阻止客户端下载错误版本。
+
+1. 在 GitHub Releases 中将错误版本标记为 Prerelease，使默认稳定版更新通道跳过该版本。
+2. 确认前一个稳定版 Release 中仍有完整的安装包、blockmap 和更新元数据。
+3. 如果错误版本已经公开了一段时间，在 Release 说明中记录受影响版本、问题和处理状态。
+4. 如果错误版本是当前唯一稳定版，暂时删除其 `latest-mac.yml` 与 `latest.yml`，停止自动更新。不要只删除安装包而保留元数据。
+5. 修复问题后增加新的补丁版本号，重新发布。不要复用或移动旧标签。
+6. 如果签名密钥泄露，立即吊销对应证书，替换 Secrets，并为新版本重新签名。撤销已经安装应用的证书信任需要单独通知用户。
+
+重跑工作流不会修复已经上传的错误文件。需要发布新版本时，必须使用新的版本号和标签。
