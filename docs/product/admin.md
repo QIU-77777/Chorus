@@ -12,8 +12,8 @@
 | `#/new` | 新建向导：Bot 身份 → 大脑 → 环境 → 连接 → 确认并启动 |
 | `#/m/:id` | Bot 页，默认 `workspace` |
 | `#/m/:id/:tab` | `workspace` `profile` `environment` `collaborate` `account` `logs` |
-| `#/m/:id/sessions/:key` | 会话详情（含「在飞书里打开这个话题」） |
-| `#/runs/:runId?m=:id` | 一次运行的事实头与事件时间线（进行中按 `run.updated` 追加） |
+| `#/m/:id/sessions/:key` | 会话详情（多轮执行轨迹，含「在飞书里打开这个话题」） |
+| `#/runs/:runId?m=:id` | 一次运行的事实头与执行轨迹（进行中按 `trace.updated` 防抖刷新） |
 | `#/inbox` | 待处理四类 |
 | `#/envs` `#/envs/:envId` | 环境列表与编辑 |
 | `#/agents` | 本地智能体目录（登录、安装） |
@@ -30,10 +30,12 @@
 | `core/router.js` | 哈希路由与旧深链接重定向 |
 | `core/store.js` `core/status.js` `core/activity.js` | Bot、环境、待处理共享数据；错误码与运行状态到页面状态的映射；左栏一行活动摘要 |
 | `core/runfmt.js` `core/profile.js` | 运行记录的排版；权限三态的取值 |
+| `core/trace.js` | 单次运行与会话轨迹 API |
 | `components/shell.js` | 左栏 + 主区 |
 | `components/wall.js` `member.js` | Bot 列表；Bot 页头部与标签页 |
 | `components/bot-*.js` | 工作台、会话详情、本地对话、当前档案、环境、协作、账号 |
 | `components/run-detail.js` `inbox.js` `envs.js` | 运行详情、待处理、环境库 |
+| `components/trace-view.js` | 三泳道时序图与按轮次展开的轨迹详情 |
 | `components/wizard.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步与本地智能体目录 |
 | `components/dirs.js` `env-vars.js` | 目录选择（单目录 / 环境多目录）与环境变量编辑 |
 | `avatars.json` `ui/blocks.js` | 内置 Bot 头像与颜色；默认头像使用 OCB 图标，旧数据没有头像时优先使用本地智能体品牌图标 |
@@ -43,7 +45,7 @@
 
 打开 `/?mock=1`（有 Bot）、`/?mock=empty`（没有 Bot）、`/?mock=busy`（一个在跑的任务、一条待批准、一条送达不明、一次被接力上限拦下）或 `/?mock=chat`（没有飞书连接的 Bot、本地对话历史与一条权限卡片）。可加 `&legacy=1`（多一个还没有选择本地智能体的 Bot）、`&delay=毫秒` 控制向导步骤推进速度、`&latency=毫秒` 控制请求延迟。`?mock=0` 关闭。
 
-`window.__ocbMock` 提供测试入口：`setStatus`、`setAgent`、`setProfile`、`advanceRun`（推进在跑的任务，推完就收尾）、`inbox()`、`groupRules(id)`，以及 `members`、`profiles`、`environments`、`runs`、`approvals` 等数据。
+`window.__ocbMock` 提供测试入口：`setStatus`、`setAgent`、`setProfile`、`advanceRun`（推进在跑的任务并发送 `trace.updated`）、`inbox()`、`groupRules(id)`，以及 `members`、`profiles`、`environments`、`runs`、`traces`、`stats`、`approvals` 等数据。
 
 ## 新建向导
 
@@ -56,6 +58,12 @@
 Bot 页的「工作台」左侧使用 admin 本地频道，右侧显示活动摘要。页面加载 `GET /api/members/:id/admin/messages` 返回的消息与卡片，发送消息调用同一路径的 `POST`，卡片动作调用 `POST /api/members/:id/admin/cards/:cardId/actions`。`admin.message` 与 `admin.card` 的 SSE 事件直接追加到页面。点击「查看全部活动」后，在同一标签内查看完整活动记录。
 
 本地对话不依赖飞书连接。没有飞书连接时，协作页显示连接指引，账号页显示「连接飞书」入口。
+
+## 执行轨迹
+
+运行详情读取 `GET /api/members/:id/runs/:runId/trace`，会话详情读取 `GET /api/members/:id/sessions/:key/trace`。有轨迹时，两者共用 `TraceView`：顶部显示输入、模型、工具三条泳道，下部按用户消息分隔轮次，上下文与思考默认折叠，搜索只过滤详情列表。
+
+`trace.updated` SSE 事件按 700ms 防抖刷新当前轨迹。载荷包含 `sessionKey` 时，会话详情忽略其他会话的更新；旧载荷没有 `sessionKey` 时保持兼容刷新。会话轨迹默认读取最近 20 轮，「加载更早轨迹」使用 `nextCursor` 拉取并按时间正序合并，搜索覆盖全部已加载轮次。旧运行或旧会话没有轨迹时，运行详情继续显示原有事件时间线，会话详情继续显示由消息展开的时间线。轨迹接口暂时不可用时也使用相同降级。
 
 ## 当前档案
 
@@ -73,4 +81,4 @@ Bot 页的「工作台」左侧使用 admin 本地频道，右侧显示活动摘
 
 ## 测试
 
-`npm run test:product:admin`（已包含在 `npm run test:product`）：Playwright（`playwright-core`，驱动本机已有的 Chromium 系浏览器；可用 `OCB_TEST_BROWSER` 指定可执行文件）对临时 `OCB_HOME` 的真实守护进程与模拟层做端到端冒烟，截图写入 `docs/product/screenshots/`。
+`npm run test:product:admin`（已包含在 `npm run test:product`）：Playwright（`playwright-core`，驱动本机已有的 Chromium 系浏览器；可用 `OCB_TEST_BROWSER` 指定可执行文件）对临时 `OCB_HOME` 的真实守护进程与模拟层做端到端冒烟，覆盖三泳道时序图、轮次分隔、上下文展开、搜索、`trace.updated` 防抖刷新与旧数据降级，截图写入 `docs/product/screenshots/`。

@@ -67,6 +67,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const statuses = new Map()
   const profiles = new Map()
   const runs = new Map()
+  const traces = new Map()
+  const stats = { traceRequests: 0 }
   const approvals = []
   const adminMessages = new Map()
   const adminCards = new Map()
@@ -339,6 +341,90 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       ev(168, 'text', { text: '已补上签名校验，并把上游错误换成 400。' }),
     ].slice(0, count)
 
+  const traceCopy = (run) => {
+    if (run.runId === 'r_done_2') {
+      return {
+        userText: '好的，改完跑一下测试。',
+        thought: '样式已经修改，运行测试确认没有影响其他页面。',
+        tool: { name: 'Bash', kind: 'execute', input: { command: 'npm test' }, output: '32 项通过', status: 'completed' },
+        answer: '测试全部通过，深色模式下的按钮文字已经清晰可见。',
+      }
+    }
+    if (run.sessionKey === 'root:om_pay') {
+      return {
+        userText: '支付回调报错了，请检查签名校验并修复。',
+        thought: '先定位支付回调入口，再检查签名与错误处理。',
+        tool: { name: 'Read', kind: 'read', input: { path: 'src/payments/callback.ts' }, output: '142 行', status: 'completed' },
+        answer: '已补上签名校验，并把上游错误统一换成 400。',
+      }
+    }
+    if (run.sessionKey === 'chat:oc_3') {
+      return {
+        userText: '请整理这次产品评审的结论。',
+        thought: '读取评审记录，按决定、待办和风险整理。',
+        tool: { name: 'Read', kind: 'read', input: { path: 'docs/review.md' }, output: '18 行', status: 'completed' },
+        answer: '已整理评审结论和待办事项。',
+      }
+    }
+    return {
+      userText: '登录页在深色模式下按钮看不清，能看看吗？',
+      thought: '先看登录页的样式，确认按钮文字颜色是怎么写的。',
+      tool: { name: 'Read', kind: 'read', input: { path: 'src/login.css' }, output: '142 行', status: 'completed' },
+      answer: '按钮的文字颜色写死了，我改成使用主题变量。',
+    }
+  }
+
+  function makeTrace(run) {
+    const copy = traceCopy(run)
+    const memberName = members.get(run.memberId)?.name || run.memberId
+    const start = Date.parse(run.startedAt)
+    const at = (offset) => new Date(start + offset).toISOString()
+    let seq = 0
+    const event = (type, from, to, patch = {}) => ({
+      id: `${run.runId}_trace_${++seq}`,
+      runId: run.runId,
+      type,
+      role: type === 'user' ? 'user' : type === 'context' ? 'system' : 'assistant',
+      startAt: at(from),
+      endAt: at(to),
+      title: '',
+      summary: '',
+      content: '',
+      tool: null,
+      tokens: null,
+      metadata: {},
+      ...patch,
+    })
+    const prompt = `你是${memberName}，一个本地编程智能体。\n\n【身份】\n在管理页与飞书群中协助用户完成工作。\n\n【最近消息】\n陈琳：${copy.userText}\n\n【用户任务】\n${copy.userText}`
+    return {
+      runId: run.runId,
+      index: 0,
+      sessionKey: run.sessionKey,
+      userMessage: {
+        text: copy.userText,
+        senderName: run.trigger?.name || '用户',
+        at: run.startedAt,
+      },
+      startedAt: run.startedAt,
+      endedAt: run.endedAt,
+      status: run.outcome === 'delivered' || run.outcome === 'pass' ? 'completed' : run.outcome || 'running',
+      events: [
+        event('user', 0, 0, { title: '用户消息', summary: copy.userText, content: copy.userText }),
+        event('context', 1, 90, { title: '完整提示词', summary: '身份、最近消息与用户任务', content: prompt, metadata: { kind: 'prompt' } }),
+        event('thought', 90, 900, { title: '分析任务', summary: copy.thought, content: copy.thought }),
+        event('tool_call', 900, 1400, {
+          title: copy.tool.name,
+          summary: copy.tool.input.path || copy.tool.input.command,
+          content: JSON.stringify(copy.tool.input, null, 2),
+          tool: { ...copy.tool, input: copy.tool.input, output: copy.tool.output },
+        }),
+        event('permission', 1450, 1450, { title: '允许工具调用', summary: `${copy.tool.kind} · allow`, content: 'allow', metadata: { decision: 'allow' } }),
+        event('message', 1500, 2200, { title: '助手回复', summary: copy.answer, content: copy.answer }),
+        event('usage', 2200, 2200, { title: '用量', summary: 'Token 与费用', tokens: clone(run.tokens || { input: 0, output: 0, cacheRead: 0 }) }),
+      ],
+    }
+  }
+
   if (!empty && busy) {
     addRun({
       runId: 'r_live',
@@ -482,6 +568,24 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       delivery: { segments: 0, confirmedAt: null, uncertain: false },
       events: sampleEvents(5),
     })
+    addRun({
+      runId: 'r_legacy',
+      memberId: 'pixel',
+      sessionKey: 'chat:oc_3',
+      chatId: 'oc_3',
+      chatName: '产品评审',
+      trigger: { type: 'user', name: '张工', openId: 'ou_zhang', appId: null },
+      startedAt: iso(-23 * 3600e3),
+      endedAt: iso(-23 * 3600e3 + 8000),
+      steps: 2,
+      outcome: 'delivered',
+      delivery: { segments: 1, confirmedAt: iso(-23 * 3600e3 + 8000), uncertain: false },
+      events: sampleEvents(3),
+    })
+  }
+
+  for (const entry of runs.values()) {
+    if (!['r_legacy', 'r_chain'].includes(entry.run.runId)) traces.set(entry.run.runId, makeTrace(entry.run))
   }
 
   // 在跑的任务：定时器按脚本循环追加事件，模拟 run.updated。运行一直保持「进行中」，
@@ -496,18 +600,57 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   ]
   let liveStep = 0
   let liveCount = 0
+  const emitTraceUpdated = (run) => emit('trace.updated', { memberId: run.memberId, sessionKey: run.sessionKey, runId: run.runId, at: iso() })
+  const appendLiveTrace = (entry, step, at) => {
+    const turn = traces.get(entry.run.runId)
+    if (!turn) return
+    if (step.type === 'tool_update') {
+      const call = [...turn.events].reverse().find((event) => event.type === 'tool_call' && event.tool?.name === step.name && event.tool?.status !== 'completed')
+      if (call) {
+        call.endAt = at
+        call.tool.output = step.output
+        call.tool.status = step.status
+        call.summary = step.output
+        return
+      }
+    }
+    const type = step.type === 'text' ? 'message' : step.type
+    turn.events.push({
+      id: `${entry.run.runId}_live_${turn.events.length + 1}`,
+      runId: entry.run.runId,
+      type,
+      role: 'assistant',
+      startAt: at,
+      endAt: at,
+      title: step.name || (type === 'thought' ? '思考' : '助手回复'),
+      summary: step.text || step.input?.command || step.input?.query || step.output || '',
+      content: step.text || JSON.stringify(step.input || step.output || {}, null, 2),
+      tool: step.name ? { name: step.name, kind: step.kind, input: step.input || null, output: step.output || null, status: step.status || 'running' } : null,
+      tokens: null,
+      metadata: {},
+    })
+  }
+  const finishTrace = (entry, outcome) => {
+    const turn = traces.get(entry.run.runId)
+    if (!turn) return
+    turn.status = outcome === 'delivered' || outcome === 'pass' ? 'completed' : outcome
+    turn.endedAt = entry.run.endedAt
+  }
   function advanceRun(runId = 'r_live', n = 1) {
     const entry = runs.get(runId)
     if (!entry || entry.run.outcome) return entry?.run || null
     for (let i = 0; i < n; i++) {
       if (liveCount >= 60) return entry.run
       const step = LIVE_STEPS()[liveStep % 6]
+      const at = iso()
       liveStep += 1
       liveCount += 1
-      entry.events.push({ ...step, at: iso() })
+      entry.events.push({ ...step, at })
+      appendLiveTrace(entry, step, at)
       entry.run.steps += 1
       emit('run.updated', { id: entry.run.memberId, run: entry.run })
     }
+    emitTraceUpdated(entry.run)
     return entry.run
   }
   function finishRun(runId = 'r_live', outcome = 'delivered') {
@@ -516,7 +659,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     entry.run.outcome = outcome
     entry.run.endedAt = iso()
     if (outcome === 'delivered') entry.run.delivery = { segments: 1, confirmedAt: iso(), uncertain: false }
+    finishTrace(entry, outcome)
     emit('run.ended', { id: entry.run.memberId, run: entry.run })
+    emitTraceUpdated(entry.run)
     emit('member.updated', { id: entry.run.memberId })
     return entry.run
   }
@@ -932,7 +1077,10 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         members.delete(id)
         statuses.delete(id)
         profiles.delete(id)
-        for (const [k, v] of runs) if (v.run.memberId === id) runs.delete(k)
+        for (const [k, v] of runs) if (v.run.memberId === id) {
+          runs.delete(k)
+          traces.delete(k)
+        }
         emit('member.removed', { id })
         pushInbox()
         return ok({ ok: true })
@@ -1014,6 +1162,32 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       return ok({ ok: true })
     }
 
+    // 统一执行轨迹
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/runs\/([^/]+)\/trace$/))) {
+      const id = decodeURIComponent(m[1])
+      if (!members.has(id)) return err(404, 'member_not_found', 'Bot 不存在')
+      stats.traceRequests += 1
+      const entry = runs.get(decodeURIComponent(m[2]))
+      if (!entry || entry.run.memberId !== id) return err(404, 'not_found', '没有这次运行')
+      return ok({ turn: clone(traces.get(entry.run.runId) || null), truncated: false })
+    }
+    if ((m = path.match(/^\/api\/members\/([^/]+)\/sessions\/([^/]+)\/trace$/))) {
+      const id = decodeURIComponent(m[1])
+      if (!members.has(id)) return err(404, 'member_not_found', 'Bot 不存在')
+      stats.traceRequests += 1
+      const key = decodeURIComponent(m[2])
+      const before = query.get('before')
+      const limit = Math.min(50, Math.max(1, Number(query.get('limit')) || 20))
+      const all = memberRuns(id)
+        .filter((run) => run.sessionKey === key && traces.has(run.runId))
+        .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))
+        .map((run, index) => ({ ...clone(traces.get(run.runId)), index }))
+      const older = before ? all.filter((turn) => Date.parse(turn.startedAt) < Date.parse(before)) : all
+      const page = older.slice(-limit)
+      const nextCursor = older.length > limit ? page[0].startedAt : null
+      return ok({ turns: page, nextCursor })
+    }
+
     // 运行记录
     if ((m = path.match(/^\/api\/members\/([^/]+)\/runs(?:\/([^/]+)(?:\/(cancel))?)?$/))) {
       const id = decodeURIComponent(m[1])
@@ -1032,7 +1206,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         if (entry.run.outcome) return err(409, 'run_finished', '这次运行已经结束了')
         entry.run.outcome = 'cancelled'
         entry.run.endedAt = iso()
+        finishTrace(entry, 'cancelled')
         emit('run.ended', { id, run: entry.run })
+        emitTraceUpdated(entry.run)
         emit('member.updated', { id })
         return ok({ ok: true })
       }
@@ -1259,6 +1435,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     profiles,
     environments,
     runs,
+    traces,
+    stats,
     approvals,
     agents,
     flows,

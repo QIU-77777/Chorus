@@ -447,7 +447,7 @@ test('模拟层：工作台同时展示本地对话与活动摘要', skip, async
   await page.ctx.close()
 })
 
-test('模拟层：工作台右栏三块、运行详情事实头与时间线、实时追加', skip, async () => {
+test('模拟层：工作台右栏三块、运行详情事实头与轨迹、实时追加', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/m/atlas/workspace'))
   await page.getByTestId('activity-status').waitFor()
@@ -469,7 +469,7 @@ test('模拟层：工作台右栏三块、运行详情事实头与时间线、�
   assert.equal(await page.locator('[data-testid="run-list"]').count(), 0)
   await shot(page, '20-bot-activity')
 
-  // 运行详情：事实头 + 时间线；run.updated 到达后增量追加
+  // 运行详情：事实头 + 轨迹；trace.updated 到达后刷新轨迹
   await running.first().getByRole('link', { name: '打开' }).click()
   await page.waitForURL(/#\/runs\/r_live/)
   await page.getByTestId('run-back').locator('svg').waitFor()
@@ -480,18 +480,49 @@ test('模拟层：工作台右栏三块、运行详情事实头与时间线、�
   assert.match(facts, /档案/)
   assert.match(facts, /时间/)
   assert.match(facts, /交付/)
-  const before = await page.locator('[data-testid="run-timeline"] .tl').count()
+  const trace = page.getByTestId('run-trace')
+  await trace.waitFor()
+  const before = await trace.locator('.trace-event').count()
   await page.evaluate(() => window.__ocbMock.advanceRun('r_live', 2))
-  await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-timeline"] .tl').length > n, before)
-  assert.match(await page.getByTestId('run-timeline').innerText(), /run_tests|修改|支付/)
+  await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-trace"] .trace-event').length > n, before)
+  assert.match(await trace.innerText(), /run_tests|修改|支付/)
   await shotForDocs(page, '21-run-detail')
   await assertClean(page)
   await page.ctx.close()
 })
 
-test('模拟层：会话详情与运行详情同一版式（事实头 + 时间线），可回工作台', skip, async () => {
+test('模拟层：运行轨迹显示三泳道，可展开上下文、搜索，并按防抖刷新', skip, async () => {
   const page = await newPage()
-  await page.goto(mockUrl('busy', '#/m/atlas/workspace'))
+  await page.goto(mockUrl('1', '#/runs/r_done_1?m=atlas'))
+  const trace = page.getByTestId('run-trace')
+  await trace.waitFor()
+  assert.equal(await trace.locator('.trace-lane').count(), 3, '轨迹应显示输入、模型、工具三条泳道')
+  await trace.getByText(/登录页在深色模式下按钮看不清/).first().waitFor()
+
+  const context = trace.locator('.trace-event-context details')
+  await context.locator('summary').click()
+  await context.getByText(/你是小K/).waitFor()
+
+  const search = trace.getByTestId('trace-search')
+  await search.fill('login.css')
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="run-trace"] .trace-event').length < 7)
+  assert.equal(await trace.locator('.trace-lane').count(), 3, '搜索只过滤详情，时序图保留整体轮廓')
+  await search.fill('')
+
+  await page.waitForFunction(() => window.__ocbMock.stats.traceRequests >= 1)
+  const before = await page.evaluate(() => window.__ocbMock.stats.traceRequests)
+  await page.evaluate(() => {
+    for (let i = 0; i < 5; i++) window.__ocbMock.emit('trace.updated', { memberId: 'atlas', runId: 'r_done_1', at: new Date().toISOString() })
+  })
+  await page.waitForTimeout(900)
+  assert.equal(await page.evaluate(() => window.__ocbMock.stats.traceRequests), before + 1, '连续的 trace.updated 应合并为一次刷新')
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：会话详情使用多轮轨迹，用户消息分隔轮次，可回工作台', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/m/atlas/workspace'))
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
   await page.waitForURL(/#\/m\/atlas\/sessions\//)
   await page.getByTestId('session-back').locator('svg').waitFor()
@@ -500,16 +531,109 @@ test('模拟层：会话详情与运行详情同一版式（事实头 + 时间�
   assert.match(facts, /来源/)
   assert.match(facts, /时间/)
   assert.match(facts, /消息/)
-  // 时间线：用户与助手的消息都在，助手那次运行展开成思考与工具调用
-  const timeline = page.getByTestId('session-timeline')
-  await timeline.getByText(/深色模式下按钮看不清/).waitFor()
-  await timeline.getByText(/我先查看了登录页的样式文件/).waitFor()
-  assert.ok((await timeline.locator('.tl-tool').count()) > 0, '助手那次运行的工具调用应当出现在时间线里')
+  const trace = page.getByTestId('session-trace')
+  await trace.waitFor()
+  assert.equal(await trace.getByTestId('trace-turn').count(), 2, '会话应显示两个用户轮次')
+  await trace.getByText(/登录页在深色模式下按钮看不清/).first().waitFor()
+  await trace.getByText(/好的，改完跑一下测试/).first().waitFor()
+  await trace.getByText(/按钮的文字颜色写死了/).first().waitFor()
   const link = page.getByTestId('session-open-chat')
   assert.match(await link.getAttribute('href'), /applink\.feishu\.cn\/client\/chat\/open\?openChatId=oc_1/)
   await shotForDocs(page, '22-session-detail')
   await page.getByTestId('session-back').click()
   await page.waitForURL(/#\/m\/atlas\/workspace$/)
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：会话轨迹分页加载更早轮次，搜索覆盖已加载轮次并按会话过滤刷新', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/m/atlas/workspace'))
+  await page.getByTestId('session-list').getByText('修复登录页的样式回归').waitFor()
+  await page.evaluate(() => {
+    const { runs, traces } = window.__ocbMock
+    for (let i = 0; i < 21; i++) {
+      const runId = `r_page_${i}`
+      const startedAt = new Date(Date.now() - (40 + i) * 3600e3).toISOString()
+      const endedAt = new Date(Date.parse(startedAt) + 1000).toISOString()
+      runs.set(runId, {
+        run: {
+          runId,
+          memberId: 'atlas',
+          sessionKey: 'root:om_style',
+          chatId: 'oc_1',
+          chatName: '工程群',
+          trigger: { type: 'user', name: '陈琳', openId: 'ou_lin', appId: null },
+          startedAt,
+          endedAt,
+          outcome: 'delivered',
+        },
+        events: [],
+      })
+      traces.set(runId, {
+        runId,
+        index: i,
+        sessionKey: 'root:om_style',
+        userMessage: { text: `分页用户消息 ${i}`, senderName: '陈琳', at: startedAt },
+        startedAt,
+        endedAt,
+        status: 'completed',
+        events: [{
+          id: `${runId}_message`,
+          runId,
+          type: 'message',
+          role: 'assistant',
+          startAt: startedAt,
+          endAt: endedAt,
+          title: '助手回复',
+          summary: `分页轨迹 ${i}`,
+          content: `分页轨迹 ${i}`,
+          tool: null,
+          tokens: null,
+          metadata: {},
+        }],
+      })
+    }
+  })
+  await page.goto(mockUrl('1', '#/m/atlas/sessions/root:om_style'))
+  const trace = page.getByTestId('session-trace')
+  await trace.waitFor()
+  assert.equal(await trace.getByTestId('trace-turn').count(), 20, '首次只加载最近 20 轮')
+  const loadEarlier = page.getByTestId('trace-load-earlier')
+  await loadEarlier.waitFor()
+  await loadEarlier.click()
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="session-trace"] [data-testid="trace-turn"]').length === 23)
+  assert.equal(await page.getByTestId('trace-load-earlier').count(), 0, '没有更早轮次后隐藏按钮')
+  const firstRunId = await trace.getByTestId('trace-turn').first().getAttribute('data-run-id')
+  assert.equal(firstRunId, 'r_page_20', '合并后的轮次按时间正序排列')
+
+  const search = trace.getByTestId('trace-search')
+  await search.fill('分页轨迹 20')
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="session-trace"] [data-testid="trace-turn"]').length === 1)
+  await trace.getByText('分页轨迹 20', { exact: true }).first().waitFor()
+  await search.fill('')
+
+  const before = await page.evaluate(() => window.__ocbMock.stats.traceRequests)
+  await page.evaluate(() => window.__ocbMock.emit('trace.updated', { memberId: 'atlas', sessionKey: 'root:om_pay', runId: 'r_done_1', at: new Date().toISOString() }))
+  await page.waitForTimeout(900)
+  assert.equal(await page.evaluate(() => window.__ocbMock.stats.traceRequests), before, '其他会话的轨迹更新不应刷新当前会话')
+  await page.evaluate(() => window.__ocbMock.emit('trace.updated', { memberId: 'atlas', runId: 'r_done_1', at: new Date().toISOString() }))
+  await page.waitForFunction((count) => window.__ocbMock.stats.traceRequests === count + 1, before)
+  await assertClean(page)
+  await page.ctx.close()
+})
+
+test('模拟层：旧运行与旧会话没有轨迹时保留事件列表降级', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/runs/r_legacy?m=pixel'))
+  await page.getByTestId('run-timeline').waitFor()
+  assert.equal(await page.getByTestId('run-trace').count(), 0)
+  assert.match(await page.getByTestId('run-timeline').innerText(), /read_file|测试/)
+
+  await page.goto(mockUrl('1', '#/m/pixel/sessions/chat:oc_3'))
+  await page.getByTestId('session-timeline').waitFor()
+  assert.equal(await page.getByTestId('session-trace').count(), 0)
+  assert.match(await page.getByTestId('session-timeline').innerText(), /登录页|测试/)
   await assertClean(page)
   await page.ctx.close()
 })

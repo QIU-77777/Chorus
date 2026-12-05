@@ -14,7 +14,7 @@ function dispatch(type, data) {
   for (const fn of handlers.get('*') || []) fn(data, type)
 }
 
-const TYPES = ['member.created', 'member.updated', 'member.removed', 'member.status', 'flow.updated', 'agents.updated', 'member.message', 'admin.message', 'admin.card', 'run.started', 'run.updated', 'run.ended', 'inbox.updated']
+const TYPES = ['member.created', 'member.updated', 'member.removed', 'member.status', 'flow.updated', 'agents.updated', 'member.message', 'admin.message', 'admin.card', 'run.started', 'run.updated', 'run.ended', 'trace.updated', 'inbox.updated']
 
 function setConnected(v) {
   if (connected === v) return
