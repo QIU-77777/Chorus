@@ -26,10 +26,14 @@ function setup(options = {}) {
   const errors = [];
   const dialogCalls = [];
   const dialogResponses = [];
+  const ipcCalls = [];
   const ipcMain = {
-    send(channel, payload) {
-      sent.push({ channel, payload });
+    send(...args) {
+      ipcCalls.push(args);
     },
+  };
+  const send = (channel, payload) => {
+    sent.push({ channel, payload });
   };
   const dialog = {
     async showMessageBox(...args) {
@@ -58,10 +62,15 @@ function setup(options = {}) {
     errors,
     dialogCalls,
     dialogResponses,
+    ipcCalls,
+    send,
+    dialog,
+    ipcMain,
     create(overrides = {}) {
       return createUpdater({
         enabled: true,
         channel: "update",
+        send,
         updaterModule: { autoUpdater: updater },
         electronModule: { dialog, ipcMain },
         logger,
@@ -97,13 +106,14 @@ test("updater without a configured publish source skips safely", async () => {
   assert.deepEqual(context.sent, []);
 });
 
-test("check reports checking and up-to-date states through ipcMain", async () => {
+test("check reports checking and up-to-date states through the injected send callback", async () => {
   const context = setup();
   const controller = await context.create();
 
   const result = await controller.checkForUpdates();
 
   assert.equal(result.updateInfo.version, "2.0.0");
+  assert.deepEqual(context.ipcCalls, []);
   assert.deepEqual(context.sent, [
     { channel: "update", payload: { state: "checking" } },
     {
@@ -129,6 +139,45 @@ test("available check result does not incorrectly report up-to-date", async () =
     "checking",
     "available",
   ]);
+});
+
+test("default sender uses every window webContents and never calls ipcMain.send", async () => {
+  const context = setup();
+  const webContentsCalls = [];
+  const windows = [
+    {
+      isDestroyed: () => false,
+      webContents: {
+        send(...args) {
+          webContentsCalls.push(args);
+        },
+      },
+    },
+    {
+      isDestroyed: () => false,
+      webContents: {
+        send(...args) {
+          webContentsCalls.push(args);
+        },
+      },
+    },
+  ];
+  const BrowserWindow = { getAllWindows: () => windows };
+  const controller = await context.create({
+    send: undefined,
+    electronModule: { dialog: context.dialog, ipcMain: context.ipcMain, BrowserWindow },
+  });
+
+  await controller.checkForUpdates();
+
+  assert.deepEqual(webContentsCalls, [
+    ["update", { state: "checking" }],
+    ["update", { state: "checking" }],
+    ["update", { state: "up-to-date", version: "2.0.0" }],
+    ["update", { state: "up-to-date", version: "2.0.0" }],
+  ]);
+  assert.deepEqual(context.ipcCalls, []);
+  assert.deepEqual(context.sent, []);
 });
 
 test("available update prompts and starts download only after confirmation", async () => {

@@ -25,9 +25,9 @@ function disabledController(log, reason) {
 /**
  * Create the main-process update controller.
  *
- * Options: enabled, autoDownload, channel, logger, updaterModule, electronModule.
+ * Options: enabled, autoDownload, channel, send, logger, updaterModule, electronModule.
  * The default channel is "update"; payloads contain a state field and update details.
- * The injected modules allow the Electron shell to provide its runtime dependencies.
+ * Without send, events are delivered through each BrowserWindow's webContents.
  */
 export async function createUpdater(options = {}) {
   const {
@@ -36,6 +36,7 @@ export async function createUpdater(options = {}) {
     channel = UPDATE_CHANNEL,
     logger = console,
   } = options;
+  let send = options.send;
 
   const log = (level, context, error) => {
     if (level === "error") {
@@ -51,13 +52,25 @@ export async function createUpdater(options = {}) {
 
   let updater;
   let dialog;
-  let ipcMain;
+  let BrowserWindow;
   try {
     ({ autoUpdater: updater } = options.updaterModule ?? await import("electron-updater"));
-    ({ dialog, ipcMain } = options.electronModule ?? await import("electron"));
+    ({ dialog, BrowserWindow } = options.electronModule ?? await import("electron"));
   } catch (error) {
     log("error", "init", error);
     return disabledController(log, "自动更新依赖不可用");
+  }
+
+  if (typeof send !== "function" && typeof BrowserWindow?.getAllWindows === "function") {
+    send = (sendChannel, payload) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed?.() || window.webContents.isDestroyed?.()) continue;
+        window.webContents.send(sendChannel, payload);
+      }
+    };
+  }
+  if (typeof send !== "function") {
+    log("warn", "未提供 send 回调，且 BrowserWindow 不可用");
   }
 
   let active = false;
@@ -78,11 +91,11 @@ export async function createUpdater(options = {}) {
   let checking = false;
 
   function emit(payload) {
-    if (disposed) return;
+    if (disposed || typeof send !== "function") return;
     try {
-      ipcMain.send(channel, payload);
+      send(channel, payload);
     } catch (error) {
-      log("error", "ipc", error);
+      log("error", "send", error);
     }
   }
 
