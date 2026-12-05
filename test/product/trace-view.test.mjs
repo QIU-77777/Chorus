@@ -250,7 +250,10 @@ test('轨迹容器较窄时使用底部模态，不预留 400px，并随容器�
   await inspector.waitFor({ state: 'visible' })
   assert.equal(await inspector.evaluate((el) => el.matches(':modal')), false, '1200px 视口减去侧栏后容器仍较宽')
   await page.setViewportSize({ width: 900, height: 844 })
-  await page.waitForFunction(() => document.querySelector('[data-testid="trace-inspector"]').matches(':modal'))
+  await page.waitForFunction(() => {
+    const inspector = document.querySelector('[data-testid="trace-inspector"]')
+    return inspector.matches(':modal') && getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd === '0px'
+  })
   const dimensions = await page.evaluate(() => ({
     container: document.querySelector('[data-testid="trace-view"]').getBoundingClientRect().width,
     padding: getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd,
@@ -261,7 +264,7 @@ test('轨迹容器较窄时使用底部模态，不预留 400px，并随容器�
   assert.equal(dimensions.padding, '0px')
   assert.ok(dimensions.panel.width <= dimensions.viewport + 1)
   await page.setViewportSize({ width: 861, height: 844 })
-  await page.waitForFunction(() => document.querySelector('[data-testid="trace-inspector"]').matches(':modal'))
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd === '0px')
   assert.equal(await page.locator('.trace-workspace').evaluate((el) => getComputedStyle(el).paddingInlineEnd), '0px')
   await sidebarStyle.evaluate((el) => el.remove())
 })
