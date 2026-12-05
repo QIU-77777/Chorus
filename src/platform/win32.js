@@ -42,9 +42,7 @@ export function createWin32Platform(opts = {}) {
     const explicit = envValue('HOME', env)
     if (explicit) return explicit
     const appData = env.APPDATA || join(userHome, 'AppData', 'Roaming')
-    const current = join(appData, BRAND.appDataDirName)
-    const legacy = join(appData, BRAND.legacyAppDataDirName)
-    return !existsSync(current) && existsSync(legacy) ? legacy : current
+    return join(appData, BRAND.appDataDirName)
   }
 
   /** 密文文件位置：成员在成员目录下，内部作用域在 <home>/secrets/<scope>/ */

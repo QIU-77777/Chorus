@@ -16,22 +16,13 @@ CHORUS_NPM_NAME="@qiu77777/chorus"
 CHORUS_HOME_DIR_NAME=".chorus"
 CHORUS_LAUNCHD_LABEL="ai.qiguang.chorus"
 CHORUS_KEYCHAIN_SERVICE="chorus"
-CHORUS_LEGACY_KEYCHAIN_SERVICE="ocb"
 PROFILE_BEGIN="# >>> chorus >>>"
 PROFILE_END="# <<< chorus <<<"
 
-DRY_RUN="${CHORUS_INSTALL_DRY_RUN:-${OCB_INSTALL_DRY_RUN:-0}}"
+DRY_RUN="${CHORUS_INSTALL_DRY_RUN:-0}"
 DATA_CHOICE=""   # keep | remove | 空（询问）
 ASSUME_YES=0
-if [ -n "${CHORUS_HOME:-}" ]; then
-  HOME_DIR="$CHORUS_HOME"
-elif [ -n "${OCB_HOME:-}" ]; then
-  HOME_DIR="$OCB_HOME"
-elif [ ! -d "$HOME/$CHORUS_HOME_DIR_NAME" ] && [ -d "$HOME/.ocb" ]; then
-  HOME_DIR="$HOME/.ocb"
-else
-  HOME_DIR="$HOME/$CHORUS_HOME_DIR_NAME"
-fi
+HOME_DIR="${CHORUS_HOME:-$HOME/$CHORUS_HOME_DIR_NAME}"
 CHORUS_BIN=""
 
 say() { printf '%s\n' "$*"; }
@@ -181,15 +172,11 @@ choose_data() {
 
 remove_keychain_items() {
   # 成员密钥以固定 service 名存放在钥匙串。逐条删除直到没有匹配项（上限防止死循环）
-  total=0
-  for service in "$CHORUS_KEYCHAIN_SERVICE" "$CHORUS_LEGACY_KEYCHAIN_SERVICE"; do
-    i=0
-    while [ "$i" -lt 500 ] && security delete-generic-password -s "$service" >/dev/null 2>&1; do
-      i=$((i + 1))
-    done
-    total=$((total + i))
+  i=0
+  while [ "$i" -lt 500 ] && security delete-generic-password -s "$CHORUS_KEYCHAIN_SERVICE" >/dev/null 2>&1; do
+    i=$((i + 1))
   done
-  say "已清除钥匙串里的 $total 条成员密钥"
+  say "已清除钥匙串里的 $i 条成员密钥"
 }
 
 handle_data() {
@@ -203,7 +190,7 @@ handle_data() {
       ;;
     remove)
       if [ "$DRY_RUN" = 1 ]; then
-        say "  [dry-run] 清除钥匙串里 service=$CHORUS_KEYCHAIN_SERVICE 与 service=$CHORUS_LEGACY_KEYCHAIN_SERVICE 的条目"
+        say "  [dry-run] 清除钥匙串里 service=$CHORUS_KEYCHAIN_SERVICE 的条目"
         say "  [dry-run] rm -rf $HOME_DIR"
       else
         remove_keychain_items

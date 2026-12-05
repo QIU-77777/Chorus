@@ -280,4 +280,4 @@ line('   · 回调配置   card.action.trigger，选「使用长连接接收回�
 line('   · 权限       im:message / im:message:send_as_bot / im:chat:readonly')
 line('   · 发布版本   权限和事件改完必须发版才生效')
 line()
-line(`配置目录：$CHORUS_CONFIG_DIR（兼容旧 OCB_CONFIG_DIR）> ~/.config/chorus`)
+line(`配置目录：$CHORUS_CONFIG_DIR > ~/.config/chorus`)

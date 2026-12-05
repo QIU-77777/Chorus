@@ -26,15 +26,13 @@ $ChorusAppDataDirName = 'chorus'
 $NodeMinMajor = 20
 $NodeLtsLine = 'v22.x'
 
-$DryRun = ($env:CHORUS_INSTALL_DRY_RUN -eq '1' -or $env:OCB_INSTALL_DRY_RUN -eq '1')
+$DryRun = ($env:CHORUS_INSTALL_DRY_RUN -eq '1')
 $OpenBrowser = $true
 $Autostart = $true
-$Package = if ($env:CHORUS_PACKAGE) { $env:CHORUS_PACKAGE } elseif ($env:OCB_PACKAGE) { $env:OCB_PACKAGE } else { $ChorusReleaseUrl }
-$NodeMirror = if ($env:CHORUS_NODE_MIRROR) { $env:CHORUS_NODE_MIRROR.TrimEnd('/') } elseif ($env:OCB_NODE_MIRROR) { $env:OCB_NODE_MIRROR.TrimEnd('/') } else { 'https://nodejs.org/dist' }
+$Package = if ($env:CHORUS_PACKAGE) { $env:CHORUS_PACKAGE } else { $ChorusReleaseUrl }
+$NodeMirror = if ($env:CHORUS_NODE_MIRROR) { $env:CHORUS_NODE_MIRROR.TrimEnd('/') } else { 'https://nodejs.org/dist' }
 $AppData = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $HOME 'AppData\Roaming' }
-$CurrentHome = Join-Path $AppData $ChorusAppDataDirName
-$LegacyHome = Join-Path $AppData 'ocb'
-$HomeDir = if ($env:CHORUS_HOME) { $env:CHORUS_HOME } elseif ($env:OCB_HOME) { $env:OCB_HOME } elseif ((-not (Test-Path $CurrentHome)) -and (Test-Path $LegacyHome)) { $LegacyHome } else { $CurrentHome }
+$HomeDir = if ($env:CHORUS_HOME) { $env:CHORUS_HOME } else { Join-Path $AppData $ChorusAppDataDirName }
 $RuntimeDir = Join-Path $HomeDir 'runtime'
 $script:OriginalPathEntries = @($env:Path -split ';' | Where-Object { $_ })
 
@@ -221,7 +219,7 @@ function Ensure-UserPath {
     # 已经在用户 PATH 或安装前的会话 PATH 里的目录不重复添加
     $dirs = @($candidates | Select-Object -Unique | Where-Object { ($entries -notcontains $_) -and ($script:OriginalPathEntries -notcontains $_) })
     if ($dirs.Count -eq 0) { return }
-    if ($env:CHORUS_NO_MODIFY_PATH -eq '1' -or $env:OCB_NO_MODIFY_PATH -eq '1') {
+    if ($env:CHORUS_NO_MODIFY_PATH -eq '1') {
         Warn "$ChorusCommand 所在目录不在 PATH 中。请自行把 $($dirs -join '；') 加入用户 PATH。"
         return
     }

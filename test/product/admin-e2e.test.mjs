@@ -904,17 +904,6 @@ test('模拟层：状态对照——密钥缺失去账号，未登录去登录�
   await page.ctx.close()
 })
 
-test('模拟层：常用目录保存在设置里，并把浏览器里旧的常用目录一次性迁移过去', skip, async () => {
-  const page = await newPage()
-  await page.addInitScript(() => localStorage.setItem('ocb.favDirs', JSON.stringify(['/Users/demo/old-fav'])))
-  await page.goto(mockUrl('busy', '#/m/atlas/environment'))
-  await page.getByTestId('env-select').waitFor()
-  await page.waitForFunction(() => window.__chorusMock.settings.favoriteDirs.length === 1)
-  assert.deepEqual(await page.evaluate(() => window.__chorusMock.settings.favoriteDirs), ['/Users/demo/old-fav'])
-  assert.equal(await page.evaluate(() => localStorage.getItem('ocb.favDirs')), null, '迁移后删除本地副本')
-  await page.ctx.close()
-})
-
 test('深色模式跟随系统', skip, async () => {
   const page = await newPage({ colorScheme: 'dark' })
   await page.goto(mockUrl('busy'))

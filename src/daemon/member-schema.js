@@ -33,7 +33,7 @@ export const RESERVED_ENV_KEYS = new Set([
   'GH_TOKEN', 'GITHUB_TOKEN', 'GH_CONFIG_DIR', 'GIT_CONFIG_COUNT',
   'LARKSUITE_CLI_CONFIG_DIR', 'FEISHU_APP_ID', 'FEISHU_APP_SECRET', 'FEISHU_DOMAIN',
 ])
-const RESERVED_ENV_PREFIXES = ['XDG_', 'GIT_AUTHOR_', 'GIT_COMMITTER_', 'GIT_CONFIG_', 'CHORUS_', 'OCB_']
+const RESERVED_ENV_PREFIXES = ['XDG_', 'GIT_AUTHOR_', 'GIT_COMMITTER_', 'GIT_CONFIG_', 'CHORUS_']
 
 /**
  * 权限策略：本地 agent 经 ACP session/request_permission 申请操作时，桥接如何处理。

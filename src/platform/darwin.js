@@ -27,19 +27,12 @@ export function createDarwinPlatform(opts = {}) {
   const exec = opts.exec || defaultExec
   const userHome = opts.homeDir || homedir()
   const keychainService = opts.keychainService || BRAND.keychainService
-  const legacyKeychainService = opts.keychainService ? null : BRAND.legacyKeychainService
   const launchAgentsDir = opts.launchAgentsDir || join(userHome, 'Library', 'LaunchAgents')
   const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : 501)
   const label = opts.launchdLabel || BRAND.launchdLabel
   const plistPath = join(launchAgentsDir, `${label}.plist`)
 
-  const chorusHome = () => {
-    const explicit = envValue('HOME', env)
-    if (explicit) return explicit
-    const current = join(userHome, BRAND.homeDirName)
-    const legacy = join(userHome, BRAND.legacyHomeDirName)
-    return !existsSync(current) && existsSync(legacy) ? legacy : current
-  }
+  const chorusHome = () => envValue('HOME', env) || join(userHome, BRAND.homeDirName)
 
   // 值统一 base64 后存入：多行私钥（GitHub App 的 PEM）与引号、反斜杠都不会破坏 security -i 的行语法
   const encode = (v) => Buffer.from(String(v), 'utf8').toString('base64')
@@ -61,9 +54,7 @@ export function createDarwinPlatform(opts = {}) {
       }
     },
     async get(ref) {
-      const read = async (service) => exec('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account(ref), '-w'])
-      let r = await read(keychainService)
-      if (r.code === 44 && legacyKeychainService) r = await read(legacyKeychainService)
+      const r = await exec('/usr/bin/security', ['find-generic-password', '-s', keychainService, '-a', account(ref), '-w'])
       if (r.code === 44) return null // errSecItemNotFound
       if (r.code !== 0) throw new Error(`读取 Keychain 失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
       return decode(r.stdout)
@@ -72,14 +63,10 @@ export function createDarwinPlatform(opts = {}) {
       return (await secrets.get(ref)) !== null
     },
     async delete(ref) {
-      const services = legacyKeychainService ? [keychainService, legacyKeychainService] : [keychainService]
-      let deleted = false
-      for (const service of services) {
-        const r = await exec('/usr/bin/security', ['delete-generic-password', '-s', service, '-a', account(ref)])
-        if (r.code === 0) deleted = true
-        else if (r.code !== 44) throw new Error(`删除 Keychain 条目失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
-      }
-      return deleted
+      const r = await exec('/usr/bin/security', ['delete-generic-password', '-s', keychainService, '-a', account(ref)])
+      if (r.code === 0) return true
+      if (r.code === 44) return false
+      throw new Error(`删除 Keychain 条目失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
     },
   }
 

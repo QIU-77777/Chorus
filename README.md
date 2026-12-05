@@ -262,7 +262,7 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 | `chorus autostart enable\|disable\|status [--dry-run]` | 开启、关闭或查看开机自启；`--dry-run` 只打印将要执行的命令与文件 |
 | `chorus --version` | 显示版本 |
 
-`--home <目录>` 或环境变量 `CHORUS_HOME` 可以改变数据目录。旧环境变量 `OCB_HOME` 仍作为回退。新安装使用 Chorus 数据目录；如果新目录不存在且旧目录存在，则继续使用旧目录，避免已有 Bot 数据丢失。管理页面「设置」里的「开机自启」开关与 `chorus autostart` 是同一个功能。
+`--home <目录>` 或环境变量 `CHORUS_HOME` 可以改变数据目录。管理页面「设置」里的「开机自启」开关与 `chorus autostart` 是同一个功能。
 
 ---
 
@@ -270,10 +270,10 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 
 | 项目 | macOS | Windows |
 |---|---|---|
-| 数据目录 | `~/.chorus`；旧 `~/.ocb` 存在时继续使用 | `%APPDATA%\chorus`；旧 `%APPDATA%\ocb` 存在时继续使用 |
+| 数据目录 | `~/.chorus` | `%APPDATA%\chorus` |
 | 安装脚本 | `install.sh`（POSIX sh） | `install.ps1`（PowerShell 5.1 或 7） |
 | 开机自启 | launchd LaunchAgent `ai.qiguang.chorus`，登录后启动，异常退出自动重启 | 任务计划程序任务 `Chorus Daemon`，登录时运行，使用当前用户权限，不需要管理员 |
-| Bot 密钥 | 系统钥匙串（主 service 名 `chorus`，读取回退旧 service `ocb`，写入新 service） | DPAPI 加密文件，只有同一个 Windows 用户能解开 |
+| Bot 密钥 | 系统钥匙串（service 名 `chorus`） | DPAPI 加密文件，只有同一个 Windows 用户能解开 |
 | 停止进程 | 向进程组发送 SIGTERM，超时后 SIGKILL | `taskkill /T`，超时后 `/F` |
 | 沙盒里的登录目录 | 符号链接 | 目录联接；文件依次尝试符号链接、硬链接、复制 |
 | `gh` 包装脚本 | shell 脚本 | `.cmd` 文件 |

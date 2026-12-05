@@ -9,8 +9,8 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /**
  * 配置目录。按优先级：
  *
- *   1. `$CHORUS_CONFIG_DIR`，并回退读取旧 `$OCB_CONFIG_DIR`
- *   2. `~/.config/chorus`；新目录不存在且旧目录存在时继续使用旧目录
+ *   1. `$CHORUS_CONFIG_DIR`
+ *   2. `~/.config/chorus`
  *
  * 配置统一放家目录：appSecret 不落在仓库工作树里，换个目录、
  * 换个 clone 启动都读同一份，不会因为「从哪儿启动」换配置。
@@ -21,9 +21,7 @@ const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export function resolveConfigDir({ env = process.env, homeDir = homedir() } = {}) {
   const explicit = envValue('CONFIG_DIR', env)
   if (explicit) return resolve(explicit)
-  const current = join(homeDir, '.config', 'chorus')
-  const legacy = join(homeDir, '.config', 'opencode-feishu-bridge')
-  return !existsSync(current) && existsSync(legacy) ? legacy : current
+  return join(homeDir, '.config', 'chorus')
 }
 
 export const CONFIG_DIR = resolveConfigDir()

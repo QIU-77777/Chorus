@@ -29,18 +29,18 @@
 9. 平台：macOS 与 Windows 都要支持。平台相关部分（路径、进程启动与终止、密钥存储、开机自启、打开浏览器）隔离成一个 `src/platform/` 接口，各平台一个实现文件。开机自启：macOS launchd LaunchAgent，Windows 任务计划程序。
 10. 前端：零构建。原生 ES 模块 + Web Components，不引入框架与打包工具。仅中文，所有文案集中在一个文件（例如 admin/public/copy.zh.js），将来加英文只翻译该文件。信息架构：首次引导 → 成员墙 → 成员详情（身份、工作目录、权限、会话）→ 群与协作。旧「实例/日志/会话」页并入成员详情与高级设置。设计规范：不加多余的次级标签与说明文字，靠布局表达；必要说明放进提示气泡，默认不显示；空状态、加载态、错误态都要有；状态通过轮询或 SSE 实时更新。
 11. 群与协作：成员详情提供「加入群聊」——列出机器人已在的群，并给出邀请方式让用户把机器人拉进新群；「成员间互相可见/可 @」开关替代手写 listen/allowlist；白名单改为「谁能使唤这个成员」的人员选择器（从群成员里勾选），默认仅创建者本人。
-12. 迁移：导入旧实例（`~/.config/opencode-feishu-bridge`、`-lil-k`、`-lil-o`、`-lil-p`）的配置、飞书凭证、GitHub 身份、白名单、群与话题会话绑定。旧会话在 ACP 下不能恢复，显示为只读历史，群里下一条消息开新会话。导入过程只读旧目录，绝不修改、绝不停止、绝不卸载用户正在运行的旧进程（卸载旧 plist 的动作做成页面上用户主动点击的一键操作，开发与测试期间不执行）。
+12. 迁移：导入旧实例的配置、飞书凭证、GitHub 身份、白名单、群与话题会话绑定。旧会话在 ACP 下不能恢复，显示为只读历史，群里下一条消息开新会话。导入过程只读旧目录，绝不修改、绝不停止、绝不卸载用户正在运行的旧进程（卸载旧 plist 的动作做成页面上用户主动点击的一键操作，开发与测试期间不执行）。
 13. 安装与发布：npm 全局包，命令名 `chorus`（品牌名与命令名放在单一常量处，将来更名只改一处）。安装脚本两份：macOS `curl | sh`，Windows PowerShell；检查并安装 Node ≥ 20，装完启动守护进程、注册开机自启、打开浏览器。
 14. 运行时依赖尽量少：@larksuiteoapi/node-sdk、@agentclientprotocol/sdk，另外仅在不可避免时才加。
 
 ## 目录与环境约定
 
-- 产品数据目录 `CHORUS_HOME`：默认 macOS `~/.chorus`，Windows `%APPDATA%\chorus`；环境变量 `CHORUS_HOME` 优先，并回退读取旧 `OCB_HOME`。新目录不存在且旧数据目录存在时继续使用旧目录。**所有开发与测试一律使用临时 `CHORUS_HOME`（如 /tmp/chorus-test-xxx），不得读写真实 `~/.chorus` 或 `~/.ocb`，不得读写 `~/.config/chorus*` 与 `~/.config/opencode-feishu-bridge*` 的内容（迁移的离线测试用 fixture 拷贝）。**
+- 产品数据目录 `CHORUS_HOME`：默认 macOS `~/.chorus`，Windows `%APPDATA%\chorus`；环境变量 `CHORUS_HOME` 可覆盖。**所有开发与测试一律使用临时 `CHORUS_HOME`（如 /tmp/chorus-test-xxx），不得读写真实 `~/.chorus` 或 `~/.config/chorus*` 的内容（迁移的离线测试用 fixture 拷贝）。**
 - 守护进程固定监听 127.0.0.1，端口可配置，默认写入 `CHORUS_HOME/daemon.json`（含端口、pid）。
 
 ## 全局禁令
 
-- 不得停止、重启、修改正在运行的旧桥接进程与其 launchd 服务（`ai.qiguang.ocbridge.*`）、配置目录、state.json。
+- 不得停止、重启、修改正在运行的旧桥接进程与其 launchd 服务、配置目录、state.json。
 - 不得向真实飞书群发消息，除非任务明确写了「真实飞书验收」且由主调度者授权。
 - 不得在主分支（main）提交；所有提交只落在自己的 worktree 分支上，一个任务合成清晰的少量提交即可。
 - 不得提交任何密钥。
