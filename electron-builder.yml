@@ -2,7 +2,7 @@ appId: com.codebridge.ocb
 productName: CodeBridge
 
 directories:
-  output: release
+  output: dist/desktop
   buildResources: build
 
 files:

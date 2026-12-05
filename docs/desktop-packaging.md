@@ -30,11 +30,13 @@ npx electron-builder --mac --arm64 --x64
 npx electron-builder --win --x64
 ```
 
-Windows 安装包需要在 Windows 上构建，或在 macOS、Linux 构建环境中安装并配置 Wine。
+Windows 配置同时生成 NSIS 安装程序与 ZIP 压缩包。Windows 安装包需要在 Windows 上构建，或在 macOS、Linux 构建环境中安装并配置 Wine。
+
+发布工作流会分别构建 macOS 的 arm64、x64 产物和 Windows 的 x64 产物，再从 `dist/desktop/` 上传到 GitHub Release。
 
 ## 产物
 
-产物写入 `release/`：
+产物写入 `dist/desktop/`：
 
 | 平台 | 产物 | 文件名 |
 | --- | --- | --- |
@@ -93,7 +95,7 @@ export APPLE_KEYCHAIN_PROFILE='<notarytool-profile>'
 本地未签名构建可以关闭证书自动发现：
 
 ```sh
-CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --x64
+CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac --arm64 --x64 --config.mac.notarize=false
 ```
 
 未设置签名身份和公证凭据时，不会生成经过签名或公证的发行版本。
