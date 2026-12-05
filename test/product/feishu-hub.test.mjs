@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { startTestDaemon } from './helpers.mjs'
 import { startFeishuMock, fakeWs, groupMsg, privateMsg } from './feishu-mock.mjs'
 import { createFeishuHubModule } from '../../src/feishu-hub/index.js'
+import { ChannelTransport } from '../../src/channels/index.js'
 import { SCOPES } from '../../src/feishu-hub/requirements.js'
 import { readFileSync, writeFileSync } from 'node:fs'
 
@@ -59,6 +60,25 @@ test('连接：回填 botOpenId 与 botName，状态可查，重复 connect 先�
     await e.hub.disconnect('alice')
     await e.hub.disconnect('alice') // 幂等
     assert.equal(e.hub.status('alice').state, 'disconnected')
+  } finally { await e.close() }
+})
+
+test('Hub transport 通过 ChannelTransport 向代办人私聊直发文本与卡片', async () => {
+  const e = await env()
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    const channel = new ChannelTransport({ memberId: 'alice', feishu: e.hub.transport('alice') })
+    const attemptedAt = Date.now()
+    const textId = await channel.sendDirectText('ou_owner', '私有结果', { uuid: 'routine-direct-text', requireMessageId: true, attemptedAt })
+    const cardId = await channel.sendDirectCard('ou_owner', { body: { elements: [{ tag: 'div', text: { tag: 'lark_md', content: '私有卡片' } }] } })
+    assert.match(textId, /^om_/)
+    assert.match(cardId, /^om_/)
+    const sends = e.mock.log.filter((entry) => entry.method === 'POST' && entry.path === '/open-apis/im/v1/messages')
+    assert.equal(sends.length, 2)
+    assert.deepEqual(sends.map((entry) => entry.query.receive_id_type), ['open_id', 'open_id'])
+    assert.deepEqual(sends.map((entry) => entry.body.receive_id), ['ou_owner', 'ou_owner'])
+    assert.deepEqual(sends.map((entry) => entry.body.msg_type), ['text', 'interactive'])
+    assert.equal(sends[0].body.uuid, 'routine-direct-text')
   } finally { await e.close() }
 })
 
