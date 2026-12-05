@@ -6,17 +6,18 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from '..
 import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { ErrorBlock, StateBlock } from '../ui/blocks.js'
-import { clockSeconds, clockTime, kTokens, shortDuration } from '../core/util.js'
+import { clockSeconds, kTokens, shortDuration } from '../core/util.js'
 
 const LANES = [
   { id: 'input', label: t.trace.lanes.input },
   { id: 'model', label: t.trace.lanes.model },
   { id: 'tool', label: t.trace.lanes.tool },
 ]
-const ROW_HEIGHT = 16
-const ROW_GAP = 4
+const ROW_HEIGHT = 6
+const ROW_GAP = 2
 const MIN_BAR_WIDTH = 6
 const TOOLTIP_ID = 'trace-event-tooltip'
+const NARROW = '(max-width: 760px)'
 
 const timeOf = (value) => {
   const ms = Date.parse(value)
@@ -160,15 +161,44 @@ function turnUserId(turn) {
   return eventDomId(turn, event || { id: `${turn.runId || 'turn'}-user` })
 }
 
-function locateEvent(id, active) {
+function relativeTime(event, turn) {
+  const start = timeOf(event.startAt)
+  const turnStart = timeOf(turn?.startedAt)
+  if (start == null || turnStart == null) return ''
+  const elapsed = Math.max(0, start - turnStart)
+  return elapsed < 1000 ? `+${Math.round(elapsed)} ${t.trace.milliseconds}` : `+${shortDuration(elapsed)}`
+}
+
+function taskFirstLine(turn) {
+  const user = turn.userMessage || (turn.events || []).find((event) => event.type === 'user')
+  const text = textOf(user?.text || user?.content || turn.runId || t.trace.types.user)
+  return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || t.trace.types.user
+}
+
+function toolObject(tool) {
+  const input = tool?.input ?? {}
+  if (typeof input === 'string') return input
+  return input.path || input.file_path || input.filePath || input.command || input.query || input.url || tool?.name || t.trace.types['tool_call']
+}
+
+function eventBody(event) {
+  if (event.type === 'context') return t.trace.viewPrompt
+  if (event.type === 'thought') return event.content || event.summary || eventTitle(event)
+  if (event.type === 'tool_call') {
+    const tool = event.tool || {}
+    const object = toolObject(tool)
+    return [tool.name || event.title || t.trace.types['tool_call'], object, tool.status].filter(Boolean).join(' · ')
+  }
+  if (event.type === 'usage') return null
+  return event.content || event.summary || eventTitle(event)
+}
+
+function locateEvent(id) {
   const element = document.getElementById(id)
   if (!element) return
-  const disclosure = element.closest('details')
-  if (disclosure) disclosure.open = true
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   element.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' })
   element.focus({ preventScroll: true })
-  active(id)
 }
 
 export function TraceView({
@@ -185,7 +215,7 @@ export function TraceView({
 }) {
   const list = useMemo(() => (turns || (turn ? [turn] : [])).filter(Boolean), [turns, turn])
   const [innerQuery, setInnerQuery] = useState('')
-  const [activeId, setActiveId] = useState(null)
+  const [selection, setSelection] = useState(null)
   const pendingLocate = useRef(null)
   const query = controlledQuery ?? innerQuery
   const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -196,7 +226,7 @@ export function TraceView({
   }
 
   const filtered = useMemo(() => list.map((item) => {
-    const events = (item.events || []).filter((event) => eventMatches(event, normalizedQuery))
+    const events = (item.events || []).filter((event) => event.type !== 'usage' && eventMatches(event, normalizedQuery))
     const userText = [item.userMessage?.text, item.userMessage?.senderName].map(textOf).join(' ').toLocaleLowerCase()
     const userMatch = !!normalizedQuery && userText.includes(normalizedQuery)
     const match = !normalizedQuery || userMatch || events.length > 0
@@ -212,30 +242,35 @@ export function TraceView({
     if (!pendingLocate.current) return
     const id = pendingLocate.current
     pendingLocate.current = null
-    if (visibleIds.has(id)) locateEvent(id, setActiveId)
+    if (visibleIds.has(id)) locateEvent(id)
   }, [visibleIds])
 
-  const locate = (id) => {
+  const selectEvent = (id) => {
+    let found = null
+    for (const item of list) {
+      const event = (item.events || []).find((candidate) => eventDomId(item, candidate) === id)
+      if (event) { found = { turn: item, event }; break }
+    }
+    if (!found) return
     if (!visibleIds.has(id)) {
       pendingLocate.current = id
       setQuery('')
-      return
     }
-    locateEvent(id, setActiveId)
+    setSelection(found)
   }
 
   if (loading && !list.length) return html`<${StateBlock} kind="loading" />`
   if (error && !list.length) return html`<${ErrorBlock} error=${error} />`
   if (!list.length) return emptyFallback || html`<${StateBlock} kind="empty" title=${t.trace.empty} />`
 
-  const eventCount = list.reduce((count, item) => count + (item.events || []).length, 0)
+  const eventCount = list.reduce((count, item) => count + (item.events || []).filter((event) => event.type !== 'usage').length, 0)
   const matchingEvents = filtered.reduce((count, item) => count + item.events.length, 0)
 
-  return html`<section class=${`trace-view ${className}`.trim()} data-testid="trace-view">
+  return html`<section class=${`trace-view ${selection ? 'has-inspector' : ''} ${className}`.trim()} data-testid="trace-view">
     ${truncated ? html`<div class="trace-notice" role="status">${t.trace.truncated}</div>` : null}
-    <${TraceTimeline} turns=${list} onLocate=${locate} />
+    <${TraceTimeline} turns=${list} onLocate=${selectEvent} />
     <div class="trace-details-head">
-      <div>
+      <div class="trace-details-title">
         <h2>${title}</h2>
         <p class="muted">${t.trace.summary.replace('{turns}', list.length).replace('{events}', eventCount)}</p>
       </div>
@@ -253,11 +288,14 @@ export function TraceView({
       </label>
     </div>
     ${normalizedQuery ? html`<p class="trace-result-count" role="status">${t.trace.results.replace('{turns}', filtered.length).replace('{events}', matchingEvents)}</p>` : null}
-    ${filtered.length
-      ? html`<div class="trace-turns" data-testid="trace-turns">
-          ${filtered.map(({ turn: item, events }) => html`<${TraceTurnDetail} key=${item.runId || item.startedAt} turn=${item} events=${events} activeId=${activeId} onLocate=${locate} />`)}
-        </div>`
-      : html`<${StateBlock} kind="empty" title=${t.trace.noResults} />`}
+    <div class="trace-workspace">
+      ${filtered.length
+        ? html`<div class="trace-turns" data-testid="trace-turns">
+            ${filtered.map(({ turn: item, events }) => html`<${TraceTurnDetail} key=${item.runId || item.startedAt} turn=${item} events=${events} activeId=${selection ? eventDomId(selection.turn, selection.event) : null} onSelect=${selectEvent} />`)}
+          </div>`
+        : html`<${StateBlock} kind="empty" title=${t.trace.noResults} />`}
+    </div>
+    <${TraceInspector} selection=${selection} onClose=${() => setSelection(null)} />
   </section>`
 }
 
@@ -304,7 +342,7 @@ function TraceTimeline({ turns, onLocate }) {
   }
 
   if (!lanes.some((lane) => lane.rows.length)) {
-    return html`<section class="trace-overview card"><div class="section"><h2>${t.trace.overview}</h2><p class="muted">${t.trace.noTimeline}</p></div></section>`
+    return html`<section class="trace-overview"><p class="muted">${t.trace.noTimeline}</p></section>`
   }
 
   const ticks = Array.from({ length: 5 }, (_, index) => ({
@@ -312,13 +350,7 @@ function TraceTimeline({ turns, onLocate }) {
     at: domain.start + domain.duration * (index / 4),
   }))
 
-  return html`<section class="trace-overview card" aria-label=${t.trace.overview} data-testid="trace-timeline">
-    <div class="trace-overview-head">
-      <h2>${t.trace.overview}</h2>
-      <div class="trace-legend" aria-label=${t.trace.legend}>
-        ${['user', 'context', 'thought', 'message', 'tool_call'].map((type) => html`<span key=${type}><i class=${`trace-swatch trace-kind-${type}`}></i>${t.trace.types[type]}</span>`)}
-      </div>
-    </div>
+  return html`<section class="trace-overview" aria-label=${t.trace.overview} data-testid="trace-timeline">
     <div class="trace-chart-layout">
       <div class="trace-lane-labels" aria-hidden="true">
         <div class="trace-axis-spacer"></div>
@@ -327,7 +359,7 @@ function TraceTimeline({ turns, onLocate }) {
       <div class="trace-chart-scroll" tabindex="0" role="region" aria-label=${t.trace.scrollRegion} onScroll=${() => { if (Date.now() - shownAt.current > 160) hideTooltip() }}>
         <div class="trace-chart">
           <div class="trace-axis">
-            ${ticks.map((tick) => html`<span key=${tick.fraction} style=${{ left: `${tick.fraction * 100}%` }}>${domain.duration >= 86400e3 ? clockTime(tick.at) : clockSeconds(tick.at)}</span>`)}
+            ${ticks.map((tick) => html`<span key=${tick.fraction} style=${{ left: `${tick.fraction * 100}%` }}>${clockSeconds(tick.at)}</span>`)}
           </div>
           ${lanes.map((lane) => html`<div key=${lane.id} class="trace-lane" data-lane=${lane.id} style=${{ height: `${lane.height}px` }}>
             ${lane.rows.flatMap((row, rowIndex) => row.items.map(({ event, turn, start, end }) => {
@@ -371,116 +403,138 @@ function TraceTimeline({ turns, onLocate }) {
   </section>`
 }
 
-function TraceTurnDetail({ turn, events, activeId, onLocate }) {
-  const user = turn.userMessage || (turn.events || []).find((event) => event.type === 'user')
-  const userId = turnUserId(turn)
+function TraceTurnDetail({ turn, events, activeId, onSelect }) {
   const duration = turn.startedAt ? Math.max(0, (timeOf(turn.endedAt) ?? Date.now()) - timeOf(turn.startedAt)) : null
   const tokens = turnTokens(turn)
 
   return html`<article class="trace-turn" data-testid="trace-turn" data-run-id=${turn.runId || ''}>
     <header class="trace-turn-head">
-      <div class="trace-turn-title">
-        <span class="label-eyebrow">${t.trace.turn.replace('{n}', turn.index ?? '—')}</span>
-        <span class="pill trace-status" data-status=${turn.status || 'unknown'}>${statusText(turn.status)}</span>
-      </div>
+      <h3 class="trace-turn-title">${taskFirstLine(turn)}</h3>
       <div class="trace-turn-facts">
-        <span>${turn.startedAt ? clockSeconds(turn.startedAt) : '—'}</span>
+        <span class="trace-turn-number">${t.trace.turn.replace('{n}', turn.index ?? '—')}</span>
+        <span class="trace-status" data-status=${turn.status || 'unknown'}>${statusText(turn.status)}</span>
         <span>${duration == null ? '—' : formatDuration(duration)}</span>
         <span>${t.trace.tokens.replace('{n}', kTokens(tokens))}</span>
       </div>
     </header>
-    ${user ? html`<div
-      id=${userId}
-      class=${`trace-user-message${activeId === userId ? ' is-active' : ''}`}
-      tabindex="-1"
-      data-trace-event=${userId}
-    >
-      <div class="trace-user-meta"><span>${user.senderName || t.trace.types.user}</span><time>${user.at ? clockSeconds(user.at) : ''}</time></div>
-      <p>${textOf(user.text || user.content)}</p>
-    </div>` : null}
     <div class="trace-events">
-      ${events.filter((event) => event.type !== 'user').map((event) => html`<${TraceEventDetail} key=${event.id || `${event.type}-${event.startAt}`} event=${event} turn=${turn} active=${activeId === eventDomId(turn, event)} />`)}
+      ${events.filter((event) => event.type !== 'user' && event.type !== 'usage').map((event) => html`<${TraceEventRow} key=${event.id || `${event.type}-${event.startAt}`} event=${event} turn=${turn} active=${activeId === eventDomId(turn, event)} onSelect=${onSelect} />`)}
     </div>
   </article>`
 }
 
-function EventFrame({ event, turn, active, children }) {
+function TraceEventRow({ event, turn, active, onSelect }) {
   const id = eventDomId(turn, event)
-  return html`<article
+  const body = eventBody(event)
+  const icon = eventIcon(event)
+  const elapsed = timeOf(event.endAt) - timeOf(event.startAt)
+  return html`<button
+    type="button"
     id=${id}
-    class=${`trace-event trace-event-${event.type}${active ? ' is-active' : ''}`}
-    tabindex="-1"
+    class=${`trace-event-row trace-event-${event.type}${active ? ' is-active' : ''}`}
     data-trace-event=${id}
     data-event-type=${event.type}
+    onClick=${() => onSelect(id)}
   >
-    <div class="trace-event-meta">
-      <time class="mono">${event.startAt ? clockSeconds(event.startAt) : '—'}</time>
-      <span class="trace-event-type">${t.trace.types[event.type] || t.trace.types.unknown}</span>
-      <span class="mono">${formatDuration(timeOf(event.endAt) - timeOf(event.startAt))}</span>
-      ${event.tool?.status ? html`<span class="tag">${event.tool.status}</span>` : null}
-    </div>
-    <h4>${eventTitle(event)}</h4>
-    ${event.summary ? html`<p class="trace-event-summary">${textOf(event.summary)}</p>` : null}
-    ${children}
-  </article>`
+    <span class=${`trace-event-icon ${icon}`} aria-hidden="true">${icon === 'thought' ? '◇' : icon === 'tool_call' ? '›' : icon === 'context' ? '‹' : '·'}</span>
+    <span class="trace-event-body">${body}</span>
+    <span class="trace-event-time">${elapsed > 0 ? formatDuration(elapsed) : relativeTime(event, turn)}</span>
+  </button>`
 }
 
-function TraceEventDetail({ event, turn, active }) {
-  if (event.type === 'context') {
-    const prompt = event.metadata?.prompt ?? event.content ?? ''
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-      <details class="fold trace-disclosure">
-        <summary>${t.trace.expandContext}</summary>
-        <div class="fold-body"><pre class="trace-pre">${textOf(prompt)}</pre></div>
-      </details>
-    <//>`
+function eventIcon(event) {
+  if (event.type === 'tool_call' || event.type === 'permission') return 'tool_call'
+  if (event.type === 'thought') return 'thought'
+  if (event.type === 'context') return 'context'
+  return event.type
+}
+
+function TraceInspector({ selection, onClose }) {
+  const dialogRef = useRef(null)
+  const triggerRef = useRef(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (selection) {
+      triggerRef.current = document.activeElement
+      if (window.matchMedia?.(NARROW).matches) {
+        if (!dialog.open) dialog.showModal()
+      } else if (!dialog.open) dialog.show()
+    } else if (dialog.open) dialog.close()
+  }, [selection])
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const media = window.matchMedia?.(NARROW)
+    const onChange = () => {
+      if (!dialog.open) return
+      dialog.close()
+      if (media.matches) dialog.showModal()
+      else dialog.show()
+    }
+    media?.addEventListener?.('change', onChange)
+    return () => media?.removeEventListener?.('change', onChange)
+  }, [])
+
+  const close = () => {
+    dialogRef.current?.close()
+    onClose()
+    if (triggerRef.current?.isConnected) triggerRef.current.focus({ preventScroll: true })
   }
-  if (event.type === 'thought') {
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-      <details class="fold trace-disclosure">
-        <summary>${t.trace.expandThought}</summary>
-        <div class="fold-body"><pre class="trace-pre">${textOf(event.content)}</pre></div>
-      </details>
-    <//>`
-  }
-  if (event.type === 'tool_call') {
-    const tool = event.tool || {}
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-      <div class="trace-tool-fields">
-        <details class="fold trace-disclosure">
-          <summary>${t.trace.toolInput}</summary>
-          <div class="fold-body"><pre class="trace-pre">${textOf(tool.input ?? event.metadata?.input)}</pre></div>
-        </details>
-        <details class="fold trace-disclosure">
-          <summary>${t.trace.toolOutput}</summary>
-          <div class="fold-body"><pre class="trace-pre">${textOf(tool.output ?? event.content)}</pre></div>
-        </details>
+
+  const selectedEvent = selection?.event
+  const selectedTurn = selection?.turn
+  return html`<dialog
+    ref=${dialogRef}
+    class="trace-inspector"
+    data-testid="trace-inspector"
+    aria-labelledby="trace-inspector-title"
+    onCancel=${(event) => { event.preventDefault(); close() }}
+    onKeyDown=${(event) => { if (event.key === 'Escape') { event.preventDefault(); close() } }}
+    onClose=${onClose}
+  >
+    ${selection ? html`<header class="trace-inspector-head">
+      <div>
+        <h2 id="trace-inspector-title">${eventTitle(selectedEvent)}</h2>
+        <p>${t.trace.types[selectedEvent.type] || t.trace.types.unknown} · ${taskFirstLine(selectedTurn)}</p>
       </div>
-    <//>`
-  }
-  if (event.type === 'message') {
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}><div class="trace-prose">${textOf(event.content)}</div><//>`
-  }
-  if (event.type === 'usage') {
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-      <dl class="trace-usage">
-        ${['input', 'output', 'cacheRead'].filter((key) => event.tokens?.[key] != null).map((key) => html`<div key=${key}><dt>${t.trace.tokenKeys[key]}</dt><dd>${kTokens(event.tokens[key])}</dd></div>`)}
+      <button type="button" class="icon-btn" aria-label=${t.trace.closeDetail} onClick=${close}>×</button>
+    </header>
+    <div class="trace-inspector-body">
+      <dl class="trace-inspector-facts">
+        <div><dt>${t.trace.startedAt}</dt><dd class="mono">${selectedEvent.startAt || '—'}</dd></div>
+        <div><dt>${t.trace.endedAt}</dt><dd class="mono">${selectedEvent.endAt || '—'}</dd></div>
+        <div><dt>${t.trace.duration}</dt><dd>${formatDuration(timeOf(selectedEvent.endAt) - timeOf(selectedEvent.startAt))}</dd></div>
+        <div><dt>${t.trace.totalTokens}</dt><dd>${kTokens(turnTokens(selectedTurn))} token</dd></div>
       </dl>
-    <//>`
-  }
-  if (event.type === 'permission') {
-    const decision = event.metadata?.decision || event.decision
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-      ${decision ? html`<p class="trace-decision">${t.trace.decision.replace('{value}', decision)}</p>` : null}
-      ${event.content ? html`<pre class="trace-pre">${textOf(event.content)}</pre>` : null}
-    <//>`
-  }
-  if (event.type === 'error') {
-    return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-      <div class="trace-error" role="alert">${textOf(event.content || event.summary || t.trace.errorFallback)}</div>
-    <//>`
-  }
-  return html`<${EventFrame} event=${event} turn=${turn} active=${active}>
-    ${event.content ? html`<pre class="trace-pre">${textOf(event.content)}</pre>` : null}
-  <//>`
+      ${selectedEvent.type === 'context' ? html`<${InspectorSection} title=${t.trace.fullPrompt}><pre class="trace-pre">${textOf(selectedEvent.metadata?.prompt ?? selectedEvent.content)}</pre><//>` : null}
+      ${selectedEvent.type === 'thought' ? html`<${InspectorSection} title=${t.trace.thought}><pre class="trace-pre">${textOf(selectedEvent.content || selectedEvent.summary)}</pre><//>` : null}
+      ${selectedEvent.type === 'tool_call' ? html`
+        <${InspectorSection} title=${t.trace.toolInput}><pre class="trace-pre">${textOf(selectedEvent.tool?.input ?? selectedEvent.metadata?.input)}</pre><//>
+        <${InspectorSection} title=${t.trace.toolOutput}><pre class="trace-pre">${textOf(selectedEvent.tool?.output ?? selectedEvent.content)}</pre><//>
+        <${InspectorSection} title=${t.trace.toolStatus}><p>${selectedEvent.tool?.status || '—'}</p><//>
+      ` : null}
+      ${selectedEvent.type === 'message' ? html`<${InspectorSection} title=${t.trace.assistantText}><div class="trace-prose">${textOf(selectedEvent.content)}</div><//>` : null}
+      ${selectedEvent.type === 'permission' ? html`
+        <${InspectorSection} title=${t.trace.decisionTitle}><p>${t.trace.decision.replace('{value}', selectedEvent.metadata?.decision || selectedEvent.decision || '—')}</p><//>
+        ${selectedEvent.content ? html`<${InspectorSection} title=${t.trace.permission}><pre class="trace-pre">${textOf(selectedEvent.content)}</pre><//>` : null}
+      ` : null}
+      ${selectedEvent.type === 'error' ? html`<div class="trace-error" role="alert">${textOf(selectedEvent.content || selectedEvent.summary || t.trace.errorFallback)}</div>` : null}
+      ${selectedEvent.type === 'usage' ? html`<${InspectorSection} title=${t.trace.totalTokens}><p>${kTokens(turnTokens(selectedTurn))} token</p><//>` : null}
+      ${!['context', 'thought', 'tool_call', 'message', 'permission', 'error', 'usage'].includes(selectedEvent.type) && selectedEvent.content ? html`<${InspectorSection} title=${eventTitle(selectedEvent)}><pre class="trace-pre">${textOf(selectedEvent.content)}</pre><//>` : null}
+      ${selectedEvent.metadata ? html`<${InspectorSection} title=${t.trace.metadata}><pre class="trace-pre">${textOf(selectedEvent.metadata)}</pre><//>` : null}
+      ${selectedEvent.tokens ? html`<${InspectorSection} title=${t.trace.eventTokens}><${TokenFacts} tokens=${selectedEvent.tokens} /><//>` : null}
+    </div>` : null}
+  </dialog>`
+}
+
+function TokenFacts({ tokens }) {
+  if (typeof tokens === 'number') return html`<p>${kTokens(tokens)} token</p>`
+  return html`<dl class="trace-usage">${['input', 'output', 'cacheRead'].filter((key) => tokens?.[key] != null).map((key) => html`<div key=${key}><dt>${t.trace.tokenKeys[key]}</dt><dd>${kTokens(tokens[key])}</dd></div>`)}</dl>`
+}
+
+function InspectorSection({ title, children }) {
+  return html`<section class="trace-inspector-section"><h3>${title}</h3>${children}</section>`
 }
