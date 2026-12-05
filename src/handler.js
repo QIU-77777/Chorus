@@ -806,7 +806,7 @@ export class Bridge {
         })
       }
       const notice = `现在已经有 ${cap} 个任务在同时执行（同一个成员的并行上限），等一个结束再发。`
-      if (routine.delivery.kind === 'dm') await this.t.sendDirectText(ctx.chatId, notice)
+      if (routine?.delivery.kind === 'dm') await this.t.sendDirectText(ctx.chatId, notice)
       else await this.t.sendText(ctx.chatId, notice, { replyTo: ctx.replyTo })
       return routine ? { routineOutcome: 'failed', outcomeDetail: 'Bot 并行任务已达上限' } : undefined
     }

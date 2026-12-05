@@ -181,6 +181,21 @@ test('例行任务达到 Bot 并行上限时写失败记录并返回明确失败
   }
 })
 
+test('普通消息达到 Bot 并行上限时仍通过原聊天频道发送提示', async () => {
+  const { Bridge } = await import('../../src/handler.js')
+  const sent = []
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async (id, text, options) => { sent.push({ id, text, options }); return 'om_busy' }, splitText: (t) => [t] }
+  const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null }
+  const bridge = new Bridge({ oc: {}, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: { maxParallel: 1 } }, transport })
+  bridge.runningCount = () => 1
+  try {
+    const result = await bridge.runPrompt({ text: 'hello', sender: { id: 'ou_user' }, isGroup: false, chatId: 'oc_test' }, { key: 'chat:oc_test', chatId: 'oc_test', replyTo: null })
+    assert.equal(result, undefined)
+    assert.equal(sent.length, 1)
+    assert.match(sent[0].text, /并行上限/)
+  } finally { bridge.stop() }
+})
+
 test('单次 token 上限由 usage 累加中止', async () => {
   const { Bridge } = await import('../../src/handler.js')
   const sent = []
