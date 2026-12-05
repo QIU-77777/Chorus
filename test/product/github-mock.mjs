@@ -8,7 +8,7 @@ export async function startMockGithub({ repos = ['acme/app'], installations = []
   const pubPem = publicKey.export({ type: 'spki', format: 'pem' })
   const state = {
     pem, calls: [], installations: [...installations], repos: [...repos], tokenSeq: 0,
-    app: { id: 4242, slug: 'ocb-test-app', pem },
+    app: { id: 4242, slug: 'chorus-test-app', pem },
     pat: 'ghp_goodtoken',
     ttlMs: 3600_000,
   }

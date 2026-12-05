@@ -279,7 +279,7 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
 // ---------- Bridge 集成：runPrompt 拼进 prompt ----------
 
 {
-  const root = mkdtempSync(join(tmpdir(), 'ocb-topic-'))
+  const root = mkdtempSync(join(tmpdir(), 'chorus-topic-'))
   const store = new Store(join(root, 'state.json'))
   const promptCalls = []
   const transport = {

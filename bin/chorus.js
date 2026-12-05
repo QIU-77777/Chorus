@@ -28,7 +28,7 @@ const HELP = `用法：${BRAND.command} <命令>
   agent list                     列出注册表里的智能体与本机安装状态
   --version                      显示版本
 
-数据目录：环境变量 ${envName('HOME')}，默认 <home>
+数据目录：环境变量 ${envName('HOME')}（兼容旧 OCB_HOME），默认 <home>
 `
 
 function parseArgs(argv) {
@@ -50,7 +50,8 @@ function parseArgs(argv) {
 async function healthy(port) {
   try {
     const r = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500) })
-    return r.ok && (await r.json()).name === BRAND.npmName
+    const body = await r.json()
+    return r.ok && (body.name === BRAND.npmName || body.name === BRAND.legacyNpmName)
   } catch {
     return false
   }
@@ -239,7 +240,7 @@ export async function main(argv = process.argv.slice(2), { platform: injected, o
   }
 
   const platform = injected || createPlatform()
-  const home = resolve(args.home || platform.ocbHome())
+  const home = resolve(args.home || platform.chorusHome())
   const layout = createLayout(home)
 
   const ctx = { layout, platform, out }

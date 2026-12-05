@@ -2,7 +2,7 @@
 /**
  * 初始化本地配置。
  *
- * 为什么需要这个脚本：配置目录在 `~/.config/opencode-feishu-bridge/`，位于仓库
+ * 为什么需要这个脚本：配置目录在 `~/.config/chorus/`，位于仓库
  * 之外，里面有 appSecret，绝不能入库。所以 clone 下来没有一个可照抄的样板。
  * 模板放在仓库根目录的 `config.example.json`（不含任何真实密钥）。
  *
@@ -20,9 +20,8 @@
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
-import { TEMPLATE_PATH } from '../src/config.js'
+import { resolveConfigDir, TEMPLATE_PATH } from '../src/config.js'
 
 /**
  * 飞书 SDK 延迟加载。
@@ -50,9 +49,9 @@ const val = (name) => {
 const force = has('--force')
 const noInput = has('--no-input')
 
-// 配置只放一个地方：~/.config/opencode-feishu-bridge。多实例用 OCB_CONFIG_DIR
-// 各指一份（比如 ~/.config/opencode-feishu-bridge-pi），init 也跟着走。
-const targetDir = process.env.OCB_CONFIG_DIR || join(homedir(), '.config', 'opencode-feishu-bridge')
+// 配置只放一个地方：~/.config/chorus。多实例用 CHORUS_CONFIG_DIR
+// 各指一份（比如 ~/.config/chorus-pi），init 也跟着走。
+const targetDir = resolveConfigDir()
 const target = join(targetDir, 'config.json')
 
 const line = (s = '') => process.stdout.write(s + '\n')
@@ -281,4 +280,4 @@ line('   · 回调配置   card.action.trigger，选「使用长连接接收回�
 line('   · 权限       im:message / im:message:send_as_bot / im:chat:readonly')
 line('   · 发布版本   权限和事件改完必须发版才生效')
 line()
-line(`配置目录：$OCB_CONFIG_DIR > ~/.config/opencode-feishu-bridge`)
+line(`配置目录：$CHORUS_CONFIG_DIR（兼容旧 OCB_CONFIG_DIR）> ~/.config/chorus`)

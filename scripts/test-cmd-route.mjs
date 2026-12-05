@@ -34,7 +34,7 @@ function ok(cond, name, extra = '') {
 const { Store } = await import(join(REPO, 'src', 'store.js'))
 const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
 
-const root = mkdtempSync(join(tmpdir(), 'ocb-cmd-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-cmd-'))
 
 function makeHarness() {
   const store = new Store(join(root, `state-${Math.random().toString(36).slice(2)}.json`))

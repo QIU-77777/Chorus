@@ -5,7 +5,7 @@
  * 页面不得出现旧术语（实例、后端、运行时、智体等）；test/product/admin-copy.test.mjs 会检查本文件。
  */
 const zh = {
-  brand: 'OCB',
+  brand: 'Chorus',
   nav: { bots: 'Bot', inbox: '待处理', envs: '环境', agents: '本地智能体', settings: '设置', logout: '退出' },
   shell: { newBot: '新建 Bot', main: '主导航', mock: '模拟数据' },
   common: {
@@ -38,12 +38,12 @@ const zh = {
   },
   login: {
     title: '请从终端打开管理页',
-    text: '在终端运行 ocb open，会自动打开已登录的页面',
+    text: '在终端运行 chorus open，会自动打开已登录的页面',
     pasteLabel: '或粘贴登录链接 / 令牌',
     pastePlaceholder: 'http://127.0.0.1:18733/auth/exchange?token=…',
     submit: '登录',
     invalid: '链接或令牌无法识别',
-    offline: '无法连接本机服务，请确认 ocb 已启动',
+    offline: '无法连接本机服务，请确认 chorus 已启动',
   },
   status: {
     working: '工作中',

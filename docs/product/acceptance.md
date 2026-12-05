@@ -28,7 +28,7 @@
 | 9 | macOS 与 Windows；平台层隔离；自启：launchd / 任务计划程序 | `platform.test.mjs`、`autostart-platform.test.mjs`（两平台命令与文件的 dry-run 构造）；macOS 上 Keychain 与进程管理真实运行 | macOS 通过；Windows 仅构造层通过 | **真实 Windows**：进程终止、DPAPI、Register-ScheduledTask、目录联接 |
 | 10 | 前端零构建，原生 ES 模块与 Web Components；仅中文且文案集中；信息架构；空、加载、错误态；实时更新 | `admin-e2e.test.mjs`（Playwright：令牌登录、欢迎页、成员墙与实时状态、向导、详情各区块、设置、深色模式）；`admin-copy.test.mjs`（代码引用的文案键都已定义）；`status-map.test.mjs`；截图在 `screenshots/` | 通过 | 仅在 Chromium 系浏览器上跑过；Safari、Firefox 未验证 |
 | 11 | 群与协作：加入群聊、成员间互相可见、白名单人员选择器（默认仅创建者） | `feishu-hub.test.mjs`（群列表、群成员标出机器人、不在群 404、邀请指引、闸门、同伴通讯录、`visibleToMembers`）；`e2e-integration.test.mjs`「链路」（默认仅创建者；非名单的人点按钮被拒）；管理页「成员详情各区块」（人员选择器、互相可见开关） | 通过（离线） | 真实群里多个成员互相 @ 协作 |
-| 13 | npm 全局包 `ocb`；两份安装脚本；检查并安装 Node ≥ 20；装完启动、注册自启、打开浏览器 | `install-scripts.test.mjs`、`install-cli.test.mjs`、`pack-manifest.test.mjs`；`npm run smoke:install`（`npm pack` → 临时目录全局安装 → `ocb start`、健康检查、`stop`；再用 `install.sh` 安装、重复执行、`uninstall.sh --dry-run`）；`npm pack` 清单含全部运行时 JSON（`prompts.json`、`src/agent/agent-hints.json`、`src/agent/registry-snapshot.json`、`src/identity/passthrough.json`），不含 `docs/` 与测试 | 通过 | `install.ps1` 的真实执行；从 GitHub release 包安装（冒烟用本地 tgz） |
+| 13 | npm 全局包 `chorus`；两份安装脚本；检查并安装 Node ≥ 20；装完启动、注册自启、打开浏览器 | `install-scripts.test.mjs`、`install-cli.test.mjs`、`pack-manifest.test.mjs`；`npm run smoke:install`（`npm pack` → 临时目录全局安装 → `chorus start`、健康检查、`stop`；再用 `install.sh` 安装、重复执行、`uninstall.sh --dry-run`）；`npm pack` 清单含全部运行时 JSON（`prompts.json`、`src/agent/agent-hints.json`、`src/agent/registry-snapshot.json`、`src/identity/passthrough.json`），不含 `docs/` 与测试 | 通过 | `install.ps1` 的真实执行；从 GitHub release 包安装（冒烟用本地 tgz） |
 | 14 | 运行时依赖尽量少：@larksuiteoapi/node-sdk、@agentclientprotocol/sdk | `package.json` 的 `dependencies` 只有这两项；`playwright-core` 在 `devDependencies` | 通过 | — |
 
 ## 二、Q12 四条验收标准
@@ -79,25 +79,25 @@
 
 ## 五、用户手动验收
 
-以下步骤会触达真实飞书、GitHub 与系统服务。每一步都只改动 OCB 自己的数据目录，除非步骤里明说。
+以下步骤会触达真实飞书、GitHub 与系统服务。每一步都只改动 Chorus 自己的数据目录，除非步骤里明说。
 
 ### A. 安装、重复执行、卸载
 
 macOS（终端）：
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/QIU-77777/CodeBridge/main/install/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.sh | sh
 ```
 
 预期：依次显示检查 Node、安装、启动守护进程、注册开机自启、打开浏览器，页面是「添加你的第一个成员」。
 
-重复执行同一条命令。预期：不报错，显示升级并重启；`ocb status` 仍显示运行中，成员（如果已有）自动恢复运行。
+重复执行同一条命令。预期：不报错，显示升级并重启；`chorus status` 仍显示运行中，成员（如果已有）自动恢复运行。
 
 ```sh
-ocb status               # 运行中 pid=… 端口=…
-ocb autostart status     # 开机自启：已开启
+chorus status               # 运行中 pid=… 端口=…
+chorus autostart status     # 开机自启：已开启
 sh install/uninstall.sh  # 停止守护进程、移除自启，询问是否保留数据目录
-ocb status               # 卸载后命令不再存在，或显示未运行
+chorus status               # 卸载后命令不再存在，或显示未运行
 ```
 
 预览而不执行：在命令末尾加 `--dry-run`。
@@ -105,17 +105,17 @@ ocb status               # 卸载后命令不再存在，或显示未运行
 Windows（PowerShell）：
 
 ```powershell
-iwr -useb https://raw.githubusercontent.com/QIU-77777/CodeBridge/main/install/install.ps1 -OutFile "$env:TEMP\ocb-install.ps1"
-powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ocb-install.ps1"
+iwr -useb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.ps1 -OutFile "$env:TEMP\chorus-install.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps1"
 ```
 
-预期同上。检查自启：打开「任务计划程序」，任务库里有 OCB 的任务，触发器是「登录时」且限定当前用户。重复执行安装脚本，预期为升级并重启。卸载：`install\uninstall.ps1`，之后任务计划程序里的任务消失。
+预期同上。检查自启：打开「任务计划程序」，任务库里有 Chorus 的任务，触发器是「登录时」且限定当前用户。重复执行安装脚本，预期为升级并重启。卸载：`install\uninstall.ps1`，之后任务计划程序里的任务消失。
 
-没有 release 包时用本地包安装：`npm pack` 得到 tgz，然后 `sh install/install.sh --package ./ocb-0.1.0.tgz`（Windows：`powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 --package <tgz 路径>`）。
+没有 release 包时用本地包安装：`npm pack` 得到 tgz，然后 `sh install/install.sh --package ./chorus-0.1.0.tgz`（Windows：`powershell -NoProfile -ExecutionPolicy Bypass -File install\install.ps1 --package <tgz 路径>`）。
 
 ### B. 新建成员并在真实飞书群里使用
 
-1. `ocb start`，在打开的页面点「添加」选一个已就绪的本地智能体。
+1. `chorus start`，在打开的页面点「添加」选一个已就绪的本地智能体。
 2. 飞书身份第一步：用手机飞书扫码，在浏览器页面里确认创建机器人。若页面提示缺权限，点「复制权限清单」，到开放平台「权限管理 → 批量导入」粘贴，并在「事件与回调」里选择「长连接」订阅，页面检测到后自动进入下一步。
 3. GitHub 身份选「暂不配置」（要验证 GitHub 见 C）。选择工作目录，创建并启动成员。预期：成员墙上状态变为「运行中」。
 4. 在成员详情「加入群聊」里按指引把机器人拉进一个测试群。
@@ -123,13 +123,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ocb-install.ps1"
 6. 让智能体做需要权限的操作（例如「在工作目录创建 a.txt」）。预期：群里出现「需要授权」卡片，点「允许一次」后回合完成。
 7. 在「权限」页把「谁能使唤这个成员」改成只有自己；换一个不在名单里的账号 @ 机器人，预期没有任何回复。
 8. 在「权限」页的「权限请求」切到「自动放行以下类型」，勾选「编辑文件」，再次让智能体创建文件。预期：不再出现授权卡片；让它执行一条 shell 命令时仍出现卡片。
-9. 在成员详情点「停止」再点「启动」，预期群里继续可用；在终端 `kill` 守护进程后执行 `ocb start`，预期成员自动恢复。
+9. 在成员详情点「停止」再点「启动」，预期群里继续可用；在终端 `kill` 守护进程后执行 `chorus start`，预期成员自动恢复。
 
 ### C. GitHub 身份
 
 1. 新建第二个成员，GitHub 身份选「一键创建独立 GitHub App」，在浏览器里点一次确认，选择要安装的仓库。预期：页面检测到安装并列出可访问仓库。
 2. 让成员在该仓库里提交一个测试分支。预期：提交署名为 `xxx[bot]`。
-3. 同时让两个成员各自运行 `git config user.name`、`gh auth status`、`echo $HOME`，预期互不相同，且 `HOME` 指向各自的 `~/.ocb/members/<id>/home`。
+3. 同时让两个成员各自运行 `git config user.name`、`gh auth status`、`echo $HOME`，预期互不相同，且 `HOME` 指向各自的 `~/.chorus/members/<id>/home`。
 
 ## 六、已知残留风险
 

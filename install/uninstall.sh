@@ -1,5 +1,5 @@
 #!/bin/sh
-# OCB 卸载脚本（macOS）。
+# CHORUS 卸载脚本（macOS）。
 #
 #   sh uninstall.sh [--keep-data | --remove-data] [--yes] [--dry-run]
 #
@@ -10,20 +10,29 @@
 set -eu
 
 # ---- 常量。更名品牌时与 src/brand.js 一起修改（test/product/install-scripts.test.mjs 会校验）
-OCB_COMMAND="ocb"
-OCB_DISPLAY_NAME="OCB"
-OCB_NPM_NAME="ocb"
-OCB_HOME_DIR_NAME=".ocb"
-OCB_LAUNCHD_LABEL="ai.ocb.daemon"
-OCB_KEYCHAIN_SERVICE="ocb"
-PROFILE_BEGIN="# >>> ocb >>>"
-PROFILE_END="# <<< ocb <<<"
+CHORUS_COMMAND="chorus"
+CHORUS_DISPLAY_NAME="Chorus"
+CHORUS_NPM_NAME="@qiu77777/chorus"
+CHORUS_HOME_DIR_NAME=".chorus"
+CHORUS_LAUNCHD_LABEL="ai.qiguang.chorus"
+CHORUS_KEYCHAIN_SERVICE="chorus"
+CHORUS_LEGACY_KEYCHAIN_SERVICE="ocb"
+PROFILE_BEGIN="# >>> chorus >>>"
+PROFILE_END="# <<< chorus <<<"
 
-DRY_RUN="${OCB_INSTALL_DRY_RUN:-0}"
+DRY_RUN="${CHORUS_INSTALL_DRY_RUN:-${OCB_INSTALL_DRY_RUN:-0}}"
 DATA_CHOICE=""   # keep | remove | 空（询问）
 ASSUME_YES=0
-HOME_DIR="${OCB_HOME:-$HOME/$OCB_HOME_DIR_NAME}"
-OCB_BIN=""
+if [ -n "${CHORUS_HOME:-}" ]; then
+  HOME_DIR="$CHORUS_HOME"
+elif [ -n "${OCB_HOME:-}" ]; then
+  HOME_DIR="$OCB_HOME"
+elif [ ! -d "$HOME/$CHORUS_HOME_DIR_NAME" ] && [ -d "$HOME/.ocb" ]; then
+  HOME_DIR="$HOME/.ocb"
+else
+  HOME_DIR="$HOME/$CHORUS_HOME_DIR_NAME"
+fi
+CHORUS_BIN=""
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -68,9 +77,9 @@ run() {
   "$@"
 }
 
-# 找到 ocb 命令：PATH、npm 全局目录、安装脚本使用的 ~/.local/bin
-find_ocb() {
-  c="$(command -v "$OCB_COMMAND" 2>/dev/null || true)"
+# 找到 chorus 命令：PATH、npm 全局目录、安装脚本使用的 ~/.local/bin
+find_chorus() {
+  c="$(command -v "$CHORUS_COMMAND" 2>/dev/null || true)"
   if [ -n "$c" ]; then
     echo "$c"
     return 0
@@ -79,8 +88,8 @@ find_ocb() {
   if command -v npm >/dev/null 2>&1; then npm_bin="$(npm config get prefix 2>/dev/null || true)/bin"; fi
   for d in "$npm_bin" "$HOME/.local/bin" "$HOME_DIR/runtime/node/bin" /opt/homebrew/bin /usr/local/bin; do
     [ -n "$d" ] || continue
-    if [ -x "$d/$OCB_COMMAND" ]; then
-      echo "$d/$OCB_COMMAND"
+    if [ -x "$d/$CHORUS_COMMAND" ]; then
+      echo "$d/$CHORUS_COMMAND"
       return 0
     fi
   done
@@ -89,50 +98,50 @@ find_ocb() {
 
 stop_daemon() {
   step "停止守护进程"
-  if [ -n "$OCB_BIN" ]; then
+  if [ -n "$CHORUS_BIN" ]; then
     if [ "$DRY_RUN" = 1 ]; then
-      say "  [dry-run] $OCB_COMMAND stop"
+      say "  [dry-run] $CHORUS_COMMAND stop"
     else
-      "$OCB_BIN" stop || warn "没能正常停止守护进程。可以执行 $OCB_COMMAND stop --force 后重新运行本脚本。"
+      "$CHORUS_BIN" stop || warn "没能正常停止守护进程。可以执行 $CHORUS_COMMAND stop --force 后重新运行本脚本。"
     fi
   else
-    say "没有找到 $OCB_COMMAND 命令，跳过"
+    say "没有找到 $CHORUS_COMMAND 命令，跳过"
   fi
 }
 
 remove_autostart() {
   step "移除开机自启"
-  if [ -n "$OCB_BIN" ]; then
+  if [ -n "$CHORUS_BIN" ]; then
     if [ "$DRY_RUN" = 1 ]; then
-      say "  [dry-run] $OCB_COMMAND autostart disable"
+      say "  [dry-run] $CHORUS_COMMAND autostart disable"
     else
-      "$OCB_BIN" autostart disable || warn "通过命令移除自启失败，改为直接清理登记。"
+      "$CHORUS_BIN" autostart disable || warn "通过命令移除自启失败，改为直接清理登记。"
     fi
   fi
   # 命令不可用（已被卸载过一次）时直接清理 LaunchAgent，保证脚本可以重复执行
-  plist="$HOME/Library/LaunchAgents/$OCB_LAUNCHD_LABEL.plist"
+  plist="$HOME/Library/LaunchAgents/$CHORUS_LAUNCHD_LABEL.plist"
   if [ -e "$plist" ]; then
-    run launchctl bootout "gui/$(id -u)/$OCB_LAUNCHD_LABEL" 2>/dev/null || true
+    run launchctl bootout "gui/$(id -u)/$CHORUS_LAUNCHD_LABEL" 2>/dev/null || true
     run rm -f "$plist"
   fi
 }
 
 remove_package() {
   step "卸载 npm 包"
-  if [ -z "$OCB_BIN" ]; then
-    say "没有找到已安装的 ${OCB_COMMAND}，跳过"
+  if [ -z "$CHORUS_BIN" ]; then
+    say "没有找到已安装的 ${CHORUS_COMMAND}，跳过"
     return 0
   fi
-  node_dir="$(dirname "$OCB_BIN")"
-  # ocb 与 npm 同在一个全局目录：用同目录的 npm 卸载，避免误用别的 Node 的全局目录
+  node_dir="$(dirname "$CHORUS_BIN")"
+  # chorus 与 npm 同在一个全局目录：用同目录的 npm 卸载，避免误用别的 Node 的全局目录
   if [ -x "$node_dir/npm" ]; then
-    run "$node_dir/npm" uninstall -g "$OCB_NPM_NAME" || warn "npm 卸载失败，请手动执行 npm uninstall -g $OCB_NPM_NAME"
+    run "$node_dir/npm" uninstall -g "$CHORUS_NPM_NAME" || warn "npm 卸载失败，请手动执行 npm uninstall -g $CHORUS_NPM_NAME"
   elif command -v npm >/dev/null 2>&1; then
     # 安装脚本在 npm 全局目录不可写时使用 ~/.local
     if [ "$node_dir" = "$HOME/.local/bin" ]; then
-      run npm uninstall -g --prefix "$HOME/.local" "$OCB_NPM_NAME" || warn "npm 卸载失败"
+      run npm uninstall -g --prefix "$HOME/.local" "$CHORUS_NPM_NAME" || warn "npm 卸载失败"
     else
-      run npm uninstall -g "$OCB_NPM_NAME" || warn "npm 卸载失败"
+      run npm uninstall -g "$CHORUS_NPM_NAME" || warn "npm 卸载失败"
     fi
   else
     say "没有找到 npm，跳过"
@@ -147,7 +156,7 @@ remove_path_block() {
     if [ "$DRY_RUN" = 1 ]; then
       say "  [dry-run] 删除 $PROFILE_BEGIN … $PROFILE_END"
     else
-      sed "/$PROFILE_BEGIN/,/$PROFILE_END/d" "$pf" >"$pf.ocb-tmp" && cat "$pf.ocb-tmp" >"$pf" && rm -f "$pf.ocb-tmp"
+      sed "/$PROFILE_BEGIN/,/$PROFILE_END/d" "$pf" >"$pf.chorus-tmp" && cat "$pf.chorus-tmp" >"$pf" && rm -f "$pf.chorus-tmp"
     fi
   done
 }
@@ -172,11 +181,15 @@ choose_data() {
 
 remove_keychain_items() {
   # 成员密钥以固定 service 名存放在钥匙串。逐条删除直到没有匹配项（上限防止死循环）
-  i=0
-  while [ "$i" -lt 500 ] && security delete-generic-password -s "$OCB_KEYCHAIN_SERVICE" >/dev/null 2>&1; do
-    i=$((i + 1))
+  total=0
+  for service in "$CHORUS_KEYCHAIN_SERVICE" "$CHORUS_LEGACY_KEYCHAIN_SERVICE"; do
+    i=0
+    while [ "$i" -lt 500 ] && security delete-generic-password -s "$service" >/dev/null 2>&1; do
+      i=$((i + 1))
+    done
+    total=$((total + i))
   done
-  say "已清除钥匙串里的 $i 条成员密钥"
+  say "已清除钥匙串里的 $total 条成员密钥"
 }
 
 handle_data() {
@@ -190,7 +203,7 @@ handle_data() {
       ;;
     remove)
       if [ "$DRY_RUN" = 1 ]; then
-        say "  [dry-run] 清除钥匙串里 service=$OCB_KEYCHAIN_SERVICE 的条目"
+        say "  [dry-run] 清除钥匙串里 service=$CHORUS_KEYCHAIN_SERVICE 与 service=$CHORUS_LEGACY_KEYCHAIN_SERVICE 的条目"
         say "  [dry-run] rm -rf $HOME_DIR"
       else
         remove_keychain_items
@@ -203,7 +216,7 @@ handle_data() {
 
 main() {
   [ "$(uname -s)" = Darwin ] || die "这个脚本只支持 macOS。Windows 请使用 uninstall.ps1。"
-  OCB_BIN="$(find_ocb || true)"
+  CHORUS_BIN="$(find_chorus || true)"
   [ "$DRY_RUN" = 1 ] && say "dry-run 模式：只显示步骤，不修改系统"
   choose_data
   stop_daemon
@@ -211,7 +224,7 @@ main() {
   remove_package
   remove_path_block
   handle_data
-  printf '\n%s 已卸载。\n' "$OCB_DISPLAY_NAME"
+  printf '\n%s 已卸载。\n' "$CHORUS_DISPLAY_NAME"
 }
 
 main

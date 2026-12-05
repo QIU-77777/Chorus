@@ -11,7 +11,7 @@ test('GET /api/system 返回版本、平台、端口与自启状态', async () =
   try {
     const r = await h.api('GET', '/api/system')
     assert.equal(r.status, 200)
-    assert.equal(r.json.command, 'ocb')
+    assert.equal(r.json.command, 'chorus')
     assert.equal(r.json.platform, process.platform)
     assert.equal(r.json.port, h.daemon.port)
     assert.equal(r.json.home, h.daemon.ctx.layout.home)

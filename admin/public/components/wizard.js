@@ -298,7 +298,7 @@ export function Wizard({ route }) {
     try {
       const member = await api.createMember(body)
       await Promise.all([loadMembers(), loadEnvironments()])
-      sessionStorage.setItem('ocb.skipWelcome', '1')
+      sessionStorage.setItem('chorus.skipWelcome', '1')
       navigate(`/m/${encodeURIComponent(member.id)}`)
     } catch (err) {
       setCreating(false)

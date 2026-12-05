@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * 真实 ACP 冒烟（手动运行，不属于离线测试）：用临时 OCB_HOME 扫描本机智能体，
+ * 真实 ACP 冒烟（手动运行，不属于离线测试）：用临时 CHORUS_HOME 扫描本机智能体，
  * 再对指定智能体发一条纯本地提示词，打印事件。
  *
  *   node scripts/smoke-acp.mjs [registryId] [提示词]
  *
- * 只读取本机 PATH 与智能体自己的登录目录；不碰真实 ~/.ocb，不联网以外的任何东西。
+ * 只读取本机 PATH 与智能体自己的登录目录；不碰真实 ~/.chorus，不联网以外的任何东西。
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -18,9 +18,9 @@ import { createAcpDriver } from '../src/agent/driver.js'
 
 const [, , target, ...rest] = process.argv
 const prompt = rest.join(' ') || '只回复两个字：收到。不要使用任何工具。'
-const home = mkdtempSync(join(tmpdir(), 'ocb-smoke-'))
+const home = mkdtempSync(join(tmpdir(), 'chorus-smoke-'))
 const layout = createLayout(home)
-const platform = createPlatform({ env: { ...process.env, OCB_HOME: home }, ocbHome: home })
+const platform = createPlatform({ env: { ...process.env, CHORUS_HOME: home }, chorusHome: home })
 const registry = new RegistryStore({ layout, settings: { get: () => ({ registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json' }) } })
 console.log('注册表刷新:', await registry.refresh({ force: true }), `来源 ${registry.data.source}，${registry.agents().length} 个条目`)
 const catalog = new AgentCatalog({ registry, platform, layout, logger: { warn: console.warn } })

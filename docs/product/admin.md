@@ -38,20 +38,20 @@
 | `components/trace-view.js` | 三泳道时序图与按轮次展开的轨迹详情 |
 | `components/wizard.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步与本地智能体目录 |
 | `components/dirs.js` `env-vars.js` | 目录选择（单目录 / 环境多目录）与环境变量编辑 |
-| `avatars.json` `ui/blocks.js` | 内置 Bot 头像与颜色；默认头像使用 OCB 图标，旧数据没有头像时优先使用本地智能体品牌图标 |
+| `avatars.json` `ui/blocks.js` | 内置 Bot 头像与颜色；默认头像使用 Chorus 图标，旧数据没有头像时优先使用本地智能体品牌图标 |
 | `mock/mock-server.js` | 浏览器内模拟层，按契约形状模拟全部端点 |
 
 ## 模拟层
 
 打开 `/?mock=1`（有 Bot）、`/?mock=empty`（没有 Bot）、`/?mock=busy`（一个在跑的任务、一条待批准、一条送达不明、一次被接力上限拦下）或 `/?mock=chat`（没有飞书连接的 Bot、本地对话历史与一条权限卡片）。可加 `&legacy=1`（多一个还没有选择本地智能体的 Bot）、`&delay=毫秒` 控制向导步骤推进速度、`&latency=毫秒` 控制请求延迟。`?mock=0` 关闭。
 
-`window.__ocbMock` 提供测试入口：`setStatus`、`setAgent`、`setProfile`、`advanceRun`（推进在跑的任务并发送 `trace.updated`）、`inbox()`、`groupRules(id)`，以及 `members`、`profiles`、`environments`、`runs`、`traces`、`stats`、`approvals` 等数据。
+`window.__chorusMock` 提供测试入口：`setStatus`、`setAgent`、`setProfile`、`advanceRun`（推进在跑的任务并发送 `trace.updated`）、`inbox()`、`groupRules(id)`，以及 `members`、`profiles`、`environments`、`runs`、`traces`、`stats`、`approvals` 等数据。
 
 ## 新建向导
 
 五步顺序为「Bot 身份 → 大脑 → 环境 → 连接 → 确认并启动」。第一步只填名称并选择内置头像与颜色。第四步同时提供飞书与 GitHub 配置，两者都可以跳过。跳过飞书时创建载荷使用 `feishu:null`，Bot 仍以 `start:true` 启动，并直接进入可用的本地对话。
 
-头像只引用 `avatars.json` 里的内置预设，不上传图片。第一项是默认头像，新建 Bot 默认选中。明确选择默认头像后始终显示 OCB 默认图标；旧数据没有头像时优先使用本地智能体品牌图标，没有本地智能体时显示默认头像。
+头像只引用 `avatars.json` 里的内置预设，不上传图片。第一项是默认头像，新建 Bot 默认选中。明确选择默认头像后始终显示 Chorus 默认图标；旧数据没有头像时优先使用本地智能体品牌图标，没有本地智能体时显示默认头像。
 
 ## 本地对话
 
@@ -81,4 +81,4 @@ Bot 页的「工作台」左侧使用 admin 本地频道，右侧显示活动摘
 
 ## 测试
 
-`npm run test:product:admin`（已包含在 `npm run test:product`）：Playwright（`playwright-core`，驱动本机已有的 Chromium 系浏览器；可用 `OCB_TEST_BROWSER` 指定可执行文件）对临时 `OCB_HOME` 的真实守护进程与模拟层做端到端冒烟，覆盖三泳道时序图、轮次分隔、上下文展开、搜索、`trace.updated` 防抖刷新与旧数据降级，截图写入 `docs/product/screenshots/`。
+`npm run test:product:admin`（已包含在 `npm run test:product`）：Playwright（`playwright-core`，驱动本机已有的 Chromium 系浏览器；可用 `CHORUS_TEST_BROWSER` 指定可执行文件）对临时 `CHORUS_HOME` 的真实守护进程与模拟层做端到端冒烟，覆盖三泳道时序图、轮次分隔、上下文展开、搜索、`trace.updated` 防抖刷新与旧数据降级，截图写入 `docs/product/screenshots/`。

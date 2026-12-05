@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { Readable, Transform, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
+import { BRAND } from '../brand.js'
 
 export const AUTH_REQUIRED = -32000
 const MAX_STDERR_LINES = 60
@@ -58,7 +59,7 @@ export class AcpProcess extends EventEmitter {
    * @param {{command:string, args?:string[], env:Record<string,string>, cwd?:string, handlers:AcpHandlers, logger?:any,
    *   redact?:(s:string)=>string, platform?:any, clientName?:string, clientVersion?:string}} o
    */
-  constructor({ command, args = [], env, cwd, handlers, logger, redact = (s) => s, platform, clientName = 'ocb', clientVersion = '0' }) {
+  constructor({ command, args = [], env, cwd, handlers, logger, redact = (s) => s, platform, clientName = BRAND.command, clientVersion = '0' }) {
     super()
     this.command = command
     this.args = args

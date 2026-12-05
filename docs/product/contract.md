@@ -1,4 +1,4 @@
-# OCB 产品化契约（T0 产出，各任务共同遵守）
+# Chorus 产品化契约（T0 产出，各任务共同遵守）
 
 总规格见 [spec.md](spec.md)。本文是字段级的权威契约。需要变更契约时，通过 contact_supervisor 提出，不要私自修改其他任务负责的接口。
 
@@ -26,10 +26,10 @@
 
 ## 2. 目录布局
 
-`OCB_HOME`：环境变量 `OCB_HOME` 优先；否则 macOS `~/.ocb`，Windows `%APPDATA%\ocb`。目录权限 700，文件权限 600（Windows 不做权限位）。所有写 JSON 的地方使用 `atomicWriteJson`（先写临时文件再改名）。
+`CHORUS_HOME`：环境变量 `CHORUS_HOME` 优先，并回退读取旧 `OCB_HOME`；否则 macOS `~/.chorus`，Windows `%APPDATA%\chorus`。新目录不存在且旧数据目录（`~/.ocb` 或 `%APPDATA%\ocb`）存在时，继续使用旧数据目录。目录权限 700，文件权限 600（Windows 不做权限位）。所有写 JSON 的地方使用 `atomicWriteJson`（先写临时文件再改名）。
 
 ```
-<OCB_HOME>/
+<CHORUS_HOME>/
 ├── daemon.json                 { pid, port, version, startedAt }；守护进程启动时写入，正常退出时删除
 ├── settings.json               §4 设置
 ├── prompts.json                用户覆盖的提示词块（内置默认在仓库根的 prompts.json，见 docs/product/prompts.md）
@@ -54,7 +54,7 @@
     ├── home/                   智体沙盒 HOME（§6.2）；子进程的 HOME/USERPROFILE/XDG_CONFIG_HOME/GH_CONFIG_DIR/lark-cli 配置目录全部指向这里
     │   ├── .config/lark-cli/   LARKSUITE_CLI_CONFIG_DIR
     │   ├── .config/gh/         GH_CONFIG_DIR
-    │   └── .ocb-bin/           gh 包装脚本目录（PATH 前置）
+    │   └── .chorus-bin/           gh 包装脚本目录（PATH 前置）
     ├── sessions/               ACP 会话落盘（会话历史只读展示的数据来源，T1 拥有格式）
     ├── runs/<yyyy-mm-dd>.jsonl 运行记录，一行一次运行（T1 拥有格式）；明细保留 30 天
     ├── traces/<runId>.json     统一执行轨迹（T1 拥有格式）；保留 30 天
@@ -73,7 +73,7 @@
 
 - `scope`：智体 id、环境作用域 `env-<环境 id>`，或内部作用域 `_flow-<flowId>`（向导暂存，见 §5.4）。正则 `^(?:[a-z0-9][a-z0-9-]{0,31}|_[a-z0-9-]{1,48})$`。
 - `key`：`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`。约定的 key：`feishu.appSecret`、`github.privateKey`、`github.clientSecret`、`github.webhookSecret`、`github.pat`、`env.<KEY>`。
-- macOS：Keychain，service 名 `ocb`（`BRAND.keychainService`），account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
+- macOS：Keychain，主 service 名 `chorus`（`BRAND.keychainService`），读取时回退旧 service `ocb`，写入新 service；account 为 `<scope>/<key>`，值为 UTF-8 文本的 base64。
 - Windows：DPAPI 密文文件，位置见 §2。
 - 智体只能引用自己的作用域、`_flow-` 暂存作用域，以及自己所引用环境的作用域 `env-<environmentId>`；环境变量只能引用本环境的作用域或 `_flow-` 暂存。校验在 `normalizeMember`（§3.2）与 `normalizeEnvironment`（§3.3）。共享环境等于共享密钥，这条是隔离边界。
 
@@ -124,7 +124,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 
 规则：
 
-- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ OCB_`）。环境的共享变量用同一套规则。
+- `env[].key`：`^[A-Z_][A-Z0-9_]{0,63}$`，智体内唯一，且不得是保留名（`PATH HOME USERPROFILE APPDATA LOCALAPPDATA TMPDIR TEMP TMP NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES GH_TOKEN GITHUB_TOKEN GH_CONFIG_DIR GIT_CONFIG_COUNT LARKSUITE_CLI_CONFIG_DIR FEISHU_APP_ID FEISHU_APP_SECRET FEISHU_DOMAIN`，以及前缀 `XDG_ GIT_AUTHOR_ GIT_COMMITTER_ GIT_CONFIG_ CHORUS_ OCB_`）。环境的共享变量用同一套规则。
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **运行状态不写进 member.json**，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
 - 运行时视图：`ctx.members.runtime(id)` 把当前档案的 `agent` 字段与环境的**主目录**合到成员上（`agent.cwd` = 环境主目录），交给驱动层与身份层。引用的环境不存在时抛 `env_not_found`。
@@ -212,7 +212,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 |---|---|---|---|
 | `port` | `int 1024-65535 \| null` | `null` | 守护进程端口；null 用 `BRAND.defaultPort`(18733)，被占用时由系统分配，实际端口以 `daemon.json` 为准 |
 | `autostart` | bool | false | 开机自启（launchd / 任务计划程序） |
-| `openBrowserOnStart` | bool | true | `ocb start` 是否打开浏览器 |
+| `openBrowserOnStart` | bool | true | `chorus start` 是否打开浏览器 |
 | `logLevel` | `debug\|info\|warn\|error` | `info` | |
 | `registryUrl` | https URL | 官方注册表地址 | T1 读取 |
 | `larkCliPath` | `string \| null` | null | 自定义 lark-cli 路径；T3 读取 |
@@ -223,8 +223,8 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 ### 5.1 通用约定
 
 - 只监听 `127.0.0.1`。`Host` 头必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，否则 403 `bad_host`。
-- 认证：浏览器打开 `GET /auth/exchange?token=<一次性令牌>`，令牌 10 分钟有效、只能用一次，成功后下发 Cookie `ocb_sid=<sid>; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000` 并 302 到 `next`（只接受以 `/` 开头的站内路径，默认 `/`）。令牌无效、过期或已用过：403 页面。
-- 令牌来源：守护进程启动后由 `ocb start/open` 写入 `auth/pending/`（CLI 与守护进程同一机制）。
+- 认证：浏览器打开 `GET /auth/exchange?token=<一次性令牌>`，令牌 10 分钟有效、只能用一次，成功后下发 Cookie `chorus_sid=<sid>; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000` 并 302 到 `next`（只接受以 `/` 开头的站内路径，默认 `/`）。令牌无效、过期或已用过：403 页面。
+- 令牌来源：守护进程启动后由 `chorus start/open` 写入 `auth/pending/`（CLI 与守护进程同一机制）。
 - 除表中 auth 为 `public`、`state` 的端点外，所有请求需要有效 Cookie，否则 401 `{error:'unauthorized'}`。
 - 写请求（非 GET/HEAD）若带 `Origin` 头，必须与本服务同源，否则 403 `bad_origin`。
 - 请求体与响应体都是 UTF-8 JSON（`Content-Type: application/json`）；请求体上限 1MB，超出 413 `body_too_large`；非法 JSON 400 `invalid_json`。
@@ -343,7 +343,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 
 ### 5.3 T0 端点详情
 
-**`GET /healthz`** → `{ok:true, name:'ocb', version}`。
+**`GET /healthz`** → `{ok:true, name:'@qiu77777/chorus', version}`。CLI 健康检查同时接受旧名称 `ocb`，用于识别升级前仍在运行的守护进程。
 
 **`GET /api/session`** → `{authenticated:true, expiresAt}`。
 
@@ -587,7 +587,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 - `POST /api/github/credentials/verify` 请求 `{mode:'pat', token}` 或 `{mode:'app', appId, privateKey, installationId?}` → `{ok:boolean, login?, botLogin?, installations?:[…], error?:{code,message}, stagedRefs:{token?|privateKey?}}`。明文只进入请求体并立即暂存，响应只回引用。
 - `POST /api/github/app-flows`（App Manifest 流程）请求 `{appName, owner:{type:'user'|'org', login?}, memberId?}` → 202 `Flow`（kind `github.app`）。步骤与 `data`：
   1. `awaiting_user` / `step:'open_manifest'`：`data:{openUrl}`，`openUrl` 是本机的 `GET /github/manifest/:flowId`（该页面自动 POST manifest 到 GitHub；manifest 的 `redirect_url` 指向本机 `/github/callback`，`setup_url` 指向 `/github/installed`，均带一次性 `state`）。
-  2. 用户在 GitHub 确认后浏览器回到 `/github/callback?code=…&state=…`。服务端用 `state` 找到 flow，换取凭证，密钥经 `storeSecret` 暂存，页面显示「已创建，请回到 OCB」。
+  2. 用户在 GitHub 确认后浏览器回到 `/github/callback?code=…&state=…`。服务端用 `state` 找到 flow，换取凭证，密钥经 `storeSecret` 暂存，页面显示「已创建，请回到 Chorus」。
   3. `awaiting_user` / `step:'install'`：`data:{installUrl, appSlug, botLogin}`，引导用户选择安装仓库；`GET /github/installed?installation_id=…&state=…` 回调后进入检测。
   4. `step:'verify'`：检测安装与可访问仓库；`recheck` 可手动触发。
   5. `done`：`result:{github:{mode:'app', app:{appId, slug, botLogin, installationId, privateKeyRef, clientSecretRef, webhookSecretRef}, gitName, gitEmail}, repositories:[{fullName}]}`，可直接作为智体创建载荷的 `github` 字段。
@@ -597,7 +597,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 ### 5.8 T3 端点（飞书）
 
 - `GET /api/feishu/requirements` → `{scopes:[{scope, reason, required}], events:[{event, reason}], callbacks:[{callback, reason}], subscriptionMode, copyText:string}`。`required:false` 的权限缺失不阻塞向导。`copyText` 是可一键复制的完整清单：权限部分是开放平台「权限管理 → 批量导入」接受的 JSON，后面是订阅方式、事件、回调的文字说明。
-- `POST /api/feishu/lark-cli/ensure` → 202 `Flow`（kind `feishu.cli`，step `check`/`install`），`result:{path, version, managed:boolean}`。查找顺序：设置 `larkCliPath` > `<OCB_HOME>/tools/lark-cli`（守护进程用 npm 自装）> PATH；都没有且有 npm 时安装到数据目录。所有子进程调用带硬超时。失败码 `lark_cli_unavailable` / `lark_cli_install_failed`。
+- `POST /api/feishu/lark-cli/ensure` → 202 `Flow`（kind `feishu.cli`，step `check`/`install`），`result:{path, version, managed:boolean}`。查找顺序：设置 `larkCliPath` > `<CHORUS_HOME>/tools/lark-cli`（守护进程用 npm 自装）> PATH；都没有且有 npm 时安装到数据目录。所有子进程调用带硬超时。失败码 `lark_cli_unavailable` / `lark_cli_install_failed`。
 - `POST /api/feishu/setup-flows`（扫码创建智体，决策 6）请求 `{domain?:'feishu'|'lark', name?:string}` → 202 `Flow`（kind `feishu.setup`）。`name` 保留但不生效：应用名由飞书的创建页面决定。
 
   **实现方式**：守护进程直接调用飞书「应用注册」设备流程接口（`lark-cli config init --new` 底层的同一个接口：`POST https://accounts.feishu.cn/oauth/v1/app/registration`，国际版 `accounts.larksuite.com`），不起 `lark-cli` 子进程。原因：lark-cli 拿到凭证后把 appSecret 加密存入自己的配置目录，外部取不出明文；直接走接口可同时拿到 appId、appSecret 与创建者 open_id，也不会写入系统钥匙串或真实 lark-cli 配置。lark-cli 的实测输出（1.0.90）：stdout 为空；stderr 为 ASCII 二维码、`打开以下链接配置应用:`、`https://open.feishu.cn/page/cli?user_code=XXXX-XXXX&…`、`等待配置应用...`，之后每 5 秒轮询注册接口。
@@ -611,7 +611,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
   **创建者 open_id 的来源：扫码流程。** 创建智体时前端把 `result.ownerOpenId` 填进 `feishu.ownerOpenId`，`allowFrom` 缺省即为 `[ownerOpenId]`，默认仅创建者本人能使唤智体。「已有应用」入口拿不到创建者，`ownerOpenId` 为 null；此时智体在 allowFrom 补上人之前没有任何人能使唤它，前端应引导用户启动智体后从「群智体」里勾选（群智体接口不受 allowFrom 限制）。
 - `POST /api/feishu/existing-app/verify` 请求 `{appId, appSecret?, appSecretRef?, domain?}`（`appSecret` 与 `appSecretRef` 二选一，同时给或都不给 400 `invalid_request`；`appSecretRef` 只能是 `_flow-` 暂存引用，别的作用域 403 `forbidden`；明文只在此请求出现，立即暂存）→ 202 `Flow`（kind `feishu.verify`）。step：`credentials`（换取令牌，失败码 `invalid_credentials`/`secret_ref_expired`）→ `permissions`（同上）→ `verify`（同上）→ `done`，`result` 同 setup，`ownerOpenId` 恒为 null。
 - `POST /api/feishu/permission-checks` 请求 `{appId, appSecretRef, domain?}` 或 `{memberId}` → 202 `Flow`（kind `feishu.permissions`，一次性，直接 `done`），`result:{ok, missingScopes, missingEvents, missingOptionalScopes, indeterminate, copyText, consoleUrl}`。
-- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null, defaultHandoff}]}`；智体必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。`defaultHandoff` 是本群当前的默认接手人（未 @ 时由谁接手，见 §10.7）：`{appId, name, local}|null`，取自群里最新一条发送者是智体的 Pin 消息；`local` 表示这个飞书应用就在本机，`name` 取本机成员的机器人名，别的机器上的智体只用认到的名字，认不到时为空串。没有人 Pin 智体的消息、或读取 Pin 失败时是 null。只读，OCB 不提供设置入口。
+- `GET /api/members/:id/chats` → `{chats:[{chatId, name, avatar|null, memberCount|null, joinedAt|null, defaultHandoff}]}`；智体必须在运行，否则 409 `member_not_running`。`memberCount`、`joinedAt` 飞书群列表接口不返回，恒为 null。`defaultHandoff` 是本群当前的默认接手人（未 @ 时由谁接手，见 §10.7）：`{appId, name, local}|null`，取自群里最新一条发送者是智体的 Pin 消息；`local` 表示这个飞书应用就在本机，`name` 取本机成员的机器人名，别的机器上的智体只用认到的名字，认不到时为空串。没有人 Pin 智体的消息、或读取 Pin 失败时是 null。只读，Chorus 不提供设置入口。
 - `GET /api/members/:id/chats/:chatId/members` → `{users:[{openId, name, avatar|null}], bots:[{openId, name, avatar|null, appId}]}`，两个桶来自飞书两个不同接口（`/members` 只返回用户，`/members/bots` 只返回智体）。不在该群 404 `chat_not_found`。智体条目里的 `openId` 是**本应用视角**下的 open_id，`appId` 只有在消息里认出来过才有值；`avatar` 恒为 null。
 - `GET /api/members/:id/bot-candidates` → `{bots:[{appId, name, source, memberId?}]}`，`source` 为 `member`（本机智体，带 `memberId`）或 `external`（从群消息里认到的外部智体）。按 `appId` 去重，本机来源优先。智体未运行时只剩本机来源。
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与智体私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入智体」的链接，`qr` 恒为 null。智体不必在运行。
@@ -747,7 +747,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 | `describe(member)` → object | 供 `GET /api/members/:id/identity`：`{home, env:[{key, source:'feishu'|'github'|'env'|'sandbox'|'passthrough', secret:boolean}], passthrough:[{path}], github:{mode, botLogin}}`，只含变量名与路径，不含值 |
 | `secrets.get/set/delete(ref)` | 薄封装 `platform.secrets` |
 
-CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnvironment`（`ctx.environments.get`）取环境的共享变量；成员引用的环境不存在时抛 `env_not_found`。可用的自定义 CLI 所在目录优先于 `<OCB_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。
+CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnvironment`（`ctx.environments.get`）取环境的共享变量；成员引用的环境不存在时抛 `env_not_found`。可用的自定义 CLI 所在目录优先于 `<CHORUS_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。
 
 约束：`buildEnv` 对任一密钥读取失败时抛出带 `code`（如 `secret_missing`）的错误，由 supervisor 记入状态；不得静默降级为守护进程自身环境。
 
@@ -792,12 +792,12 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 
 | 智体 | darwin | win32 |
 |---|---|---|
-| `ocbHome()` | `OCB_HOME` 或 `~/.ocb` | `OCB_HOME` 或 `%APPDATA%\ocb` |
+| `chorusHome()` | `CHORUS_HOME` > `OCB_HOME` > `~/.chorus`；旧 `~/.ocb` 存在时回退 | `CHORUS_HOME` > `OCB_HOME` > `%APPDATA%\chorus`；旧 `%APPDATA%\ocb` 存在时回退 |
 | `secrets.set/get/has/delete(ref)` | `security -i`（值经 stdin、base64）/ `find-generic-password -w` / `delete-generic-password`；not found → `get` 返回 null | PowerShell DPAPI：`ConvertFrom-SecureString` 加密，密文文件落 §2 位置 |
 | `process.spawnDetached(cmd, args, {cwd, env, logFile})` → `{pid}` | 新进程组，输出追加到 logFile | `detached`，隐藏窗口 |
 | `process.isAlive(pid)` / `terminate(pid, {graceMs})` | SIGTERM 进程组 → 超时 SIGKILL | `taskkill /T`，超时 `/F` |
 | `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT |
-| `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.ocb.daemon.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`powershell -EncodedCommand` 执行 `Register-ScheduledTask`（触发器 AtLogOn 限定当前用户、`RunLevel Limited` 无需提权、`ExecutionTimeLimit` 为 0 以免 72 小时后连带结束守护进程）；删除用 `schtasks /Delete /TN … /F`，状态用 `schtasks /Query` |
+| `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.qiguang.chorus.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`powershell -EncodedCommand` 执行 `Register-ScheduledTask`（触发器 AtLogOn 限定当前用户、`RunLevel Limited` 无需提权、`ExecutionTimeLimit` 为 0 以免 72 小时后连带结束守护进程）；删除用 `schtasks /Delete /TN … /F`，状态用 `schtasks /Query` |
 | `openBrowser(url)` | `open` | `rundll32 url.dll,FileProtocolHandler` |
 
 `autostart.install(o, {dryRun:true})` 只返回计划，不写文件、不执行命令。`autostart.plan()` 返回 `{kind, taskName|label, files, installCommands, uninstallCommands, removeFiles}`，Windows 另含 `script`（注册任务的 PowerShell 源码，供 dry-run 展示；`installCommands` 里是它的 `-EncodedCommand` 形式）。`exec` 可注入（测试用 mock）。
@@ -808,16 +808,16 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 
 ## 7. CLI
 
-`ocb start [--no-open] [--port N]`：已有守护进程（`daemon.json` 的 pid 存活且 `/healthz` 应答）则只打开页面（沿用原端口，忽略 `--port` 并提示）；否则脱离终端启动 `ocb daemon` 并等待就绪（最多 15 秒），再打开浏览器（URL 含新的一次性令牌）。`--no-open` 只打印链接；设置 `openBrowserOnStart=false` 时 `start` 同样不打开浏览器，`open` 总是打开。`ocb open`、`ocb status`（未运行退出码 3）、`ocb --version`。`--home <dir>` 覆盖数据目录。
+`chorus start [--no-open] [--port N]`：已有守护进程（`daemon.json` 的 pid 存活且 `/healthz` 应答）则只打开页面（沿用原端口，忽略 `--port` 并提示）；否则脱离终端启动 `chorus daemon` 并等待就绪（最多 15 秒），再打开浏览器（URL 含新的一次性令牌）。`--no-open` 只打印链接；设置 `openBrowserOnStart=false` 时 `start` 同样不打开浏览器，`open` 总是打开。`chorus open`、`chorus status`（未运行退出码 3）、`chorus --version`。`--home <dir>` 覆盖数据目录。
 
-`ocb stop [--force]`：只有 `/healthz` 应答确认是本程序的守护进程才终止（pid 可能被无关进程复用）；开机之前写入的 `daemon.json` 一定过期，直接清理。进程存活但没有应答时默认不做任何事并退出码 1，用户确认后加 `--force` 强制结束。
+`chorus stop [--force]`：只有 `/healthz` 应答确认是本程序的守护进程才终止（pid 可能被无关进程复用）；开机之前写入的 `daemon.json` 一定过期，直接清理。进程存活但没有应答时默认不做任何事并退出码 1，用户确认后加 `--force` 强制结束。
 
-`ocb autostart enable|disable|status [--dry-run]`：开启、关闭、查看开机自启（`status` 未开启退出码 3）。守护进程在运行时经它的 `POST /api/system/autostart` 切换（`settings.json` 由守护进程内存副本整体写回，CLI 直接改文件会被覆盖）；未运行时直接调用 Platform 并写设置。`--dry-run` 只打印计划。
+`chorus autostart enable|disable|status [--dry-run]`：开启、关闭、查看开机自启（`status` 未开启退出码 3）。守护进程在运行时经它的 `POST /api/system/autostart` 切换（`settings.json` 由守护进程内存副本整体写回，CLI 直接改文件会被覆盖）；未运行时直接调用 Platform 并写设置。`--dry-run` 只打印计划。
 
-`ocb daemon`：内部命令，前台运行守护进程。**单实例**：启动时已有健康的守护进程（pid 存活且 `/healthz` 应答，且不是自己）则打印提示并以退出码 0 退出——开机自启与手动 `start` 同时拉起时，不会出现两条飞书长连接，launchd 的 `KeepAlive` 只在异常退出时重启，也不会反复拉起。
+`chorus daemon`：内部命令，前台运行守护进程。**单实例**：启动时已有健康的守护进程（pid 存活且 `/healthz` 应答，且不是自己）则打印提示并以退出码 0 退出——开机自启与手动 `start` 同时拉起时，不会出现两条飞书长连接，launchd 的 `KeepAlive` 只在异常退出时重启，也不会反复拉起。
 
 ## 8. 依赖与测试约定
 
 - 新增代码不引用旧启动路径（`src/index.js`、`admin/server.js`）。
-- 所有测试使用临时 `OCB_HOME`；测试里密钥存储用内存实现（`test/product/helpers.mjs` 的 `memorySecrets`），只有 `platform.test.mjs` 的 Keychain 往返用临时 service 名真实读写并清理。
+- 所有测试使用临时 `CHORUS_HOME`；测试里密钥存储用内存实现（`test/product/helpers.mjs` 的 `memorySecrets`），只有 `platform.test.mjs` 的 Keychain 往返用临时 service 名真实读写并清理。
 - `npm run test:product` 运行 `test/product/*.test.mjs`。各任务的新测试放进 `test/product/` 并以 `.test.mjs` 结尾即被自动纳入。

@@ -21,6 +21,7 @@ import { UNMAPPED_AGENT } from '../daemon/member-schema.js'
 import { profileHashOf } from '../daemon/profiles.js'
 import { ChannelTransport } from '../channels/index.js'
 import { TraceStore } from './trace.js'
+import { envValue } from '../brand.js'
 
 /** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先在成员详情里选 */
 export { UNMAPPED_AGENT }
@@ -64,12 +65,12 @@ export function createAgentModule(ctx, inject = {}) {
 
     /**
      * 守护进程启动后：后台刷新注册表并扫描本机智能体（决策 5），不阻塞启动。
-     * 环境变量 OCB_AGENT_AUTOSCAN=0 关闭启动时的自动扫描（离线测试用，避免联网与启动真实智能体）。
+     * 环境变量 CHORUS_AGENT_AUTOSCAN=0 关闭启动时的自动扫描（兼容旧 OCB_AGENT_AUTOSCAN）。
      */
     async start() {
       if (!traceSweep) traceSweep = setInterval(() => traces.sweep(), 60 * 60_000)
       traceSweep.unref?.()
-      if (process.env.OCB_AGENT_AUTOSCAN === '0') return
+      if (envValue('AGENT_AUTOSCAN') === '0') return
       registry
         .refresh()
         .catch(() => {})

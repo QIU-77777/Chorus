@@ -1,7 +1,7 @@
 /**
  * 端到端测试用的浏览器启动器。
  * @playwright/test 不在依赖里；使用 playwright-core 驱动本机已有的 Chromium 系浏览器：
- * 依次尝试 OCB_TEST_BROWSER、playwright-core 自带下载、ms-playwright 缓存、系统 Chrome。
+ * 依次尝试 CHORUS_TEST_BROWSER、playwright-core 自带下载、ms-playwright 缓存、系统 Chrome。
  */
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -31,7 +31,7 @@ function cachedExecutables() {
 
 export async function launchBrowser() {
   const tries = []
-  if (process.env.OCB_TEST_BROWSER) tries.push({ executablePath: process.env.OCB_TEST_BROWSER })
+  if (process.env.CHORUS_TEST_BROWSER) tries.push({ executablePath: process.env.CHORUS_TEST_BROWSER })
   tries.push({})
   for (const p of cachedExecutables()) tries.push({ executablePath: p })
   tries.push({ channel: 'chrome' }, { channel: 'msedge' })

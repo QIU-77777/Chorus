@@ -36,7 +36,7 @@ const page = (title, body, status = 200) =>
   html(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <style>body{font:16px/1.6 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;text-align:center;color:#222}h1{font-size:1.25rem}</style></head><body>${body}</body></html>`, status)
 
-const badPage = () => page('链接无效', '<h1>链接无效或已失效</h1><p>请回到 OCB 页面重新开始。</p>', 400)
+const badPage = () => page('链接无效', '<h1>链接无效或已失效</h1><p>请回到 Chorus 页面重新开始。</p>', 400)
 
 const sameState = (a, b) => {
   const x = Buffer.from(String(a || ''))
@@ -196,7 +196,7 @@ export function createAppFlows(ctx, { api, webBase = GITHUB_WEB, pollMs = POLL_M
     if (!rec || !code || rec.created.opened) return badPage()
     rec.created.opened = true
     rec.created.open(code)
-    return page('已创建', '<h1>应用已创建</h1><p>请回到 OCB 页面继续。</p>')
+    return page('已创建', '<h1>应用已创建</h1><p>请回到 Chorus 页面继续。</p>')
   }
 
   /** GET /github/installed（state 校验） */
@@ -206,7 +206,7 @@ export function createAppFlows(ctx, { api, webBase = GITHUB_WEB, pollMs = POLL_M
     if (!rec || !rec.created.opened || !/^\d+$/.test(id || '') || rec.installed.opened) return badPage()
     rec.installed.opened = true
     rec.installed.open(id)
-    return page('已安装', '<h1>安装完成</h1><p>请回到 OCB 页面继续。</p>')
+    return page('已安装', '<h1>安装完成</h1><p>请回到 Chorus 页面继续。</p>')
   }
 
   return { create, manifestPage, callback, installed, pending: () => byState.size }

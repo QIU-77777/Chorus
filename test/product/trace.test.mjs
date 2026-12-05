@@ -12,7 +12,7 @@ const DAY = 24 * 60 * 60 * 1000
 const event = (type, data = {}, extra = {}) => ({ type, sessionId: 'session-1', data, ...extra })
 
 function setup(now = Date.parse('2026-12-05T10:00:00.000Z')) {
-  const home = tempHome('ocb-trace-')
+  const home = tempHome('chorus-trace-')
   let clock = now
   const emitted = []
   const store = new TraceStore({

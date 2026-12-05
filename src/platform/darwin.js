@@ -4,7 +4,7 @@
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
-import { BRAND, envName } from '../brand.js'
+import { BRAND, envValue } from '../brand.js'
 import {
   defaultExec,
   parseSecretRef,
@@ -27,12 +27,19 @@ export function createDarwinPlatform(opts = {}) {
   const exec = opts.exec || defaultExec
   const userHome = opts.homeDir || homedir()
   const keychainService = opts.keychainService || BRAND.keychainService
+  const legacyKeychainService = opts.keychainService ? null : BRAND.legacyKeychainService
   const launchAgentsDir = opts.launchAgentsDir || join(userHome, 'Library', 'LaunchAgents')
   const uid = opts.uid ?? (typeof process.getuid === 'function' ? process.getuid() : 501)
   const label = opts.launchdLabel || BRAND.launchdLabel
   const plistPath = join(launchAgentsDir, `${label}.plist`)
 
-  const ocbHome = () => (env[envName('HOME')] ? env[envName('HOME')] : join(userHome, BRAND.homeDirName))
+  const chorusHome = () => {
+    const explicit = envValue('HOME', env)
+    if (explicit) return explicit
+    const current = join(userHome, BRAND.homeDirName)
+    const legacy = join(userHome, BRAND.legacyHomeDirName)
+    return !existsSync(current) && existsSync(legacy) ? legacy : current
+  }
 
   // 值统一 base64 后存入：多行私钥（GitHub App 的 PEM）与引号、反斜杠都不会破坏 security -i 的行语法
   const encode = (v) => Buffer.from(String(v), 'utf8').toString('base64')
@@ -54,7 +61,9 @@ export function createDarwinPlatform(opts = {}) {
       }
     },
     async get(ref) {
-      const r = await exec('/usr/bin/security', ['find-generic-password', '-s', keychainService, '-a', account(ref), '-w'])
+      const read = async (service) => exec('/usr/bin/security', ['find-generic-password', '-s', service, '-a', account(ref), '-w'])
+      let r = await read(keychainService)
+      if (r.code === 44 && legacyKeychainService) r = await read(legacyKeychainService)
       if (r.code === 44) return null // errSecItemNotFound
       if (r.code !== 0) throw new Error(`读取 Keychain 失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
       return decode(r.stdout)
@@ -63,10 +72,14 @@ export function createDarwinPlatform(opts = {}) {
       return (await secrets.get(ref)) !== null
     },
     async delete(ref) {
-      const r = await exec('/usr/bin/security', ['delete-generic-password', '-s', keychainService, '-a', account(ref)])
-      if (r.code === 0) return true
-      if (r.code === 44) return false
-      throw new Error(`删除 Keychain 条目失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
+      const services = legacyKeychainService ? [keychainService, legacyKeychainService] : [keychainService]
+      let deleted = false
+      for (const service of services) {
+        const r = await exec('/usr/bin/security', ['delete-generic-password', '-s', service, '-a', account(ref)])
+        if (r.code === 0) deleted = true
+        else if (r.code !== 44) throw new Error(`删除 Keychain 条目失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
+      }
+      return deleted
     },
   }
 
@@ -130,7 +143,7 @@ export function createDarwinPlatform(opts = {}) {
 ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join('\n')}
   </array>
   <key>RunAtLoad</key><true/>
-  <!-- 只在异常退出时重启：ocb stop 正常退出后不会被拉起 -->
+  <!-- 只在异常退出时重启：chorus stop 正常退出后不会被拉起 -->
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ProcessType</key><string>Background</string>
   <key>StandardOutPath</key><string>${xmlEscape(logFile)}</string>
@@ -215,7 +228,7 @@ ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join('\n')}
   return {
     id: 'darwin',
     homeDir: userHome,
-    ocbHome,
+    chorusHome,
     userBinDirs,
     secrets,
     process: processApi,

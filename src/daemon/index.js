@@ -1,7 +1,7 @@
 /**
  * 守护进程装配与入口。
  *
- * createDaemon(opts) 供测试与 CLI 使用；直接运行（`node bin/ocb.js daemon`）由 bin/ocb.js 调用 runDaemon。
+ * createDaemon(opts) 供测试与 CLI 使用；直接运行（`node bin/chorus.js daemon`）由 bin/chorus.js 调用 runDaemon。
  */
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
@@ -51,7 +51,7 @@ export function readDaemonJson(layout) {
 export async function createDaemon(opts) {
   const layout = createLayout(resolve(opts.home))
   mkdirSync(layout.home, { recursive: true, mode: 0o700 })
-  const platform = opts.platform || createPlatform({ env: { ...process.env, [`${BRAND.envPrefix}_HOME`]: layout.home }, ocbHome: layout.home })
+  const platform = opts.platform || createPlatform({ env: { ...process.env, [`${BRAND.envPrefix}_HOME`]: layout.home }, chorusHome: layout.home })
 
   const settings = new SettingsStore({ layout })
   const logger = createLogger({ file: layout.daemonLog, level: () => opts.logLevel || settings.get().logLevel, echo: !!opts.echoLog })
@@ -69,7 +69,7 @@ export async function createDaemon(opts) {
   const ctx = {
     version: PKG_VERSION,
     startedAt: Date.now(),
-    cliPath: join(REPO_ROOT, 'bin', 'ocb.js'),
+    cliPath: join(REPO_ROOT, 'bin', 'chorus.js'),
     port: () => boundPort,
     origin: () => `http://127.0.0.1:${boundPort}`,
     layout,

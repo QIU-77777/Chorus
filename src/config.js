@@ -2,25 +2,28 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { envValue } from './brand.js'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /**
  * 配置目录。按优先级：
  *
- *   1. `$OCB_CONFIG_DIR`（多实例部署时每个 agent 指一份）
- *   2. `~/.config/opencode-feishu-bridge`
+ *   1. `$CHORUS_CONFIG_DIR`，并回退读取旧 `$OCB_CONFIG_DIR`
+ *   2. `~/.config/chorus`；新目录不存在且旧目录存在时继续使用旧目录
  *
- * 只有这两条。配置统一放家目录：appSecret 不落在仓库工作树里，换个目录、
+ * 配置统一放家目录：appSecret 不落在仓库工作树里，换个目录、
  * 换个 clone 启动都读同一份，不会因为「从哪儿启动」换配置。
  *
  * ⚠️ 这个目录里有 appSecret。`.gitignore` 仍排除 `.config/`，防止有人把
  * 配置放回仓库里时误入库。
  */
-function resolveConfigDir() {
-  const explicit = process.env.OCB_CONFIG_DIR
+export function resolveConfigDir({ env = process.env, homeDir = homedir() } = {}) {
+  const explicit = envValue('CONFIG_DIR', env)
   if (explicit) return resolve(explicit)
-  return join(homedir(), '.config', 'opencode-feishu-bridge')
+  const current = join(homeDir, '.config', 'chorus')
+  const legacy = join(homeDir, '.config', 'opencode-feishu-bridge')
+  return !existsSync(current) && existsSync(legacy) ? legacy : current
 }
 
 export const CONFIG_DIR = resolveConfigDir()
@@ -36,7 +39,7 @@ export const DEFAULTS = {
     // 每起一个机器人就复制一份 config.json，把 type 和 appId 一起换掉。
     type: 'opencode',
     pi: {
-      // CLI 路径。留空用 PATH 里的 pi，也可以用绝对路径或 $OCB_PI_BIN
+      // CLI 路径。留空用 PATH 里的 pi，也可以用绝对路径或 $CHORUS_PI_BIN
       bin: 'pi',
       // 单次执行超时（毫秒），按活跃度算：每吐一行 stdout 就重置，只有长时
       // 间没有任何输出才到点——先 SIGTERM，2 秒后 SIGKILL，并按失败收尾。
@@ -179,8 +182,10 @@ export function loadConfig() {
   const cfg = deepMerge(DEFAULTS, fileCfg)
 
   // 环境变量优先于文件
-  if (process.env.OCB_BACKEND) cfg.backend.type = process.env.OCB_BACKEND
-  if (process.env.OCB_PI_BIN) cfg.backend.pi.bin = process.env.OCB_PI_BIN
+  const backend = envValue('BACKEND')
+  const piBin = envValue('PI_BIN')
+  if (backend) cfg.backend.type = backend
+  if (piBin) cfg.backend.pi.bin = piBin
   if (process.env.FEISHU_APP_ID) cfg.feishu.appId = process.env.FEISHU_APP_ID
   if (process.env.FEISHU_APP_SECRET) cfg.feishu.appSecret = process.env.FEISHU_APP_SECRET
   if (process.env.FEISHU_DOMAIN) cfg.feishu.domain = process.env.FEISHU_DOMAIN

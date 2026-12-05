@@ -4,6 +4,7 @@ import { ApiError, badRequest, notFound, reply } from '../daemon/api-error.js'
 import { summaryOf } from '../runs.js'
 import { runLogin } from './login.js'
 import { eventsOfRun, listMessages, listSessions } from './sessions-view.js'
+import { envValue } from '../brand.js'
 
 const svc = (ctx) => ctx.modules.agent.service
 
@@ -29,7 +30,7 @@ export const routes = {
   'GET /api/agents': async (_req, ctx) => {
     const { catalog, registry } = svc(ctx)
     // 第一次进入页面：还没有任何握手结果时触发后台扫描，结果经 agents.updated 事件推送
-    if (!catalog.scannedAt && !catalog.scanning && process.env.OCB_AGENT_AUTOSCAN !== '0') catalog.scan().catch(() => {})
+    if (!catalog.scannedAt && !catalog.scanning && envValue('AGENT_AUTOSCAN') !== '0') catalog.scan().catch(() => {})
     return {
       agents: catalog.list(),
       scannedAt: catalog.scannedAt ? new Date(catalog.scannedAt).toISOString() : null,

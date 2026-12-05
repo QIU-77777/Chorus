@@ -1,4 +1,4 @@
-name: Release
+name: Chorus Release
 
 # 推送 v* 标签时把 npm pack 的产物上传到 GitHub Release。不会执行 npm publish。
 on:
@@ -37,9 +37,10 @@ jobs:
         run: |
           npm pack --ignore-scripts
           version="$(node -p "require('./package.json').version")"
-          # 固定文件名 ocb.tgz 供安装脚本使用 releases/latest/download/ocb.tgz 下载
-          cp "ocb-${version}.tgz" ocb.tgz
-          sha256sum "ocb-${version}.tgz" > SHA256SUMS
+          # scoped npm 包的真实文件名；固定别名供安装脚本使用 releases/latest/download/chorus.tgz 下载
+          asset="qiu77777-chorus-${version}.tgz"
+          cp "$asset" chorus.tgz
+          sha256sum "$asset" > SHA256SUMS
 
       - name: 上传到 Release
         env:
@@ -49,4 +50,5 @@ jobs:
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
           fi
-          gh release upload "${GITHUB_REF_NAME}" "ocb-${version}.tgz" ocb.tgz SHA256SUMS --clobber
+          asset="qiu77777-chorus-${version}.tgz"
+          gh release upload "${GITHUB_REF_NAME}" "$asset" chorus.tgz SHA256SUMS --clobber

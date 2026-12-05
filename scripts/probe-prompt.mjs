@@ -363,7 +363,7 @@ function renderDiff(list) {
 }
 
 let harnessDir = ''
-const dir = mkdtempSync(join(tmpdir(), 'ocb-probe-prompt-'))
+const dir = mkdtempSync(join(tmpdir(), 'chorus-probe-prompt-'))
 harnessDir = dir
 try {
   const list = await scenarios()

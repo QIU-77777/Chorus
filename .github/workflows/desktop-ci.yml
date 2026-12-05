@@ -1,4 +1,4 @@
-name: Desktop CI
+name: Chorus Desktop CI
 
 on:
   pull_request:

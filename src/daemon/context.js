@@ -29,7 +29,7 @@
  * @property {number} startedAt
  * @property {() => number} port 实际监听端口
  * @property {() => string} origin 如 'http://127.0.0.1:18733'
- * @property {string} cliPath bin/ocb.js 的绝对路径（自启注册用）
+ * @property {string} cliPath bin/chorus.js 的绝对路径（自启注册用）
  * @property {ReturnType<typeof import('../layout.js').createLayout>} layout
  * @property {import('../platform/index.js').Platform} platform
  * @property {import('./settings.js').SettingsStore} settings

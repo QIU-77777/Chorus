@@ -36,7 +36,7 @@ function ok(cond, name, extra = '') {
 const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
 const { RunState } = await import(join(REPO, 'src', 'render.js'))
 
-const root = mkdtempSync(join(tmpdir(), 'ocb-patch-order-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-patch-order-'))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const tick = () => sleep(0)
 

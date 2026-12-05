@@ -1,7 +1,7 @@
 import { IPC } from './contracts.js'
 
 export function createPreload({ contextBridge, ipcRenderer }) {
-  contextBridge.exposeInMainWorld('ocb', {
+  contextBridge.exposeInMainWorld('chorus', {
     startDaemon: () => ipcRenderer.invoke(IPC.DAEMON_START),
     stopDaemon: () => ipcRenderer.invoke(IPC.DAEMON_STOP),
     status: () => ipcRenderer.invoke(IPC.DAEMON_STATUS),

@@ -8,7 +8,7 @@ const script = fileURLToPath(new URL('../../scripts/probe-prompt.mjs', import.me
 
 function probe(t, args) {
   return execFileSync(process.execPath, [script, ...args], {
-    env: { ...process.env, OCB_HOME: t.dir, HOME: t.dir },
+    env: { ...process.env, CHORUS_HOME: t.dir, HOME: t.dir },
     encoding: 'utf8', timeout: 30_000, maxBuffer: 8 * 1024 * 1024,
   })
 }

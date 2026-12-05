@@ -24,11 +24,11 @@ function ok(cond, name, extra = '') {
 }
 
 const INIT = new URL('./init.mjs', import.meta.url).pathname
-const root = mkdtempSync(join(tmpdir(), 'ocb-init-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-init-'))
 
 function run(dir, args = [], input = '') {
   const r = spawnSync(process.execPath, [INIT, ...args], {
-    env: { ...process.env, OCB_CONFIG_DIR: dir },
+    env: { ...process.env, CHORUS_CONFIG_DIR: dir },
     input,
     encoding: 'utf8',
   })

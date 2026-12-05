@@ -1,7 +1,7 @@
-﻿# OCB 安装脚本（Windows PowerShell 5.1 / PowerShell 7）。
+﻿# CHORUS 安装脚本（Windows PowerShell 5.1 / PowerShell 7）。
 #
-#   iwr -useb https://raw.githubusercontent.com/QIU-77777/CodeBridge/main/install/install.ps1 -OutFile "$env:TEMP\ocb-install.ps1"
-#   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\ocb-install.ps1"
+#   iwr -useb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.ps1 -OutFile "$env:TEMP\chorus-install.ps1"
+#   powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps1"
 #
 # 选项（追加在命令末尾）：--dry-run  --no-open  --no-autostart  --package <安装来源>
 #
@@ -9,8 +9,8 @@
 # 启动守护进程 → 用任务计划程序注册开机自启 → 打开管理页面。可以重复执行：重复执行等于升级并重启。
 # 不需要管理员权限，不读取也不写入任何密钥。
 #
-# 环境变量：OCB_PACKAGE（安装来源）、OCB_HOME（数据目录）、OCB_NODE_MIRROR（Node 下载镜像）、
-#           OCB_NO_MODIFY_PATH=1（不修改用户 PATH）、OCB_INSTALL_DRY_RUN=1（等同 --dry-run）。
+# 环境变量：CHORUS_PACKAGE（安装来源）、CHORUS_HOME（数据目录）、CHORUS_NODE_MIRROR（Node 下载镜像）、
+#           CHORUS_NO_MODIFY_PATH=1（不修改用户 PATH）、CHORUS_INSTALL_DRY_RUN=1（等同 --dry-run）。
 #
 # 本文件保存为 UTF-8（带 BOM），Windows PowerShell 5.1 才能正确显示中文。
 
@@ -19,20 +19,22 @@ $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
 # ---- 常量。更名品牌时与 src/brand.js 一起修改（test/product/install-scripts.test.mjs 会校验）
-$OcbCommand = 'ocb'
-$OcbDisplayName = 'OCB'
-$OcbReleaseUrl = 'https://github.com/QIU-77777/CodeBridge/releases/latest/download/ocb.tgz'
-$OcbAppDataDirName = 'ocb'
+$ChorusCommand = 'chorus'
+$ChorusDisplayName = 'Chorus'
+$ChorusReleaseUrl = 'https://github.com/QIU-77777/Chorus/releases/latest/download/chorus.tgz'
+$ChorusAppDataDirName = 'chorus'
 $NodeMinMajor = 20
 $NodeLtsLine = 'v22.x'
 
-$DryRun = ($env:OCB_INSTALL_DRY_RUN -eq '1')
+$DryRun = ($env:CHORUS_INSTALL_DRY_RUN -eq '1' -or $env:OCB_INSTALL_DRY_RUN -eq '1')
 $OpenBrowser = $true
 $Autostart = $true
-$Package = if ($env:OCB_PACKAGE) { $env:OCB_PACKAGE } else { $OcbReleaseUrl }
-$NodeMirror = if ($env:OCB_NODE_MIRROR) { $env:OCB_NODE_MIRROR.TrimEnd('/') } else { 'https://nodejs.org/dist' }
+$Package = if ($env:CHORUS_PACKAGE) { $env:CHORUS_PACKAGE } elseif ($env:OCB_PACKAGE) { $env:OCB_PACKAGE } else { $ChorusReleaseUrl }
+$NodeMirror = if ($env:CHORUS_NODE_MIRROR) { $env:CHORUS_NODE_MIRROR.TrimEnd('/') } elseif ($env:OCB_NODE_MIRROR) { $env:OCB_NODE_MIRROR.TrimEnd('/') } else { 'https://nodejs.org/dist' }
 $AppData = if ($env:APPDATA) { $env:APPDATA } else { Join-Path $HOME 'AppData\Roaming' }
-$HomeDir = if ($env:OCB_HOME) { $env:OCB_HOME } else { Join-Path $AppData $OcbAppDataDirName }
+$CurrentHome = Join-Path $AppData $ChorusAppDataDirName
+$LegacyHome = Join-Path $AppData 'ocb'
+$HomeDir = if ($env:CHORUS_HOME) { $env:CHORUS_HOME } elseif ($env:OCB_HOME) { $env:OCB_HOME } elseif ((-not (Test-Path $CurrentHome)) -and (Test-Path $LegacyHome)) { $LegacyHome } else { $CurrentHome }
 $RuntimeDir = Join-Path $HomeDir 'runtime'
 $script:OriginalPathEntries = @($env:Path -split ';' | Where-Object { $_ })
 
@@ -85,7 +87,7 @@ function Get-NodeMajor([string]$Exe) {
 function Test-DirWritable([string]$Dir) {
     try {
         New-Item -ItemType Directory -Force -Path $Dir | Out-Null
-        $probe = Join-Path $Dir ('.ocb-write-test-' + [guid]::NewGuid().ToString('N'))
+        $probe = Join-Path $Dir ('.chorus-write-test-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType File -Path $probe | Out-Null
         Remove-Item -LiteralPath $probe -Force
         return $true
@@ -129,11 +131,11 @@ function Install-NodeDownload {
         $script:NodeFromRuntime = $true
         return
     }
-    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ocb-install-' + [guid]::NewGuid().ToString('N'))
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('chorus-install-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $tmp | Out-Null
     try {
         try { $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHASUMS256.txt").Content }
-        catch { throw "无法下载 Node 校验文件（$base/SHASUMS256.txt）：$($_.Exception.Message)。请检查网络，或设置 OCB_NODE_MIRROR 使用镜像，也可以先自行安装 Node $NodeMinMajor 或更新版本后重新运行。" }
+        catch { throw "无法下载 Node 校验文件（$base/SHASUMS256.txt）：$($_.Exception.Message)。请检查网络，或设置 CHORUS_NODE_MIRROR 使用镜像，也可以先自行安装 Node $NodeMinMajor 或更新版本后重新运行。" }
         $line = ($sums -split "`n" | Where-Object { $_ -match "node-v[\d.]+-win-$narch\.zip\s*$" } | Select-Object -First 1)
         if (-not $line) { throw "校验文件里没有 win-$narch 的 Node 安装包。" }
         $parts = $line.Trim() -split '\s+'
@@ -148,7 +150,7 @@ function Install-NodeDownload {
         $target = Join-Path $RuntimeDir 'node'
         if (Test-Path -LiteralPath $target) {
             try { Remove-Item -LiteralPath $target -Recurse -Force }
-            catch { throw "无法替换旧的内置 Node（$target），可能有程序正在使用它。请先执行 $OcbCommand stop，再重新运行本脚本。" }
+            catch { throw "无法替换旧的内置 Node（$target），可能有程序正在使用它。请先执行 $ChorusCommand stop，再重新运行本脚本。" }
         }
         Expand-Archive -LiteralPath $zip -DestinationPath $tmp -Force
         Move-Item -LiteralPath (Join-Path $tmp ([IO.Path]::GetFileNameWithoutExtension($file))) -Destination $target
@@ -172,19 +174,19 @@ $script:OcbBinDir = $null
 $script:OcbCmd = $null
 
 function Install-Package {
-    Step "安装 $OcbDisplayName（来源：$Package）"
+    Step "安装 $ChorusDisplayName（来源：$Package）"
     $env:Path = "$($script:NodeDir);$env:Path"
     if ($DryRun) {
         Say "  [dry-run] npm install -g $Package"
         $script:OcbBinDir = $script:NodeDir
-        $script:OcbCmd = Join-Path $script:OcbBinDir "$OcbCommand.cmd"
+        $script:OcbCmd = Join-Path $script:OcbBinDir "$ChorusCommand.cmd"
         return
     }
     $npm = Get-Command npm.cmd -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $npm) { throw 'Node 自带的 npm 不可用，请重新安装 Node。' }
     $npmArgs = @('install', '-g', '--no-fund', '--no-audit')
     if ($script:NodeFromRuntime) {
-        # 内置 Node 的全局目录就是 Node 目录本身，ocb.cmd 与 node.exe 在同一处
+        # 内置 Node 的全局目录就是 Node 目录本身，chorus.cmd 与 node.exe 在同一处
         $prefix = $script:NodeDir
         $npmArgs += @('--prefix', $prefix)
     }
@@ -204,10 +206,10 @@ function Install-Package {
         ($r.Output -split "`n" | Select-Object -Last 20) | ForEach-Object { Write-Host $_ }
         throw "npm 安装失败（上面是日志末尾）。请检查网络和安装来源：$Package"
     }
-    $script:OcbCmd = Join-Path $script:OcbBinDir "$OcbCommand.cmd"
+    $script:OcbCmd = Join-Path $script:OcbBinDir "$ChorusCommand.cmd"
     if (-not (Test-Path -LiteralPath $script:OcbCmd)) { throw "安装完成但找不到命令 $($script:OcbCmd)。" }
     $v = Invoke-Native $script:OcbCmd @('--version') -Capture
-    Say "已安装 $OcbDisplayName $($v.Output.Trim())"
+    Say "已安装 $ChorusDisplayName $($v.Output.Trim())"
 }
 
 # ---- 用户 PATH（不需要管理员权限）----
@@ -219,29 +221,29 @@ function Ensure-UserPath {
     # 已经在用户 PATH 或安装前的会话 PATH 里的目录不重复添加
     $dirs = @($candidates | Select-Object -Unique | Where-Object { ($entries -notcontains $_) -and ($script:OriginalPathEntries -notcontains $_) })
     if ($dirs.Count -eq 0) { return }
-    if ($env:OCB_NO_MODIFY_PATH -eq '1') {
-        Warn "$OcbCommand 所在目录不在 PATH 中。请自行把 $($dirs -join '；') 加入用户 PATH。"
+    if ($env:CHORUS_NO_MODIFY_PATH -eq '1' -or $env:OCB_NO_MODIFY_PATH -eq '1') {
+        Warn "$ChorusCommand 所在目录不在 PATH 中。请自行把 $($dirs -join '；') 加入用户 PATH。"
         return
     }
     Step "把 $($dirs -join '；') 加入用户 PATH"
     if ($DryRun) { Say '  [dry-run] 修改用户环境变量 Path'; return }
     [Environment]::SetEnvironmentVariable('Path', (($entries + $dirs) -join ';'), 'User')
-    Say "新打开的终端里即可直接使用 $OcbCommand 命令"
+    Say "新打开的终端里即可直接使用 $ChorusCommand 命令"
 }
 
 # ---- 启动 ----
 function Start-Daemon {
-    Step "启动 $OcbDisplayName"
+    Step "启动 $ChorusDisplayName"
     if ($DryRun) {
-        Say "  [dry-run] $OcbCommand stop（如果旧版本正在运行）"
-        Say "  [dry-run] $OcbCommand start --no-open"
+        Say "  [dry-run] $ChorusCommand stop（如果旧版本正在运行）"
+        Say "  [dry-run] $ChorusCommand start --no-open"
         return
     }
     $st = Invoke-Native $script:OcbCmd @('status') -Capture
     if ($st.Code -eq 0) {
         Say '检测到正在运行的旧版本，重启以加载新版本'
         $r = Invoke-Native $script:OcbCmd @('stop')
-        if ($r.Code -ne 0) { throw "无法停止正在运行的守护进程。请执行 $OcbCommand stop --force 后重新运行本脚本。" }
+        if ($r.Code -ne 0) { throw "无法停止正在运行的守护进程。请执行 $ChorusCommand stop --force 后重新运行本脚本。" }
     }
     $r = Invoke-Native $script:OcbCmd @('start', '--no-open') -Capture
     if ($r.Code -ne 0) {
@@ -254,17 +256,17 @@ function Start-Daemon {
 function Enable-Autostart {
     if (-not $Autostart) { return }
     Step '注册开机自启（登录后自动启动）'
-    if ($DryRun) { Say "  [dry-run] $OcbCommand autostart enable"; return }
+    if ($DryRun) { Say "  [dry-run] $ChorusCommand autostart enable"; return }
     $r = Invoke-Native $script:OcbCmd @('autostart', 'enable')
-    if ($r.Code -ne 0) { Warn "开机自启没有注册成功，不影响使用。以后可以在管理页面「设置」里打开，或执行 $OcbCommand autostart enable。" }
+    if ($r.Code -ne 0) { Warn "开机自启没有注册成功，不影响使用。以后可以在管理页面「设置」里打开，或执行 $ChorusCommand autostart enable。" }
 }
 
 function Open-Page {
     if (-not $OpenBrowser) { return }
     Step '打开管理页面'
-    if ($DryRun) { Say "  [dry-run] $OcbCommand open"; return }
+    if ($DryRun) { Say "  [dry-run] $ChorusCommand open"; return }
     $r = Invoke-Native $script:OcbCmd @('open')
-    if ($r.Code -ne 0) { Warn "没能自动打开浏览器。执行 $OcbCommand open --no-open 可得到页面链接。" }
+    if ($r.Code -ne 0) { Warn "没能自动打开浏览器。执行 $ChorusCommand open --no-open 可得到页面链接。" }
 }
 
 try {
@@ -277,10 +279,10 @@ try {
     Enable-Autostart
     Open-Page
     Write-Host ''
-    Write-Host "$OcbDisplayName 已就绪。常用命令："
-    Write-Host "  $OcbCommand open     打开管理页面"
-    Write-Host "  $OcbCommand status   查看运行状态"
-    Write-Host "  $OcbCommand stop     停止"
+    Write-Host "$ChorusDisplayName 已就绪。常用命令："
+    Write-Host "  $ChorusCommand open     打开管理页面"
+    Write-Host "  $ChorusCommand status   查看运行状态"
+    Write-Host "  $ChorusCommand stop     停止"
 }
 catch {
     Write-Host ''

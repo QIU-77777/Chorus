@@ -100,7 +100,7 @@ test('纯文本 mention：邮箱地址不解析、不告警', () => {
 })
 
 test('PeerBook：chatId 去重持久化，旧记录兼容且可按群查询', (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'ocb-peers-'))
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-peers-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const file = join(dir, 'peers.json')
   const book = new PeerBook({ file })

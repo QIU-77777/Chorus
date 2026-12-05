@@ -32,17 +32,20 @@ const has = (p) => files.includes(p)
 test('package.json 发布字段完整', () => {
   assert.equal(pkg.name, BRAND.npmName)
   assert.deepEqual(Object.keys(pkg.bin), [BRAND.command])
-  assert.equal(pkg.bin[BRAND.command], 'bin/ocb.js')
+  assert.equal(pkg.bin[BRAND.command], 'bin/chorus.js')
   assert.match(pkg.engines.node, /^>=20/)
   assert.deepEqual(pkg.os.sort(), ['darwin', 'win32'])
   assert.ok(pkg.description && pkg.repository?.url && pkg.homepage && pkg.bugs?.url)
+  assert.equal(pkg.homepage, 'https://github.com/QIU-77777/Chorus#readme')
+  assert.equal(pkg.repository.url, 'https://github.com/QIU-77777/Chorus')
+  assert.equal(pkg.bugs.url, 'https://github.com/QIU-77777/Chorus/issues')
   assert.notEqual(pkg.private, true, '需要能打成可安装、可发布的包')
   assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@agentclientprotocol/sdk', '@larksuiteoapi/node-sdk', 'electron-updater'], '运行时依赖保持最少')
 })
 
 test('包内含运行所需文件', () => {
   for (const f of [
-    'package.json', 'README.md', 'bin/ocb.js', 'prompts.json',
+    'package.json', 'README.md', 'bin/chorus.js', 'prompts.json',
     'admin/public/index.html', 'admin/public/main.js', 'admin/public/copy.zh.js', 'admin/public/styles.css', 'admin/public/vendor/qrcode.mjs',
     'src/brand.js', 'src/layout.js', 'src/daemon/index.js', 'src/platform/darwin.js', 'src/platform/win32.js',
     'src/agent/registry-snapshot.json', 'src/agent/agent-hints.json', 'src/identity/passthrough.json',

@@ -4,7 +4,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, readFileSync, unlinkSync } from 'node:fs'
-import { BRAND, envName } from '../brand.js'
+import { BRAND, envValue } from '../brand.js'
 import {
   defaultExec,
   parseSecretRef,
@@ -38,16 +38,19 @@ export function createWin32Platform(opts = {}) {
   const taskName = opts.windowsTaskName || BRAND.windowsTaskName
   const psExe = opts.powershell || 'powershell.exe'
 
-  const ocbHome = () => {
-    if (env[envName('HOME')]) return env[envName('HOME')]
+  const chorusHome = () => {
+    const explicit = envValue('HOME', env)
+    if (explicit) return explicit
     const appData = env.APPDATA || join(userHome, 'AppData', 'Roaming')
-    return join(appData, BRAND.appDataDirName)
+    const current = join(appData, BRAND.appDataDirName)
+    const legacy = join(appData, BRAND.legacyAppDataDirName)
+    return !existsSync(current) && existsSync(legacy) ? legacy : current
   }
 
   /** 密文文件位置：成员在成员目录下，内部作用域在 <home>/secrets/<scope>/ */
   const secretFile = (ref) => {
     const { scope, key } = parseSecretRef(ref)
-    const layout = createLayout(opts.ocbHome || ocbHome())
+    const layout = createLayout(opts.chorusHome || chorusHome())
     const dir = isInternalScope(scope) ? layout.scopedSecretsDir(scope) : layout.memberSecretsDir(scope)
     return join(dir, `${key}.dpapi`)
   }
@@ -120,7 +123,7 @@ export function createWin32Platform(opts = {}) {
    * 计划任务：用 PowerShell 的 Register-ScheduledTask 注册，而不是 schtasks /Create /SC ONLOGON。
    * 后者不指定用户时是「任意用户登录」触发器，普通用户没有管理员权限会得到「拒绝访问」；
    * 触发器与主体限定为当前用户、RunLevel Limited 后无需提权。
-   * 动作是隐藏窗口的 PowerShell 调 `ocb start --no-open`（start 本身幂等）。
+   * 动作是隐藏窗口的 PowerShell 调 `chorus start --no-open`（start 本身幂等）。
    * 守护进程是该任务拉起的子进程，任务在它存活期间一直处于「正在运行」，
    * 所以 ExecutionTimeLimit 必须设为 0（不限时），否则默认 72 小时后任务计划程序会连带结束守护进程。
    */
@@ -177,7 +180,7 @@ export function createWin32Platform(opts = {}) {
   return {
     id: 'win32',
     homeDir: userHome,
-    ocbHome,
+    chorusHome,
     userBinDirs,
     secrets,
     process: processApi,

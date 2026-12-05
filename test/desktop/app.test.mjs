@@ -60,7 +60,7 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
     nativeImage: { createFromPath: () => ({ resize: () => ({}) }) },
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), removeHandler: (channel) => handlers.delete(channel) },
     daemon,
-    logsDir: '/custom/ocb/logs',
+    logsDir: '/custom/chorus/logs',
     shell: {
       openPath: async (path) => { calls.push(['logs', path]); return '' },
       openExternal: async (url) => { calls.push(['external', url]) },
@@ -178,7 +178,7 @@ test('IPC 提供守护进程、日志和登录项操作', async () => {
   assert.deepEqual(await f.handlers.get(IPC.AUTOSTART_GET)(), { openAtLogin: true })
   await f.handlers.get(IPC.AUTOSTART_SET)({}, true)
   assert.deepEqual(f.calls.find(([name]) => name === 'autostart')[1], { openAtLogin: true })
-  assert.ok(f.calls.some(([name, path]) => name === 'logs' && path === '/custom/ocb/logs'))
+  assert.ok(f.calls.some(([name, path]) => name === 'logs' && path === '/custom/chorus/logs'))
 })
 
 test('状态轮询将更新发送给渲染进程', async () => {

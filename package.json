@@ -1,5 +1,5 @@
 {
-  "name": "ocb",
+  "name": "@qiu77777/chorus",
   "version": "0.1.2",
   "description": "把本地 coding agent 接入飞书群协作：一个常驻守护进程加一个浏览器管理页面",
   "keywords": [
@@ -12,13 +12,13 @@
     "codex",
     "bridge"
   ],
-  "homepage": "https://github.com/QIU-77777/CodeBridge#readme",
+  "homepage": "https://github.com/QIU-77777/Chorus#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/QIU-77777/CodeBridge.git"
+    "url": "https://github.com/QIU-77777/Chorus"
   },
   "bugs": {
-    "url": "https://github.com/QIU-77777/CodeBridge/issues"
+    "url": "https://github.com/QIU-77777/Chorus/issues"
   },
   "type": "module",
   "engines": {
@@ -29,7 +29,7 @@
     "win32"
   ],
   "bin": {
-    "ocb": "bin/ocb.js"
+    "chorus": "bin/chorus.js"
   },
   "files": [
     "bin",
@@ -44,7 +44,7 @@
     "!admin/public/vendor/*.md"
   ],
   "scripts": {
-    "start": "node bin/ocb.js start",
+    "start": "node bin/chorus.js start",
     "init": "node scripts/init.mjs",
     "test:init": "node scripts/test-init.mjs",
     "test:identity": "node --test \"test/product/identity-*.test.mjs\"",
@@ -62,7 +62,7 @@
     "probe:names": "node scripts/probe-names.mjs",
     "probe:msg": "node scripts/probe-msg.mjs",
     "probe:prompt": "node scripts/probe-prompt.mjs",
-    "ocb": "node bin/ocb.js",
+    "chorus": "node bin/chorus.js",
     "test:product": "node scripts/test-product.mjs",
     "test:product:admin": "node --test test/product/admin-e2e.test.mjs test/product/admin-copy.test.mjs",
     "test:product:platform": "node --test test/product/platform.test.mjs",

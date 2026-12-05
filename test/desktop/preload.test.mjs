@@ -12,7 +12,7 @@ test('preload 暴露受限的桌面 API', () => {
       on: () => {},
     },
   })
-  assert.equal(exposed.name, 'ocb')
+  assert.equal(exposed.name, 'chorus')
   assert.deepEqual(Object.keys(exposed.api).sort(), [
     'getAutostart', 'getState', 'onStateChanged', 'openAdmin', 'openLogs', 'quit', 'setAutostart', 'startDaemon', 'status', 'stopDaemon',
   ])
@@ -39,8 +39,8 @@ test('preload 只调用允许的 IPC 通道', async () => {
   await api.getState()
   await api.quit()
   assert.deepEqual(calls.map(([channel]) => channel), [
-    'ocb:daemon:start', 'ocb:daemon:stop', 'ocb:daemon:status', 'ocb:admin:open', 'ocb:logs:open',
-    'ocb:autostart:get', 'ocb:autostart:set', 'ocb:state:get', 'ocb:app:quit',
+    'chorus:daemon:start', 'chorus:daemon:stop', 'chorus:daemon:status', 'chorus:admin:open', 'chorus:logs:open',
+    'chorus:autostart:get', 'chorus:autostart:set', 'chorus:state:get', 'chorus:app:quit',
   ])
   assert.deepEqual(calls[6][1], true)
 })
@@ -55,7 +55,7 @@ test('preload 状态订阅返回取消订阅函数', () => {
     ipcRenderer: {
       invoke: async () => {},
       on: (channel, callback) => {
-        assert.equal(channel, 'ocb:state-changed')
+        assert.equal(channel, 'chorus:state-changed')
         listener = callback
       },
       removeListener: (channel, callback) => {
@@ -70,5 +70,5 @@ test('preload 状态订阅返回取消订阅函数', () => {
   assert.deepEqual(states, [{ running: true }])
   stop()
   assert.equal(unsubscribed, true)
-  assert.deepEqual(removeListener, ['ocb:state-changed', listener])
+  assert.deepEqual(removeListener, ['chorus:state-changed', listener])
 })

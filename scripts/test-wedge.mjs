@@ -35,7 +35,7 @@ const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
 const { FeishuTransport } = await import(join(REPO, 'src', 'feishu.js'))
 const { RunState } = await import(join(REPO, 'src', 'render.js'))
 
-const root = mkdtempSync(join(tmpdir(), 'ocb-wedge-'))
+const root = mkdtempSync(join(tmpdir(), 'chorus-wedge-'))
 
 function makeBridge({ patchHangs = false } = {}) {
   const store = new Store(join(root, `state-${Math.random().toString(36).slice(2)}.json`))
@@ -88,7 +88,7 @@ function makeBridge({ patchHangs = false } = {}) {
 try {
   // 1. SDK 请求永挂 → 超时抛错，不无限等
   {
-    process.env.OCB_SDK_TIMEOUT_MS = '300'
+    process.env.CHORUS_SDK_TIMEOUT_MS = '300'
     const ft = new FeishuTransport(
       { feishu: { appId: 'cli_x', appSecret: 'y', domain: 'feishu' } },
       { onMessage() {}, onCardAction() {}, nameOf() {} },
@@ -102,7 +102,7 @@ try {
     const waited = Date.now() - t0
     ok(/超过 0.3 秒未响应/.test(msg), 'SDK 请求超时后抛错', msg)
     ok(waited < 3000, '超时按时生效，没有多等', `${waited}ms`)
-    delete process.env.OCB_SDK_TIMEOUT_MS
+    delete process.env.CHORUS_SDK_TIMEOUT_MS
   }
 
   // 2. 终态 patch 挂住 → run 卡在终态 → 看门狗收殓

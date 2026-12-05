@@ -1,4 +1,4 @@
-name: CI
+name: Chorus CI
 
 on:
   push:
@@ -46,7 +46,7 @@ jobs:
       - name: 桥接层测试
         run: npm run test:bridge
 
-      # npm pack → 临时 prefix 全局安装 → ocb --version / start / healthz / stop。
+      # npm pack → 临时 prefix 全局安装 → chorus --version / start / healthz / stop。
       # 在 macOS 上还会用 install.sh 对同一个包再装一遍（Windows 上由 PowerShell 脚本的 dry-run 测试覆盖）。
       - name: 安装冒烟
         run: npm run smoke:install

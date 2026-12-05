@@ -5,9 +5,9 @@ import { createDaemonController } from '../../desktop/daemon.js'
 function fixture({ status = { code: 0, stdout: '运行中  pid=42  端口=18733  版本=0.1.0\n' } } = {}) {
   const calls = []
   const controller = createDaemonController({
-    cliPath: '/package/bin/ocb.js',
+    cliPath: '/package/bin/chorus.js',
     runtime: { command: '/electron', env: { ELECTRON_RUN_AS_NODE: '1' } },
-    env: { OCB_HOME: '/custom/ocb', PATH: '/usr/bin' },
+    env: { CHORUS_HOME: '/custom/chorus', PATH: '/usr/bin' },
     run: async (command, args, options) => {
       calls.push({ command, args, options })
       return status
@@ -17,12 +17,12 @@ function fixture({ status = { code: 0, stdout: '运行中  pid=42  端口=18733 
 }
 
 test('start 复用 CLI 且不自动打开外部浏览器', async () => {
-  const { controller, calls } = fixture({ status: { code: 0, stdout: 'OCB 已启动，端口 18733\n' } })
+  const { controller, calls } = fixture({ status: { code: 0, stdout: 'Chorus 已启动，端口 18733\n' } })
   const result = await controller.start()
   assert.match(result.output, /已启动/)
-  assert.deepEqual(calls[0].args, ['/package/bin/ocb.js', 'start', '--no-open'])
+  assert.deepEqual(calls[0].args, ['/package/bin/chorus.js', 'start', '--no-open'])
   assert.equal(calls[0].command, '/electron')
-  assert.equal(calls[0].options.env.OCB_HOME, '/custom/ocb')
+  assert.equal(calls[0].options.env.CHORUS_HOME, '/custom/chorus')
   assert.equal(calls[0].options.env.ELECTRON_RUN_AS_NODE, '1')
   assert.equal(calls[0].options.windowsHide, true)
 })
@@ -46,13 +46,13 @@ test('status 识别未运行状态', async () => {
 test('stop 复用 CLI', async () => {
   const { controller, calls } = fixture({ status: { code: 0, stdout: '已停止\n' } })
   assert.equal((await controller.stop()).output, '已停止')
-  assert.deepEqual(calls[0].args, ['/package/bin/ocb.js', 'stop'])
+  assert.deepEqual(calls[0].args, ['/package/bin/chorus.js', 'stop'])
 })
 
 test('open 返回 CLI 签发的一次性管理页链接', async () => {
   const { controller, calls } = fixture({ status: { code: 0, stdout: '管理页面（一次性链接，10 分钟内有效）：\nhttp://127.0.0.1:18733/auth/exchange?token=abc\n' } })
   assert.equal(await controller.open(), 'http://127.0.0.1:18733/auth/exchange?token=abc')
-  assert.deepEqual(calls[0].args, ['/package/bin/ocb.js', 'open', '--no-open'])
+  assert.deepEqual(calls[0].args, ['/package/bin/chorus.js', 'open', '--no-open'])
 })
 
 test('CLI 非零退出码转为可展示的错误', async () => {
@@ -60,10 +60,10 @@ test('CLI 非零退出码转为可展示的错误', async () => {
   await assert.rejects(controller.start(), /启动失败/)
 })
 
-test('未设置 OCB_HOME 时保留系统默认数据目录', async () => {
+test('未设置 CHORUS_HOME 时保留系统默认数据目录', async () => {
   const calls = []
   const controller = createDaemonController({
-    cliPath: '/bin/ocb.js',
+    cliPath: '/bin/chorus.js',
     runtime: { command: 'node', env: {} },
     env: { PATH: '/usr/bin' },
     run: async (command, args, options) => {
@@ -72,5 +72,5 @@ test('未设置 OCB_HOME 时保留系统默认数据目录', async () => {
     },
   })
   await controller.status()
-  assert.equal('OCB_HOME' in calls[0], false)
+  assert.equal('CHORUS_HOME' in calls[0], false)
 })

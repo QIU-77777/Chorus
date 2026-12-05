@@ -19,11 +19,11 @@ const cmdq = (s) => {
 const fwd = (p) => String(p).replace(/\\/g, '/')
 
 /**
- * @param {{platformId:'darwin'|'win32', nodePath:string, ocbHome:string, memberId:string, realHome:string, apiBase?:string}} o
+ * @param {{platformId:'darwin'|'win32', nodePath:string, chorusHome:string, memberId:string, realHome:string, apiBase?:string}} o
  * 令牌子命令的公共参数
  */
-function cliArgs({ ocbHome, memberId, realHome, apiBase }) {
-  return ['--home', ocbHome, '--member', memberId, '--real-home', realHome, ...(apiBase ? ['--api-base', apiBase] : [])]
+function cliArgs({ chorusHome, memberId, realHome, apiBase }) {
+  return ['--home', chorusHome, '--member', memberId, '--real-home', realHome, ...(apiBase ? ['--api-base', apiBase] : [])]
 }
 
 /** git 凭证助手配置值：以 ! 开头表示执行命令；git 会在末尾追加 get/store/erase */

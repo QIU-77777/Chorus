@@ -1,7 +1,7 @@
 /**
  * T6：安装与卸载脚本（离线）。
  * 只做语法检查与 dry-run：不下载、不安装、不注册开机自启、不触碰真实 HOME。
- * 每次执行都把 HOME / APPDATA / OCB_HOME 指向临时目录，并加硬超时。
+ * 每次执行都把 HOME / APPDATA / CHORUS_HOME 指向临时目录，并加硬超时。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -55,13 +55,13 @@ test('POSIX 脚本：sh -n 语法检查；有 shellcheck 时再跑 shellcheck', 
 test('install.sh --dry-run：列出全部步骤，不修改 HOME', { skip: skipSh }, () => {
   const t = tempHome()
   try {
-    const r = sh('install.sh', ['--dry-run'], { home: t.dir, extra: { OCB_INSTALL_UNAME: 'Darwin' } })
+    const r = sh('install.sh', ['--dry-run'], { home: t.dir, extra: { CHORUS_INSTALL_UNAME: 'Darwin' } })
     assert.equal(r.status, 0, r.stdout + r.stderr)
-    for (const re of [/dry-run 模式/, /检查 Node/, /\[dry-run\] npm install -g /, /\[dry-run\] ocb start --no-open/, /\[dry-run\] ocb autostart enable/, /\[dry-run\] ocb open/]) assert.match(r.stdout, re)
+    for (const re of [/dry-run 模式/, /检查 Node/, /\[dry-run\] npm install -g /, /\[dry-run\] chorus start --no-open/, /\[dry-run\] chorus autostart enable/, /\[dry-run\] chorus open/]) assert.match(r.stdout, re)
     assert.deepEqual(readdirSync(t.dir), [], 'dry-run 不创建任何文件')
-    const opt = sh('install.sh', ['--dry-run', '--no-open', '--no-autostart', '--package', '/tmp/x.tgz'], { home: t.dir, extra: { OCB_INSTALL_UNAME: 'Darwin' } })
+    const opt = sh('install.sh', ['--dry-run', '--no-open', '--no-autostart', '--package', '/tmp/x.tgz'], { home: t.dir, extra: { CHORUS_INSTALL_UNAME: 'Darwin' } })
     assert.match(opt.stdout, /npm install -g \/tmp\/x\.tgz/)
-    assert.ok(!/autostart enable/.test(opt.stdout) && !/\[dry-run\] ocb open/.test(opt.stdout))
+    assert.ok(!/autostart enable/.test(opt.stdout) && !/\[dry-run\] chorus open/.test(opt.stdout))
   } finally { t.cleanup() }
 })
 
@@ -73,10 +73,10 @@ test('install.sh：Node 版本过低时选择下载内置 Node（dry-run，不�
     writeFileSync(join(bin, 'node'), '#!/bin/sh\necho 18\n')
     chmodSync(join(bin, 'node'), 0o755)
     // PATH 里没有 brew，HOME 里没有 nvm：只剩下载这一条路径
-    const r = sh('install.sh', ['--dry-run'], { home: t.dir, path: `${bin}:/usr/bin:/bin`, extra: { OCB_INSTALL_UNAME: 'Darwin' } })
+    const r = sh('install.sh', ['--dry-run'], { home: t.dir, path: `${bin}:/usr/bin:/bin`, extra: { CHORUS_INSTALL_UNAME: 'Darwin' } })
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /没有找到可用的 Node/)
-    assert.match(r.stdout, /下载官方 Node 二进制到 .*\/\.ocb\/runtime/)
+    assert.match(r.stdout, /下载官方 Node 二进制到 .*\/\.chorus\/runtime/)
     assert.match(r.stdout, /校验 SHA256/)
     assert.match(r.stdout, /加入 PATH/)
   } finally { t.cleanup() }
@@ -85,7 +85,7 @@ test('install.sh：Node 版本过低时选择下载内置 Node（dry-run，不�
 test('install.sh：不支持的系统与错误选项给出中文提示并以 1 退出', { skip: skipSh }, () => {
   const t = tempHome()
   try {
-    const linux = sh('install.sh', ['--dry-run'], { home: t.dir, extra: { OCB_INSTALL_UNAME: 'Linux' } })
+    const linux = sh('install.sh', ['--dry-run'], { home: t.dir, extra: { CHORUS_INSTALL_UNAME: 'Linux' } })
     assert.equal(linux.status, 1)
     assert.match(linux.stderr, /安装失败：这个脚本只支持 macOS（当前系统：Linux）/)
     const bad = sh('install.sh', ['--bogus'], { home: t.dir })
@@ -98,16 +98,16 @@ test('install.sh：不支持的系统与错误选项给出中文提示并以 1 �
 test('uninstall.sh --dry-run：保留或删除数据目录都只显示步骤', { skip: skipSh }, () => {
   const t = tempHome()
   try {
-    mkdirSync(join(t.dir, '.ocb'))
-    const keep = sh('uninstall.sh', ['--dry-run', '--yes'], { home: t.dir, extra: { OCB_INSTALL_UNAME: 'Darwin' } })
+    mkdirSync(join(t.dir, '.chorus'))
+    const keep = sh('uninstall.sh', ['--dry-run', '--yes'], { home: t.dir, extra: { CHORUS_INSTALL_UNAME: 'Darwin' } })
     if (process.platform === 'darwin') {
       assert.equal(keep.status, 0, keep.stdout + keep.stderr)
       assert.match(keep.stdout, /已保留数据目录/)
       const rm = sh('uninstall.sh', ['--dry-run', '--remove-data'], { home: t.dir })
-      assert.match(rm.stdout, /\[dry-run\] 清除钥匙串里 service=ocb/)
-      assert.match(rm.stdout, /\[dry-run\] rm -rf .*\/\.ocb/)
+      assert.match(rm.stdout, /\[dry-run\] 清除钥匙串里 service=chorus/)
+      assert.match(rm.stdout, /\[dry-run\] rm -rf .*\/\.chorus/)
       // npm 自己会在 HOME 下写缓存目录；dry-run 只要求数据目录与自启登记原样不动
-      assert.ok(readdirSync(t.dir).includes('.ocb'), '数据目录原样保留')
+      assert.ok(readdirSync(t.dir).includes('.chorus'), '数据目录原样保留')
       assert.ok(!readdirSync(t.dir).includes('Library'), '没有创建 LaunchAgents')
     }
   } finally { t.cleanup() }
@@ -123,8 +123,8 @@ test('PowerShell 脚本：UTF-8 带 BOM（Windows PowerShell 5.1 才能显示中
   }
 })
 
-const pwsh = process.env.OCB_TEST_PWSH || whichPath('pwsh')
-test('PowerShell 脚本：解析器无语法错误（有 pwsh 时运行）', { skip: pwsh ? false : '本机没有 pwsh（可用 OCB_TEST_PWSH 指定）' }, () => {
+const pwsh = process.env.CHORUS_TEST_PWSH || whichPath('pwsh')
+test('PowerShell 脚本：解析器无语法错误（有 pwsh 时运行）', { skip: pwsh ? false : '本机没有 pwsh（可用 CHORUS_TEST_PWSH 指定）' }, () => {
   const t = tempHome()
   try {
     const parser = join(t.dir, 'parse.ps1')
@@ -141,11 +141,11 @@ test('PowerShell 脚本：解析器无语法错误（有 pwsh 时运行）', { s
 test('PowerShell 脚本：--dry-run 不修改系统（有 pwsh 时运行）', { skip: pwsh ? false : '本机没有 pwsh' }, () => {
   const t = tempHome()
   try {
-    const env = { ...process.env, ...(process.platform === 'win32' ? {} : { PROCESSOR_ARCHITECTURE: 'AMD64' }), OCB_HOME: join(t.dir, 'ocb'), APPDATA: join(t.dir, 'appdata'), ...(process.platform === 'win32' ? {} : { PATH: '/usr/bin:/bin' }) }
+    const env = { ...process.env, ...(process.platform === 'win32' ? {} : { PROCESSOR_ARCHITECTURE: 'AMD64' }), CHORUS_HOME: join(t.dir, 'chorus'), APPDATA: join(t.dir, 'appdata'), ...(process.platform === 'win32' ? {} : { PATH: '/usr/bin:/bin' }) }
     const r = spawnSync(pwsh, ['-NoProfile', '-File', join(INSTALL_DIR, 'install.ps1'), '--dry-run', '--no-open'], { env, encoding: 'utf8', timeout: 60_000 })
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /\[dry-run\] npm install -g/)
-    assert.match(r.stdout, /\[dry-run\] ocb start --no-open/)
+    assert.match(r.stdout, /\[dry-run\] chorus start --no-open/)
     assert.deepEqual(readdirSync(t.dir), [], 'dry-run 不创建任何文件')
     const bad = spawnSync(pwsh, ['-NoProfile', '-File', join(INSTALL_DIR, 'install.ps1'), '--bogus'], { env, encoding: 'utf8', timeout: 60_000 })
     assert.notEqual(bad.status, 0)
@@ -160,13 +160,13 @@ test('品牌常量：脚本里写死的名字与 src/brand.js 一致，且不涉
   const ps1 = read('install.ps1')
   const ps2 = read('uninstall.ps1')
   for (const [name, text] of Object.entries({ 'install.sh': sh1, 'uninstall.sh': sh2, 'install.ps1': ps1, 'uninstall.ps1': ps2 })) {
-    assert.ok(text.includes(`${name.endsWith('sh') ? 'OCB_COMMAND="' : "$OcbCommand = '"}${BRAND.command}`), `${name} 命令名`)
+    assert.ok(text.includes(`${name.endsWith('sh') ? 'CHORUS_COMMAND="' : "$ChorusCommand = '"}${BRAND.command}`), `${name} 命令名`)
     assert.ok(text.includes(BRAND.displayName), `${name} 显示名`)
-    assert.ok(!text.includes('ai.qiguang.ocbridge') && !text.includes('opencode-feishu-bridge'), `${name} 不涉及旧服务与旧目录`)
+    if (name === 'uninstall.sh') assert.ok(text.includes(BRAND.launchdLabel), `${name} 使用 Chorus 服务名`)
   }
-  assert.ok(sh2.includes(`OCB_LAUNCHD_LABEL="${BRAND.launchdLabel}"`))
-  assert.ok(sh2.includes(`OCB_KEYCHAIN_SERVICE="${BRAND.keychainService}"`))
-  assert.ok(sh1.includes(`OCB_HOME_DIR_NAME="${BRAND.homeDirName}"`))
-  assert.ok(ps1.includes(`$OcbAppDataDirName = '${BRAND.appDataDirName}'`))
-  assert.ok(ps2.includes(`$OcbTaskName = '${BRAND.windowsTaskName}'`))
+  assert.ok(sh2.includes(`CHORUS_LAUNCHD_LABEL="${BRAND.launchdLabel}"`))
+  assert.ok(sh2.includes(`CHORUS_KEYCHAIN_SERVICE="${BRAND.keychainService}"`))
+  assert.ok(sh1.includes(`CHORUS_HOME_DIR_NAME="${BRAND.homeDirName}"`))
+  assert.ok(ps1.includes(`$ChorusAppDataDirName = '${BRAND.appDataDirName}'`))
+  assert.ok(ps2.includes(`$ChorusTaskName = '${BRAND.windowsTaskName}'`))
 })

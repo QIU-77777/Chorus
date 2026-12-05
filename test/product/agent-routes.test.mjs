@@ -5,8 +5,8 @@ import { startAgentDaemon, waitFor } from './agent-helpers.mjs'
 test('GET /api/agents：目录条目形状、分组与注册表时间；首次访问触发后台扫描', async () => {
   const d = await startAgentDaemon()
   // 其他测试关闭了自动扫描；这里恢复它，验证首次访问会触发（目录与探测都是假的，不碰真实智能体）
-  const saved = process.env.OCB_AGENT_AUTOSCAN
-  delete process.env.OCB_AGENT_AUTOSCAN
+  const saved = process.env.CHORUS_AGENT_AUTOSCAN
+  delete process.env.CHORUS_AGENT_AUTOSCAN
   try {
     const r = await d.api('GET', '/api/agents')
     assert.equal(r.status, 200)
@@ -18,7 +18,7 @@ test('GET /api/agents：目录条目形状、分组与注册表时间；首次�
     const other = (await d.api('GET', '/api/agents')).json.agents.find((a) => a.registryId === 'other-bin')
     assert.equal(other.group, 'more')
   } finally {
-    process.env.OCB_AGENT_AUTOSCAN = saved
+    process.env.CHORUS_AGENT_AUTOSCAN = saved
     await d.close()
   }
 })
@@ -32,11 +32,11 @@ test('POST /api/agents/scan 返回 202 与 scanId；GET 单个、install-guide�
     await waitFor(async () => (await d.api('GET', '/api/agents/fake-acp')).json.version === '9.9.9')
     assert.equal((await d.api('GET', '/api/agents/nope')).status, 404)
     const guide = await d.api('GET', '/api/agents/other-bin/install-guide')
-    assert.equal(guide.json.command, 'ocb agent install other-bin')
+    assert.equal(guide.json.command, 'chorus agent install other-bin')
     assert.ok(guide.json.url)
     assert.ok(Array.isArray(guide.json.steps))
     const g2 = await d.api('GET', '/api/agents/fake-acp/install-guide')
-    assert.equal(g2.json.command, 'ocb agent install fake-acp')
+    assert.equal(g2.json.command, 'chorus agent install fake-acp')
     assert.equal(g2.json.packageCommand, 'npm install -g fake-acp-agent@1.0.0')
     const models = await d.api('GET', '/api/agents/fake-acp/models')
     assert.deepEqual(models.json, {

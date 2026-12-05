@@ -100,7 +100,7 @@ export function openAgentLogin(agent) {
   return showDialog({ title: `${t.welcome.loginTitle} · ${agent.name}`, content: html`<${AgentLogin} agent=${agent} />` }).result
 }
 
-/** 安装命令块。命令对所有智能体都成立（ocb agent install <id>），所以每一条都有 */
+/** 安装命令块。命令对所有智能体都成立（chorus agent install <id>），所以每一条都有 */
 export function InstallBlock({ agent }) {
   const g = agent.installGuide || {}
   if (!g.command) return html`<p class="muted">${t.welcome.install}</p>`
