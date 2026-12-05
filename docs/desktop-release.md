@@ -2,7 +2,7 @@
 
 桌面发布由 `.github/workflows/desktop-release.yml` 执行。推送 `v*` 标签后，工作流在 macOS 和 Windows 上分别运行桌面单元测试、构建、签名和产物验证。macOS 产物还会通过 Apple 公证并装订票据。两个平台成功后，工作流上传 GitHub Release 和自动更新元数据。
 
-`.github/workflows/desktop-ci.yml` 在每个拉取请求上运行 macOS 与 Windows 桌面单元测试及无签名构建检查。拉取请求工作流不读取签名证书。
+`.github/workflows/desktop-ci.yml` 在每个拉取请求上检查桌面构建入口。根目录 `package.json` 同时提供 `test:desktop` 与 `desktop:build` 时，工作流在 macOS 与 Windows 上运行桌面单元测试及无签名构建检查。任一脚本不存在时，工作流跳过桌面测试和构建并正常结束。拉取请求工作流不读取签名证书。
 
 ## 桌面构建契约
 
@@ -11,16 +11,16 @@
 - `test:desktop`：运行桌面单元测试。
 - `desktop:build`：构建当前平台的桌面产物，输出到 `dist/desktop`，并接受 electron-builder 命令行参数。
 
-`desktop/electron-builder.yml` 必须满足：
+根目录 `electron-builder.yml` 必须满足：
 
 - macOS 目标包含 `dmg` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`。
-- Windows 目标包含 `nsis`。自动更新需要安装包及其 `.blockmap`。
+- Windows 目标包含 `nsis` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`，安装包使用 NSIS EXE。
 - `publish` 配置为当前 GitHub 仓库的 GitHub Provider。
 - macOS 启用 `hardenedRuntime`，并配置签名权限文件。
 - macOS 与 Windows 产物使用包含版本号和架构的文件名。
 - electron-builder 生成 `latest-mac.yml` 与 `latest.yml`。
 
-发布工作流执行 `npm run desktop:build -- --publish never`，并附加平台目标。构建过程不会直接发布到 GitHub。公证完成后，工作流重新计算 `latest-mac.yml` 中的文件大小与 SHA512，避免装订票据改变文件内容后校验值失效。
+发布工作流执行 `npm run desktop:build -- --publish never`，并附加平台目标。构建过程不会直接发布到 GitHub。macOS 公证先提交 ZIP，再解压并对内部 `.app` 装订票据，重新打包 ZIP，最后装订 DMG。装订完成后，工作流重新计算 `latest-mac.yml` 中的文件大小与 SHA512，避免文件内容变化后校验值失效。
 
 ## GitHub Secrets
 
@@ -82,11 +82,11 @@ GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流�
 5. 在 GitHub Actions 中观察 `Desktop Release` 工作流。macOS 和 Windows 作业必须全部成功。
 6. 检查 GitHub Release 是否包含以下文件：
    - macOS DMG、ZIP 和 `.blockmap`。
-   - Windows EXE 和 `.blockmap`。
-   - `latest-mac.yml` 与 `latest.yml`。
-   - `SHA256SUMS` 与内容相同的 `desktop-SHA256SUMS`。
+   - Windows EXE、ZIP 和 `.blockmap`。
+   - `latest-mac.yml` 与 `latest.yml`，两份元数据都声明 ZIP 产物。
+   - `desktop-SHA256SUMS`。
 7. 从 Release 下载 macOS ZIP，确认可以挂载或安装，并检查签名和公证状态。
-8. 从 Release 下载 Windows EXE，确认可以安装，并检查数字签名选项卡。
+8. 从 Release 下载 Windows EXE 和 ZIP，确认 EXE 可以安装并检查数字签名选项卡，确认 ZIP 中的应用程序可以运行。
 9. 验证更新检查能够读取当前版本的 `latest-mac.yml` 与 `latest.yml`。
 
 已有 Release 会继续保留原有资产。新建 Release 先保存为草稿，全部桌面上传完成后公开发布。同一标签上的 npm 发布工作流可以并行运行，两者保留各自资产。
@@ -95,7 +95,7 @@ macOS 公证可能因 Apple 服务队列或网络问题失败。修复凭据或�
 
 ## 校验和验证
 
-`desktop-SHA256SUMS` 覆盖 Release 中的全部桌面产物、更新元数据和 blockmap 文件。`SHA256SUMS` 提供相同内容。仓库现有 npm 发布工作流也使用 `SHA256SUMS` 资产名；桌面校验请使用 `desktop-SHA256SUMS`，避免两个工作流争用资产名。macOS 上使用以下命令验证：
+`desktop-SHA256SUMS` 覆盖 Release 中的全部桌面产物、更新元数据和 blockmap 文件。工作流在本地生成 `SHA256SUMS`，再复制为 `desktop-SHA256SUMS`。Release 只上传 `desktop-SHA256SUMS`，避免与现有 npm 发布工作流的 `SHA256SUMS` 资产争用名称。macOS 上使用以下命令验证：
 
 ```sh
 shasum -a 256 -c desktop-SHA256SUMS

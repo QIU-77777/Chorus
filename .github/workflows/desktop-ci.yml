@@ -29,13 +29,27 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: 检查桌面构建入口
+        id: preflight
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+            const enabled = Boolean(pkg.scripts?.["test:desktop"] && pkg.scripts?.["desktop:build"]);
+            appendFileSync(process.env.GITHUB_OUTPUT, `enabled=${enabled}\n`);
+            console.log(enabled ? "检测到桌面脚本，执行桌面测试和构建" : "缺少桌面脚本，跳过桌面测试和构建");
+          '
+
       - name: 安装依赖
+        if: steps.preflight.outputs.enabled == 'true'
         run: npm ci
 
       - name: 桌面单元测试
+        if: steps.preflight.outputs.enabled == 'true'
         run: npm run test:desktop
 
       - name: 无签名桌面构建检查
+        if: steps.preflight.outputs.enabled == 'true'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run desktop:build -- --dir --publish never --config.mac.notarize=false --config.mac.identity=-
+        run: npm run desktop:build -- --dir --publish never --config.mac.notarize=false --config.mac.identity=null

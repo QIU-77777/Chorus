@@ -97,6 +97,10 @@ jobs:
         run: |
           set -euo pipefail
           key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          unpack_dir="$RUNNER_TEMP/notarized-app"
+          rm -rf "$unpack_dir"
+          mkdir -p "$unpack_dir"
+          trap 'rm -rf "$unpack_dir"; rm -f "$key_path"' EXIT
           printf '%s' "$APPLE_API_KEY" | base64 -D > "$key_path"
           zip_path="$(find dist/desktop -maxdepth 1 -type f -name '*.zip' -print -quit)"
           dmg_path="$(find dist/desktop -maxdepth 1 -type f -name '*.dmg' -print -quit)"
@@ -115,11 +119,18 @@ jobs:
             echo "Apple 公证未通过: ${status}" >&2
             exit 1
           fi
-          xcrun stapler staple "$zip_path"
+          ditto -x -k "$zip_path" "$unpack_dir"
+          app_path="$(find "$unpack_dir" -type d -name '*.app' -print -quit)"
+          if [ -z "$app_path" ]; then
+            echo "公证 ZIP 中未找到 macOS 应用包" >&2
+            exit 1
+          fi
+          xcrun stapler staple "$app_path"
+          rm -f "$zip_path"
+          ditto -c -k --sequesterRsrc --keepParent "$app_path" "$zip_path"
           xcrun stapler staple "$dmg_path"
-          xcrun stapler validate "$zip_path"
+          xcrun stapler validate "$app_path"
           xcrun stapler validate "$dmg_path"
-          rm -f "$key_path"
 
       - name: 更新公证后的自动更新校验值
         run: |
@@ -211,7 +222,7 @@ jobs:
         env:
           CSC_LINK: ${{ runner.temp }}\windows-signing.pfx
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: npm run desktop:build -- --win nsis --publish never
+        run: npm run desktop:build -- --win nsis zip --publish never
 
       - name: 验证 Authenticode 签名
         run: |
@@ -236,6 +247,7 @@ jobs:
           retention-days: 14
           path: |
             dist/desktop/*.exe
+            dist/desktop/*.zip
             dist/desktop/*.blockmap
             dist/desktop/latest.yml
 
@@ -270,6 +282,14 @@ jobs:
           test -n "$(find . -maxdepth 1 -type f -name '*.dmg' -print -quit)"
           test -n "$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)"
           test -n "$(find . -maxdepth 1 -type f -name '*.exe' -print -quit)"
+          # latest-mac.yml 与 latest.yml 都必须声明 ZIP 更新产物。
+          ruby -ryaml -e '
+            ARGV.each do |path|
+              data = YAML.load_file(path)
+              entries = [data["path"], *data.fetch("files").map { |file| file["url"] }]
+              abort("#{path} 未声明 ZIP 更新产物") unless entries.compact.any? { |name| name.end_with?(".zip") }
+            end
+          ' latest-mac.yml latest.yml
           find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name desktop-SHA256SUMS -print0 \
             | sort -z \
             | xargs -0 sha256sum \
@@ -290,7 +310,7 @@ jobs:
           cd dist/release
           find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name desktop-SHA256SUMS -printf '%f\n' | sort > "$RUNNER_TEMP/release-files.txt"
           mapfile -t files < "$RUNNER_TEMP/release-files.txt"
-          gh release upload "$GITHUB_REF_NAME" "${files[@]}" SHA256SUMS desktop-SHA256SUMS --clobber
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" desktop-SHA256SUMS --clobber
           if [ "$created" = true ]; then
             gh release edit "$GITHUB_REF_NAME" --draft=false
           fi
