@@ -74,7 +74,7 @@ export function createRoutes(flows) {
     'GET /api/members/:id/chats/:chatId/members': async (req, ctx) => {
       const m = runningMember(ctx, req.params.id)
       if (!m.feishu) throw new ApiError(409, 'feishu_not_connected', '这个 Bot 没有配置飞书连接')
-      // 用户与智体分桶：用户按 open_id 进名单，智体按 app_id 进黑名单
+      // 用户与智体分桶：用户按 open_id 识别，智体按 app_id 识别
       return hubOf(ctx).listChatMembers(req.params.id, req.params.chatId)
     },
 

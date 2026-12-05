@@ -223,7 +223,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     botName: name,
     ownerOpenId: 'ou_me',
     access: { mode: 'owner', allowFrom: [] },
-    bots: { enabled: true, blockedAppIds: [], maxChain: 5 },
+    bots: { maxChain: 5 },
     ...extra,
   })
   const GH_OFF = { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }
@@ -1055,7 +1055,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
           name,
           avatar: body.avatar || null,
           environmentId,
-          feishu: f ? { appId: f.appId, domain: f.domain || 'feishu', appSecretRef: f.appSecretRef || `secret://${id}/feishu.appSecret`, botOpenId: f.botOpenId || null, botName: f.botName || null, ownerOpenId: f.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [], maxChain: 5 }, ...f } : null,
+          feishu: f ? { appId: f.appId, domain: f.domain || 'feishu', appSecretRef: f.appSecretRef || `secret://${id}/feishu.appSecret`, botOpenId: f.botOpenId || null, botName: f.botName || null, ownerOpenId: f.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { maxChain: 5 }, ...f } : null,
           github: body.github || GH_OFF,
           env: (body.env || []).map((x) => ({ key: x.key })),
           agent: { registryId: body.profile?.agent?.registryId || f?.registryId || 'claude-acp' },

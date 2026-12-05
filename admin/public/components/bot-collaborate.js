@@ -1,6 +1,6 @@
 /**
  * 协作（docs/product/bot-admin.md §6.6）：群（列表、群规则、默认接手人、邀请）、
- * 谁能派活（用户四档与创建者）、与其它 Bot（互通开关、黑名单、接力上限）。
+ * 谁能派活（用户四档与创建者）、Bot 接力上限。
  */
 import { useEffect, useRef, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
@@ -36,7 +36,6 @@ export function CollaboratePanel({ memberId, onChanged }) {
   const m = getMember(memberId)
   const feishuConnected = m?.channels ? m.channels.feishu === true : !!m?.feishu
   const [names, setNames] = useState({})
-  const [ext, setExt] = useState([])
   const [chats, setChats] = useState(null)
   const [chatError, setChatError] = useState(null)
   const [rules, setRules] = useState({})
@@ -80,12 +79,6 @@ export function CollaboratePanel({ memberId, onChanged }) {
     if (!feishuConnected) return
     let alive = true
     api
-      .botCandidates(memberId)
-      .then((r) => alive && setExt(r.bots || []))
-      .catch(() => {
-        // Bot 没在运行时没有已识别列表，不影响其他设置
-      })
-    api
       .memberGroupRules(memberId)
       .then((r) => alive && setRules(r.rules || {}))
       .catch(() => {})
@@ -125,12 +118,10 @@ export function CollaboratePanel({ memberId, onChanged }) {
     </section>`
   }
   const access = m.feishu?.access || { mode: 'owner', allowFrom: [] }
-  const bots = m.feishu?.bots || { enabled: true, blockedAppIds: [], maxChain: 5 }
+  const bots = m.feishu?.bots || { maxChain: 5 }
   const list = access.allowFrom || []
   const only = list.length <= 1
   const nameOf = (id) => names[id] || `${t.collab.unknownPerson} ${shortId(id)}`
-  /** 当前不响应的 Bot：处理事件时现读，避免与刚保存的配置错开 */
-  const blocked = () => m.feishu.bots?.blockedAppIds || []
 
   const savePeople = async (next) => {
     setBusy(true)
@@ -141,7 +132,7 @@ export function CollaboratePanel({ memberId, onChanged }) {
     }
     setBusy(false)
   }
-  /** 派活范围与 Bot 开关：都是热生效字段，改完下一次消息即按新规则判 */
+  /** 派活范围与接力上限都是热生效字段，改完下一次消息即按新规则判 */
   const saveFeishu = async (patch, okText = t.collab.savedAccess) => {
     setBusy(true)
     try {
@@ -156,7 +147,7 @@ export function CollaboratePanel({ memberId, onChanged }) {
     const n = Math.max(1, Math.min(20, Number(chain) || 5))
     setChain(String(n))
     if (n === (bots.maxChain ?? 5)) return
-    await saveFeishu({ bots: { enabled: bots.enabled !== false, blockedAppIds: blocked(), maxChain: n } }, t.collab.chainSaved)
+    await saveFeishu({ bots: { maxChain: n } }, t.collab.chainSaved)
   }
 
   /** 指定创建者：从群成员里单选一人。创建者为空时「仅创建者」没有任何人能派活 */
@@ -336,16 +327,6 @@ export function CollaboratePanel({ memberId, onChanged }) {
     <section class="card">
       <div class="section" data-testid="bots-section">
         <div class="section-head"><h2>${t.collab.bots}</h2><${Hint} text=${t.collab.botsHint} /></div>
-        <label class="row"
-          ><input
-            type="checkbox"
-            data-testid="bots-enabled"
-            checked=${bots.enabled !== false}
-            disabled=${busy}
-            onChange=${(e) => saveFeishu({ bots: { enabled: e.target.checked, blockedAppIds: blocked(), maxChain: bots.maxChain ?? 5 } })}
-          />
-          ${t.collab.botsEnabled}<span class="muted">${t.collab.botsEnabledHint}</span></label
-        >
         <div class="row" style="align-items:flex-start">
           <div class="grow row" style="gap:8px">
             <label for="chain-max">${t.collab.chain}</label>
@@ -364,29 +345,6 @@ export function CollaboratePanel({ memberId, onChanged }) {
             onInput=${(e) => setChain(e.target.value)}
             onChange=${saveChain}
           />
-        </div>
-        <div class="stack-sm" data-testid="ext-bots">
-          <div class="row"><strong class="grow">${t.collab.listTitle}</strong><span class="muted">${t.collab.listNote}</span></div>
-          ${ext.length
-            ? html`<div class="check-list">
-                ${ext.map(
-                  (b) => html`<label key=${b.appId}
-                    ><span class="grow">${b.name || t.collab.unknownBot}${b.appId ? html`<span class="muted"> ${b.appId}</span>` : null}</span
-                    ><input
-                      type="checkbox"
-                      checked=${(bots.blockedAppIds || []).includes(b.appId)}
-                      disabled=${busy}
-                      onChange=${(e) => {
-                        const set = new Set(blocked())
-                        if (e.target.checked) set.add(b.appId)
-                        else set.delete(b.appId)
-                        saveFeishu({ bots: { enabled: m.feishu.bots?.enabled !== false, blockedAppIds: [...set], maxChain: bots.maxChain ?? 5 } })
-                      }}
-                    />
-                  </label>`,
-                )}
-              </div>`
-            : html`<div class="muted">${t.collab.extEmpty}</div>`}
         </div>
       </div>
     </section>

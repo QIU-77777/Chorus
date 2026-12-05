@@ -754,13 +754,10 @@ test('模拟层：协作——默认接手只读、接力上限、群规则、�
   await page.getByTestId('pp-ok').click()
   await page.getByTestId('people').getByText('王越').waitFor()
 
-  // 与其它 Bot：互助开关、黑名单、接力上限 1-20
-  await page.getByTestId('bots-enabled').uncheck()
-  await page.waitForFunction(() => window.__chorusMock.members.get('atlas').feishu.bots.enabled === false)
-  await page.getByTestId('bots-enabled').check()
-  await page.waitForFunction(() => window.__chorusMock.members.get('atlas').feishu.bots.enabled === true)
-  await page.getByTestId('ext-bots').getByText('值班助手').click()
-  await page.waitForFunction(() => window.__chorusMock.members.get('atlas').feishu.bots.blockedAppIds.includes('cli_ext_ops'))
+  // 与其它 Bot：只保留接力上限 1-20
+  assert.equal(await page.getByTestId('bots-enabled').count(), 0)
+  assert.equal(await page.getByTestId('ext-bots').count(), 0)
+  assert.equal(await page.getByText('不响应的 Bot', { exact: true }).count(), 0)
   await page.getByTestId('chain-max').fill('12')
   await page.getByTestId('chain-max').blur()
   await page.waitForFunction(() => window.__chorusMock.members.get('atlas').feishu.bots.maxChain === 12)

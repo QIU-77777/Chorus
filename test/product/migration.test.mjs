@@ -13,7 +13,7 @@ function v1Member(id, cwd, over = {}) {
   return {
     schemaVersion: 1, id, name: 'Alice', createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', enabled: false,
     agent: { registryId: 'claude-acp', model: 'opus', cwd, extraArgs: ['--fast'], role: '审查员', instructions: '只评审' },
-    feishu: { appId: 'cli_a', domain: 'feishu', appSecretRef: `secret://${id}/feishu.appSecret`, botOpenId: null, botName: null, ownerOpenId: 'ou_1', access: { mode: 'owner', allowFrom: [] }, bots: { enabled: true, blockedAppIds: [] } },
+    feishu: { appId: 'cli_a', domain: 'feishu', appSecretRef: `secret://${id}/feishu.appSecret`, botOpenId: null, botName: null, ownerOpenId: 'ou_1', access: { mode: 'owner', allowFrom: [] }, bots: { maxChain: 7 } },
     github: { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null },
     env: [{ key: 'NPM_TOKEN', valueRef: `secret://${id}/env.NPM_TOKEN` }, { key: 'API_BASE', valueRef: `secret://${id}/env.API_BASE` }],
     permissions: { askKinds: ['edit', 'execute'] },
@@ -54,6 +54,7 @@ test('迁移：v1 成员得到环境与档案 v1，env.* 密钥搬到 env-<id> �
     assert.equal('agent' in disk, false)
     assert.equal('permissions' in disk, false)
     assert.equal(disk.feishu.appSecretRef, 'secret://alice/feishu.appSecret', '身份不动')
+    assert.deepEqual(disk.feishu.bots, { maxChain: 7 }, '迁移保留接力上限')
     assert.equal(JSON.parse(readFileSync(layout.memberV1Backup('alice'), 'utf8')).schemaVersion, 1)
 
     const env = s.environments.get('alice')

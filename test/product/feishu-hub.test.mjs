@@ -4,6 +4,7 @@ import { startTestDaemon } from './helpers.mjs'
 import { startFeishuMock, fakeWs, groupMsg, privateMsg } from './feishu-mock.mjs'
 import { createFeishuHubModule } from '../../src/feishu-hub/index.js'
 import { SCOPES } from '../../src/feishu-hub/requirements.js'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 const ALL_SCOPES = SCOPES.map((s) => s.scope)
 /** 等某成员已收到的所有消息处理完毕。事件回调立即应答、处理异步进行，固定 sleep 在整套并发运行时会不够 */
@@ -25,7 +26,7 @@ async function env({ hubDeps = {}, mockOver = {} } = {}) {
     })
   }
   const alice = await mk('alice', 'Alice', 'cli_a1')
-  const bob = await mk('bob', 'Bob', 'cli_b2', { bots: { enabled: true, blockedAppIds: [] } })
+  const bob = await mk('bob', 'Bob', 'cli_b2', { bots: { maxChain: 5 } })
   const hub = ctx.modules.feishuHub.hub
   const got = { messages: [], actions: [] }
   const handlers = {
@@ -155,7 +156,7 @@ test('闸门：只放行 allowFrom 里的人；创建者兜底；热生效；群
   } finally { await e.close() }
 })
 
-test('闸门：群内 Bot mention 默认允许，忽略总开关、黑名单与 app_id 解析结果；私聊仍拒绝', async () => {
+test('闸门：群内 Bot mention 无条件允许，旧开关与黑名单不生效；私聊仍拒绝', async () => {
   const e = await env({
     mockOver: {
       messageSenders: {
@@ -178,7 +179,13 @@ test('闸门：群内 Bot mention 默认允许，忽略总开关、黑名单与 
     assert.equal(e.got.messages.length, 2)
     assert.equal(e.got.messages[0].isBot, true)
 
-    e.ctx.members.update('alice', { feishu: { bots: { enabled: false, blockedAppIds: ['cli_b2', 'cli_stranger'] } } })
+    // 直接写入旧配置再重新加载：旧字段应被忽略，且不影响群内 Bot mention
+    const file = e.ctx.layout.memberJson('alice')
+    const disk = JSON.parse(readFileSync(file, 'utf8'))
+    disk.feishu.bots = { enabled: false, blockedAppIds: ['cli_b2', 'cli_stranger'], maxChain: 7 }
+    writeFileSync(file, JSON.stringify(disk))
+    e.ctx.members.load()
+    assert.deepEqual(e.ctx.members.get('alice').feishu.bots, { maxChain: 7 })
     await e.ws.emitMessage(botMsg('om_b2', 'ou_bob_in_a'))
     await e.ws.emitMessage(botMsg('om_x2', 'ou_stranger_bot'))
     await flush()
@@ -205,7 +212,7 @@ test('闸门：群内 Bot mention 默认允许，忽略总开关、黑名单与 
   } finally { await e.close() }
 })
 
-test('同伴通讯录：从 @ 的名字认出其他智体；旧互通开关关闭后名单仍保留', async () => {
+test('同伴通讯录：从 @ 的名字认出其他智体，名单持续保留', async () => {
   const e = await env()
   try {
     e.ctx.members.update('bob', { feishu: { botName: 'Bob Bot' } })
@@ -218,18 +225,15 @@ test('同伴通讯录：从 @ 的名字认出其他智体；旧互通开关关�
     const file = JSON.parse(readFileSync(e.ctx.layout.memberDir('alice') + '/peers.json', 'utf8'))
     assert.equal(file.peers.ou_bob_in_a.memberId, 'bob')
     assert.equal(e.got.messages[0].facts.peers, 'Bob Bot', '可 @ 名单只给名字，由桥接解析')
-    // 旧互通开关不再控制唤醒或同伴名单
-    e.ctx.members.update('alice', { feishu: { bots: { enabled: false, blockedAppIds: [] } } })
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
-    assert.equal(e.got.messages[1].facts.peers, 'Bob Bot', '旧互通开关关闭后仍展示可协作 Bot')
+    assert.equal(e.got.messages[1].facts.peers, 'Bob Bot', '继续展示可协作 Bot')
   } finally { await e.close() }
 })
 
-test('同伴名单：冷启动列出所有互通本地 Bot，合成 key 不进入模型可见名字', async () => {
+test('同伴名单：冷启动列出所有本地 Bot，合成 key 不进入模型可见名字', async () => {
   const e = await env()
   try {
-    e.ctx.members.update('alice', { feishu: { bots: { enabled: true, blockedAppIds: [] } } })
     e.ctx.members.update('bob', { feishu: { botName: 'BobBot' } })
     e.ctx.members.create({ id: 'local-only', name: 'Local Only', feishu: null })
     await e.hub.connect(e.alice, e.handlers)

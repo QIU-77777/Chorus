@@ -26,6 +26,12 @@ test('文案文件不含旧术语', () => {
   for (const [k, v] of leaves(rawCopy)) assert.doesNotMatch(v, BANNED, `${k}: ${v}`)
 })
 
+test('协作页删除 Bot 开关与黑名单文案', () => {
+  for (const key of ['botsEnabled', 'botsEnabledHint', 'listTitle', 'listNote', 'extEmpty', 'unknownBot']) {
+    assert.equal(rawCopy.collab[key], undefined, key)
+  }
+})
+
 test('代码里引用的文案键都已定义', () => {
   const missing = []
   for (const file of walk(PUBLIC)) {

@@ -46,6 +46,23 @@ test('读盘：member.json 里多出来的旧字段被忽略，不报错', () =>
   } finally { t.cleanup() }
 })
 
+test('读盘：旧 Bot 总开关与黑名单被忽略，不阻断加载', () => {
+  const t = tempHome()
+  try {
+    const r = reg(t)
+    r.create(input())
+    const file = r.layout.memberJson('alice')
+    const disk = JSON.parse(readFileSync(file, 'utf8'))
+    disk.feishu.bots = { enabled: false, blockedAppIds: [42, 'legacy'], maxChain: 8 }
+    writeFileSync(file, JSON.stringify(disk))
+    const r2 = reg(t)
+    assert.deepEqual(r2.get('alice').feishu.bots, { maxChain: 8 })
+    const updated = r2.update('alice', { name: 'Alice2' })
+    assert.deepEqual(updated.feishu.bots, { maxChain: 8 })
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).feishu.bots, { maxChain: 8 }, '写回时删除旧字段')
+  } finally { t.cleanup() }
+})
+
 test('创建成员：落盘 member.json v3、建沙盒目录与会话目录，默认值正确', () => {
   const t = tempHome()
   try {
@@ -58,7 +75,7 @@ test('创建成员：落盘 member.json v3、建沙盒目录与会话目录，�
     assert.equal('profileVersion' in m, false)
     assert.equal(m.environmentId, null, '内部创建可以不带环境；接口创建必须带')
     assert.deepEqual(m.feishu.access, { mode: 'owner', allowFrom: [] }, '默认仅创建者本人')
-    assert.deepEqual(m.feishu.bots, { enabled: true, blockedAppIds: [], maxChain: 5 }, '智体之间默认同群互通，接力上限默认 5')
+    assert.deepEqual(m.feishu.bots, { maxChain: 5 }, '只保留接力上限，默认 5')
     assert.equal(m.github.mode, 'off')
     assert.deepEqual(m.env, [])
     // 本地智能体、权限、MCP 都不在 member.json 里
@@ -181,13 +198,13 @@ test('update 使用 JSON Merge Patch：嵌套合并、数组整体替换、id/cr
   try {
     const r = reg(t)
     const m0 = r.create(input())
-    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', name: 'Alice2', feishu: { access: { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] }, bots: { enabled: false } } })
+    const m1 = r.update('alice', { id: 'evil', createdAt: '2000-01-01', name: 'Alice2', feishu: { access: { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] }, bots: { maxChain: 7 } } })
     assert.equal(m1.id, 'alice')
     assert.equal(m1.createdAt, m0.createdAt)
     assert.equal(m1.name, 'Alice2')
     assert.equal(m1.feishu.appId, 'cli_a')
     assert.deepEqual(m1.feishu.access, { mode: 'custom', allowFrom: ['ou_1', 'ou_2'] })
-    assert.equal(m1.feishu.bots.enabled, false)
+    assert.deepEqual(m1.feishu.bots, { maxChain: 7 })
     // 非 custom 档不保留名单，避免切回自定义时冒出旧名单
     const m3 = r.update('alice', { feishu: { access: { mode: 'chat' } } })
     assert.deepEqual(m3.feishu.access, { mode: 'chat', allowFrom: [] })
