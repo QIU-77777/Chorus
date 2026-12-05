@@ -200,7 +200,14 @@ test('模拟层：左栏与 Bot 列表——状态字形、一行活动摘要、
   await shotForDocs(page, '10-bot-list')
 
   // 列表页（#/）每行与左栏同一个状态
-  await page.locator('[data-testid="bot-rows"] .bot-row[data-id="atlas"]').waitFor()
+  const row = page.locator('[data-testid="bot-rows"] .bot-row[data-id="atlas"]')
+  await row.waitFor()
+  await page.waitForFunction(() => document.querySelector('.bot-row[data-id="atlas"] .bot-row-activity')?.textContent.trim())
+  assert.doesNotMatch(await row.locator('.bot-row-activity').innerText(), /完成|已送达/)
+  const rowBox = await row.boundingBox()
+  const buttonBox = await row.locator('button').boundingBox()
+  assert.ok(rowBox && buttonBox)
+  assert.ok(buttonBox.x + buttonBox.width <= rowBox.x + rowBox.width + 1, '启停按钮不能超出 Bot 行容器')
   await assertClean(page)
   await page.ctx.close()
 })
