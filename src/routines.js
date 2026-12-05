@@ -72,7 +72,7 @@ export function normalizeRoutine(raw, member, { prior = null, now = new Date().t
   if (enabled) assertDelegateAllowed(member, delivery.delegate)
   const approval = raw.approval ?? prior?.approval ?? 'inherit'
   if (!['inherit', 'allow-all', 'ask-all'].includes(approval)) throw bad('routine_invalid', '批准策略无效', 'approval')
-  const maxTokens = raw.limits?.maxTokens ?? prior?.limits?.maxTokens ?? null
+  const maxTokens = raw.limits?.maxTokens !== undefined ? raw.limits.maxTokens : prior?.limits?.maxTokens ?? null
   if (maxTokens !== null && (!Number.isInteger(maxTokens) || maxTokens < 1)) throw bad('routine_invalid', 'token 上限必须是正整数', 'limits.maxTokens')
   const pausedBy = raw.pausedBy === undefined ? prior?.pausedBy ?? null : raw.pausedBy
   if (![null, 'user', 'failures'].includes(pausedBy)) throw bad('routine_invalid', '暂停状态无效', 'pausedBy')
