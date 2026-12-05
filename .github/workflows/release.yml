@@ -20,7 +20,7 @@ jobs:
           node-version: 22
           cache: npm
 
-      - run: npm ci
+      - run: npm ci --ignore-scripts --force
 
       - name: 标签与 package.json 版本一致
         run: |
