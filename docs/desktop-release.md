@@ -16,11 +16,11 @@
 - macOS 目标包含 `dmg` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`。
 - Windows 目标包含 `nsis` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`，安装包使用 NSIS EXE。
 - `publish` 配置为当前 GitHub 仓库的 GitHub Provider。
-- macOS 启用 `hardenedRuntime`，并配置签名权限文件。
+- macOS 启用 `hardenedRuntime` 和 `notarize: true`，并配置签名权限文件。
 - macOS 与 Windows 产物使用包含版本号和架构的文件名。
 - electron-builder 生成 `latest-mac.yml` 与 `latest.yml`。
 
-发布工作流执行 `npm run desktop:build -- --publish never`，并附加平台目标。构建过程不会直接发布到 GitHub。macOS 公证先提交 ZIP，再解压并对内部 `.app` 装订票据，重新打包 ZIP，最后装订 DMG。装订完成后，工作流重新计算 `latest-mac.yml` 中的文件大小与 SHA512，避免文件内容变化后校验值失效。
+发布工作流执行 `npm run desktop:build -- --publish never`，并附加平台目标。构建过程不会直接发布到 GitHub。macOS 使用 electron-builder 内置公证流程，对配置中的全部架构执行签名、Apple 公证和票据装订。工作流将 `APPLE_API_KEY` 指向临时 `.p8` 文件，并提供 `APPLE_API_KEY_ID` 与 `APPLE_API_ISSUER_ID`。构建完成后，工作流遍历所有架构的 `.app`、ZIP 内应用和 DMG，验证 Developer ID 签名与装订票据。工作流继续重新计算 `latest-mac.yml` 中的文件大小与 SHA512，保证更新元数据与最终产物一致。
 
 ## GitHub Secrets
 
@@ -81,7 +81,7 @@ GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流�
 
 5. 在 GitHub Actions 中观察 `Desktop Release` 工作流。macOS 和 Windows 作业必须全部成功。
 6. 检查 GitHub Release 是否包含以下文件：
-   - macOS DMG、ZIP 和 `.blockmap`。
+   - 全部 macOS 架构的 DMG、ZIP 和 `.blockmap`。
    - Windows EXE、ZIP 和 `.blockmap`。
    - `latest-mac.yml` 与 `latest.yml`，两份元数据都声明 ZIP 产物。
    - `desktop-SHA256SUMS`。
