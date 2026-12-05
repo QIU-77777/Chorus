@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { createDesktopApplication } from './app.js'
 import { createDaemonController } from './daemon.js'
 import { resolveNodeRuntime } from './runtime.js'
-import { activateUpdater } from './updater-hook.js'
+import { activateUpdater, createUpdaterLifecycle } from './updater-hook.js'
 import { createPlatform } from '../src/platform/index.js'
 import { createLayout } from '../src/layout.js'
 
@@ -34,8 +34,9 @@ try {
   }
 }
 
+let updaterController
 try {
-  activateUpdater({
+  updaterController = activateUpdater({
     isPackaged: app.isPackaged,
     updaterModule,
     dependencies: { app, BrowserWindow, dialog, logger: console },
@@ -44,7 +45,14 @@ try {
   console.error('自动更新控制器创建失败：', error)
 }
 
-desktop.start().catch((error) => {
-  console.error('桌面应用启动失败：', error)
-  app.quit()
-})
+const updaterLifecycle = createUpdaterLifecycle({ controller: updaterController })
+app.on('will-quit', () => { void updaterLifecycle.dispose() })
+
+desktop.start()
+  .then((started) => {
+    if (started) return updaterLifecycle.start()
+  })
+  .catch((error) => {
+    console.error('桌面应用启动失败：', error)
+    app.quit()
+  })
