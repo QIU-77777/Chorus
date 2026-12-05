@@ -9,7 +9,6 @@ import { api } from './api.js'
 import { onEvent } from './events.js'
 import { t } from '../ui/i18n.js'
 import { relTime, thoughtLabel } from './util.js'
-import { outcomeText } from './runfmt.js'
 
 const cache = new Map() // memberId -> { runs, sessions, at }
 const inflight = new Map()
@@ -113,7 +112,7 @@ export function activityLine(member, data = { runs: [], sessions: [] }) {
   }
   if (st.state === 'running') {
     const last = member.lastRun
-    return last ? `${relTime(last.at)} · ${outcomeText(last)}` : t.status.idle
+    return last ? relTime(last.at) : t.status.idle
   }
   if (st.state === 'starting' || st.state === 'stopping') return t.status[st.state]
   if (member?.agent?.registryId === 'unmapped') return t.bot.fix.pickAgent
