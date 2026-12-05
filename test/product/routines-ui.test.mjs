@@ -28,6 +28,8 @@ test('例行任务列表、编辑、令牌一次性显示与历史', { skip: ski
   await page.locator('dialog code').filter({ hasText: 'routine-demo-token' }).first().waitFor()
   await page.locator('dialog').getByRole('button', { name: '取消' }).click()
   await page.getByTestId('routine-nightly-audit').getByRole('button', { name: '编辑例行任务' }).click()
+  await page.locator('summary').filter({ hasText: '手动触发' }).click()
+  await page.locator('dialog').getByText(/已生成/).waitFor()
   assert.match(await page.locator('dialog').innerText(), /已生成/)
   assert.equal(await page.locator('dialog code').filter({ hasText: 'routine-demo-token' }).count(), 0)
   await page.locator('dialog').getByRole('button', { name: '取消' }).click()
