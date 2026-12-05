@@ -109,44 +109,23 @@ export function normalizeAccess(f, ownerOpenId) {
 }
 
 /**
- * 其他智体能不能派活给这个智体。
+ * 群内 Bot mention 始终允许，私聊拒绝；这里只配置连续接力上限。
  *
- * 默认同群互通：同一个群里被 @ 到就响应。一个总开关负责全面关闭，一份黑名单
- * 负责按 app_id 挡住具体几个。智体按 app_id 识别——同一台机器上的智体在成员表里
- * 能直接对出来，其他机器上的只能从群消息里认出来，白名单无法事先登记。
- *
- * maxChain 是同一话题里连续由智体触发的轮次上限：两个智体礼貌互谢就能把额度
+ * maxChain 是同一话题里连续由 Bot 触发的轮次上限：两个 Bot 礼貌互谢就能把额度
  * 烧完，人不在场时无人止血。超过上限的那一轮不受理（见 src/handler.js）。
+ * 旧数据中的 enabled、blockedAppIds 等字段静默忽略。
  *
  * @param {object} f  member.feishu
- * @returns {{enabled:boolean, blockedAppIds:string[], maxChain:number}}
+ * @returns {{maxChain:number}}
  */
 export function normalizeBots(f) {
   const raw = f?.bots ?? null
   if (raw !== null && !isPlainObject(raw)) throw bad('feishu.bots', 'feishu.bots 必须是对象')
-  const blocked = raw?.blockedAppIds ?? []
-  if (!Array.isArray(blocked) || blocked.some((x) => typeof x !== 'string' || !x.startsWith('cli_'))) {
-    throw bad('feishu.bots.blockedAppIds', 'blockedAppIds 必须是 cli_ 开头的 app_id 数组')
-  }
   const maxChain = raw?.maxChain ?? 5
   if (!Number.isInteger(maxChain) || maxChain < 1 || maxChain > 20) {
     throw bad('feishu.bots.maxChain', 'maxChain 必须是 1 到 20 之间的整数')
   }
-  const out = {
-    enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : legacyEnabled(raw),
-    blockedAppIds: [...new Set(blocked)],
-    maxChain,
-  }
-  return out
-}
-
-/** 旧配置该不该互通：只有确实表达过「允许」的才为 true */
-function legacyEnabled(raw) {
-  if (!raw) return true
-  const scope = raw.scope
-  if (scope === 'same-chat' || scope === 'same-machine') return true
-  if (scope === 'block' || scope === 'listed') return false
-  return raw.external === 'allow' || raw.members === 'allow'
+  return { maxChain }
 }
 
 export function normalizeMember(input, { id, now = new Date().toISOString() } = {}) {
@@ -283,7 +262,7 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {string|null} environmentId 环境 id；null 表示没有可用环境（迁移前的残缺数据）
  * @property {{appId:string, domain:'feishu'|'lark', appSecretRef:string, botOpenId:string|null, botName:string|null, ownerOpenId:string|null,
  *   access:{mode:'owner'|'custom'|'chat'|'all', allowFrom:string[]},
- *   bots:{enabled:boolean, blockedAppIds:string[]}}|null} feishu
+ *   bots:{maxChain:number}}|null} feishu
  * @property {{mode:'off'|'app'|'pat', gitName:string|null, gitEmail:string|null, app:null|{appId:string, slug:string|null, botLogin:string|null, installationId:string|null, privateKeyRef:string, clientSecretRef:string|null, webhookSecretRef:string|null}, pat:null|{tokenRef:string, login:string|null}}} github
  * @property {{key:string, valueRef:string}[]} env 本成员专属变量，同名时覆盖环境的
  */

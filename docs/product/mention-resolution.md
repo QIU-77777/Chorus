@@ -18,7 +18,7 @@ Bot 名称在飞书群内跨应用可见，因此名字解析直接使用当前�
 - 模型只需要在最终答复中写 `@Bot名字`。
 - 引擎负责名字解析、当前群范围判定、`open_id` 映射和飞书 mention 转换。
 - 提示词与 skill 不再要求模型为 Bot 协作查找或传递 `open_id`。
-- Bot 之间默认允许通过群内 mention 触发，不再应用 Bot 总开关、黑名单或 `app_id` 门禁。
+- Bot 之间始终允许通过群内 mention 触发，`app_id` 不参与唤醒门禁。
 - 人类用户与 Bot 之间继续使用现有访问控制。
 - 复用现有群机器人名单缓存，不引入新的身份数据库。
 
@@ -96,7 +96,7 @@ Mention token 不包含空白。因此包含空格的名称不能直接通过 `@
 现有缓存继续用于其他能力：
 
 - `PeerBook`：同伴身份、当前群观察记录与接手判定。
-- `BotIdBook`：`open_id → appId` 解析、黑名单候选与接手判定。
+- `BotIdBook`：`open_id → appId` 解析与接手判定。
 - 消息发送者查询：补齐 `open_id → appId`。
 
 mention 解析本身不要求目标存在于 `PeerBook` 或 `BotIdBook`。
@@ -111,8 +111,8 @@ mention 解析本身不要求目标存在于 `PeerBook` 或 `BotIdBook`。
 
 ### 4.5 Bot 访问控制
 
-- Bot 之间默认允许通过群内 mention 触发。
-- 不再应用 `feishu.bots.enabled`、`blockedAppIds` 或 `senderAppId` 门禁。
+- Bot 之间始终允许通过群内 mention 触发。
+- `senderAppId` 只用于身份记录与接手判定，不参与唤醒门禁。
 - 外部 Bot 与本机 Bot 使用同一规则。
 - Bot 私聊消息仍然拒绝，避免脱离群上下文误触发。
 - 人类用户与 Bot 之间继续使用现有 `access.mode`、创建者和自定义名单。
@@ -198,7 +198,7 @@ mention 解析本身不要求目标存在于 `PeerBook` 或 `BotIdBook`。
 16. 失败、中止、恢复等系统文本不发生转换。
 17. 已存在的 `<at user_id="..."></at>` 保持原样。
 18. 当前群名单中的外部 Bot 名称可以解析，不要求本机注册。
-19. `feishu.bots.enabled` 关闭或发送方在黑名单中时，群内 Bot mention 仍允许触发。
+19. 旧配置被忽略后，群内 Bot mention 仍允许触发。
 20. Bot 私聊消息仍然拒绝。
 21. 人类用户的门禁、创建者和自定义名单行为保持不变。
 

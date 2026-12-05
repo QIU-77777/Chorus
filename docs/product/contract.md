@@ -102,10 +102,8 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
       "mode": "owner",                 // "owner" 仅创建者 | "custom" 自定义名单 | "chat" 群内所有人 | "all" 所有人
       "allowFrom": ["ou_xxx"]          // 仅 custom 生效，open_id 数组
     },
-    "bots": {                          // 哪些智体（飞书应用）能派活给这个智体
-      "enabled": true,                 // 同群互通总开关，默认开
-      "blockedAppIds": ["cli_xxx"],    // 不响应的 app_id；只有发过言、被认出过的才挡得住
-      "maxChain": 5                    // 同一话题内连续由智体触发的轮次上限，1-20，默认 5
+    "bots": {                          // 群内 Bot mention 始终允许，私聊拒绝
+      "maxChain": 5                    // 同一话题内连续由 Bot 触发的轮次上限，1-20，默认 5
     }
   },
   "github": {
@@ -326,7 +324,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 | POST | `/api/feishu/lark-cli/ensure` | T3 | session | 检查并准备 lark-cli |
 | GET | `/api/members/:id/chats` | T3 | session | 智体所在的群 |
 | GET | `/api/members/:id/chats/:chatId/members` | T3 | session | 群智体（用户与智体分桶） |
-| GET | `/api/members/:id/bot-candidates` | T3 | session | 黑名单候选：本机智体与已识别的外部智体 |
+| GET | `/api/members/:id/bot-candidates` | T3 | session | Bot 候选列表：本机智体与已识别的外部智体 |
 | GET | `/api/members/:id/invite` | T3 | session | 把智体拉进新群的指引 |
 | GET | `/api/inbox` | T0 | session | 四类待办：批准、需要处理、答复送达不明、被接力上限拦下 |
 | POST | `/api/inbox/approvals/:requestId` | T1 | session | 管理页作答一条授权申请，`{decision:'allow'\|'deny'}` |
@@ -776,13 +774,12 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 **闸门规则**（hub 内，每条消息现读 `ctx.members.get(id)`，热生效）：
 1. 群消息必须 @ 的是本智体（按 `botOpenId` 精确比对）；私聊不需要 @。
 2. 用户发送者按 `access.mode` 判：`owner` 仅创建者；`custom` 看 `allowFrom`（空则无人）；`chat` 群里任何人、私聊仅创建者；`all` 任何人。身份键是 open_id。
-3. 智体发送者默认同群互通，身份键是 app_id。次序：自己发的（含卡片回溯）拦 → 私聊拦 → `bots.enabled !== true` 拦（`bot_disabled`）→ `blockedAppIds` 命中拦（`bot_blocked`）→ 放行。身份解析先查 `members/<id>/bot-ids.json` 的 `open_id → app_id`，未命中才调「查消息」接口：接口不可达时按默认互通放行并记 `[warn] sender_lookup_failed`；接口成功但拿不到 `cli_` 开头的 app_id 时视为不可识别，拦下（`sender_unresolved`）。放行时记一行 `[allow]`，默认互通之后必须看得见谁在唤醒它。
-   智体在各应用视角下的 open_id 不同，因此白名单只收用户；智体一律按 app_id 识别。
+3. Bot 发送者：自己发的（含卡片回溯）拦下，私聊拦下；群内 @ 本 Bot 的消息始终放行。`app_id` 解析只用于同伴身份、接手判定与诊断，不参与唤醒门禁。旧数据中的 `enabled`、`blockedAppIds` 字段忽略。
 4. 话题近况采集在闸门之前，没 @ 我的群消息照常进缓冲；重启后首次被 @ 时用接口补一次（每个话题只补一次，自己发的不记）。
 
-**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的智体在本智体眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某智体的 `botName`/`name`；或智体发来的消息经「查消息」接口对上智体 `appId`。认出后落盘。提示词里的「可 @ 的同伴」就是「本智体 `bots.enabled` 为真且已认出 open_id」的智体；开关关掉时名单为空，模型也拿不到这句话。识别不到本机智体的智体记为**外部智体**，落盘到 `members/<id>/external-bots.json`（`{appId: {name, at}}`），名字来自 `bot-ids.json`（群机器人列表是唯一给得出名字的地方）。
+**同伴通讯录**（`members/<id>/peers.json`）：open_id 按应用隔离，别的智体在本智体眼里的 open_id 只能从事件里认出：消息里 @ 的名字等于某智体的 `botName`/`name`；或智体发来的消息经「查消息」接口对上智体 `appId`。认出后落盘。提示词里的「可 @ 的同伴」来自已认出的本地智体。识别不到本机智体的智体记为**外部智体**，落盘到 `members/<id>/external-bots.json`（`{appId: {name, at}}`），名字来自 `bot-ids.json`（群机器人列表是唯一给得出名字的地方）。
 
-**身份缓存**（`members/<id>/bot-ids.json`）：`{ids: {open_id: {appId, name, at}}}`。认不出的智体每来一条消息都要查一次接口，默认互通后会被打爆，所以解析一次就缓存，黑名单与同伴判定都先查它。换绑飞书应用时 `peers.json` 与 `bot-ids.json` 整表丢弃——open_id 是按应用视角给的，换应用即失效。
+**身份缓存**（`members/<id>/bot-ids.json`）：`{ids: {open_id: {appId, name, at}}}`。认不出的智体每来一条消息都要查一次接口，所以解析一次就缓存，同伴判定与接手判定先查它。换绑飞书应用时 `peers.json` 与 `bot-ids.json` 整表丢弃——open_id 是按应用视角给的，换应用即失效。
 
 连接成功后，hub 通过 `ctx.members.update(id, {feishu:{botOpenId, botName}})` 回填智体信息。
 

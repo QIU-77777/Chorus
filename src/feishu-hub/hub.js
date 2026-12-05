@@ -23,7 +23,7 @@
  * @property {(memberId:string) => Promise<{chatId:string, name:string, avatar:string|null, memberCount:number|null}[]>} listChats
  * @property {(memberId:string, chatId:string) => Promise<{users:object[], bots:object[]}>} listChatMembers
  *   机器人不在该群时抛 ApiError(404, 'chat_not_found')
- * @property {(memberId:string) => object[]} botCandidates  黑名单候选：本机智体与已识别的外部智体
+ * @property {(memberId:string) => object[]} botCandidates  Bot 候选：本机智体与已识别的外部智体
  */
 import { join } from 'node:path'
 import { FeishuTransport, normSenderType } from '../feishu.js'
@@ -99,7 +99,7 @@ export function createFeishuHub(ctx, deps = {}) {
     return memberId ? ctx.members.get(memberId)?.feishu?.appId || '' : ''
   }
 
-  /** 本智体视角下可 @ 的本地同伴：冷启动用合成 key，旧互通开关不再控制名单 */
+  /** 本智体视角下可 @ 的本地同伴：冷启动用合成 key */
   function peerNames(id, peers) {
     const out = {}
     for (const o of ctx.members.list()) {
@@ -217,7 +217,7 @@ export function createFeishuHub(ctx, deps = {}) {
           peers.learn(p.userId, other.id, other.feishu?.botName || other.name, p.m.chat_id)
           peer = { memberId: other.id, appId: senderAppId }
         } else if (senderAppId) {
-          // 认不出是本机智体的，登记下来供黑名单列表使用，名字从身份缓存里取
+          // 认不出是本机智体的，登记为外部 Bot，名字从身份缓存里取
           entry.externalBots.learn(senderAppId, botIds.nameOf(p.userId))
         }
       }
@@ -464,9 +464,9 @@ export function createFeishuHub(ctx, deps = {}) {
         throw new ApiError(502, 'feishu_api_error', `读取群成员失败：${err.message}`, { feishuCode: err.feishuCode })
       }
       if (!users) throw new ApiError(404, 'chat_not_found', '机器人不在这个群里，或群已解散')
-      // 用户与智体分成两桶：用户按 open_id 进名单，智体按 app_id 进黑名单
+      // 用户与智体分成两桶：用户按 open_id 识别，智体按 app_id 识别
       for (const b of bots || []) {
-        // 这里是唯一拿得到「智体名字」的地方，顺手记进身份缓存，黑名单列表才认得出人
+        // 这里是唯一拿得到「Bot 名字」的地方，顺手记进身份缓存
         if (b.openId && b.name) e.botIds.rememberName(b.openId, b.name)
       }
       return {
@@ -481,7 +481,7 @@ export function createFeishuHub(ctx, deps = {}) {
       }
     },
 
-    /** 黑名单候选：本机智体 + 认到的外部智体，按 app_id 去重，本机来源优先（名字更准） */
+    /** Bot 候选：本机智体 + 认到的外部智体，按 app_id 去重，本机来源优先（名字更准） */
     botCandidates(id) {
       const e = entries.get(id)
       const out = new Map()

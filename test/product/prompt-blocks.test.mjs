@@ -263,11 +263,15 @@ test('配置装配：getPrompts 读内置并叠加用户覆盖，坏覆盖只喊
   try {
     const promptsPath = join(t.dir, 'prompts.json')
     const warns = []
-    const cfg = buildBridgeConfig(() => ({ agent: { cwd: '/tmp', role: '审查员', instructions: '只评审' } }), {
+    let member = { agent: { cwd: '/tmp', role: '审查员', instructions: '只评审' } }
+    const cfg = buildBridgeConfig(() => member, {
       promptsPath,
       groupRule: (chatId) => (chatId === 'oc_1' ? '这个群只谈发布' : ''),
       warn: (m) => warns.push(m),
     })
+    assert.equal(cfg.botChainLimit, 5)
+    member = { ...member, feishu: { bots: { maxChain: 9 } } }
+    assert.equal(cfg.botChainLimit, 9, '接力上限按当前成员配置生效')
     assert.equal(cfg.getPrompts().version, 2, '没有覆盖文件时用内置默认')
     assert.deepEqual(cfg.getPersona(), { role: '审查员', instructions: '只评审' })
     assert.equal(cfg.getGroupRules('oc_1'), '这个群只谈发布')
