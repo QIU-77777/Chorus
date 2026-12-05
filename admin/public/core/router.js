@@ -10,7 +10,7 @@
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 
 /** Bot 页的标签页顺序：配置在前，工作台（本地对话与会话）在最后 */
-export const BOT_TABS = ['profile', 'environment', 'collaborate', 'account', 'workspace']
+export const BOT_TABS = ['profile', 'environment', 'collaborate', 'account', 'workspace', 'routines']
 /** 打开一个 Bot 时落在哪个标签页：跟第一个标签页走 */
 export const DEFAULT_TAB = BOT_TABS[0]
 const LEGACY_TABS = { identity: 'account', directory: 'profile', access: 'collaborate', chats: 'collaborate', chat: 'workspace', activity: 'workspace', sessions: 'workspace', logs: 'workspace' }

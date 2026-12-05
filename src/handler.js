@@ -8,6 +8,7 @@ import { composeBody } from './prompt-layout.js'
 import { LoginSession } from './agent/login-session.js'
 import { TaskDelivery } from './task-delivery.js'
 import { triggerOf } from './runs.js'
+import { renderInstruction, DIRECT_RECEIVE_TYPE } from './routines.js'
 
 const MAX_PROMPT_CHARS = 20000
 
@@ -283,6 +284,18 @@ export class Bridge {
     }
 
     if (!run.state.apply(ev)) return
+    if (run.routine?.limits?.maxTokens) {
+      const tokens = run.state.tokens || {}
+      const total = (Number(tokens.input) || 0) + (Number(tokens.output) || 0) + (Number(tokens.cacheRead) || 0)
+      if (total > run.routine.limits.maxTokens) {
+        run.state.status = 'failed'
+        run.state.error = { message: '超出单次用量上限' }
+        run.state.updatedAt = Date.now()
+        this.oc.interrupt?.(run.state.sessionId).catch?.(() => {})
+        this.flushRun(run.state.sessionId)
+        return
+      }
+    }
     this._runProgress(run)
 
     const terminal = ['done', 'failed', 'aborted'].includes(run.state.status)
@@ -303,8 +316,13 @@ export class Bridge {
     const req = ev.data?.request || ev.data
     const sid = ev.data?.sessionID
     if (!sid) return
+    const run = this.runs.get(sid)
     const chat = this.store.chatsBySession(sid)[0]
     if (!chat) return
+    if (run?.routine?.approval === 'allow-all') {
+      this.oc.replyPermission(sid, req?.id || ev.data?.requestID, 'once').catch((e) => this.log.warn?.(`例行任务自动批准失败: ${e.message}`))
+      return
+    }
     // 发卡片之前先登记待办：卡片发没发出去，管理页都要能看到有人在等一个批准
     const requestId = req?.id || ev.data?.requestID || null
     if (requestId) {
@@ -330,13 +348,30 @@ export class Bridge {
       k: chat.key || chat.chatId,
       rt: chat.replyTo || '',
     })
-    this.t
-      .sendCard(chat.chatId, card, { replyTo: chat.replyTo || null })
-      .then((cardId) => {
-        const entry = requestId ? this.approvals.get(requestId) : null
-        if (entry) entry.cardId = cardId || null
-      })
-      .catch((e) => this.log.error('推送权限卡片失败: ' + e.message))
+    const target = run?.routine?.delivery?.delegate
+    const send = target
+      ? this.t.sendDirectCard(target, card)
+      : this.t.sendCard(chat.chatId, card, { replyTo: chat.replyTo || null })
+    send.then((cardId) => {
+      const entry = requestId ? this.approvals.get(requestId) : null
+      if (entry) entry.cardId = cardId || null
+    }).catch((e) => this.log.error('推送权限卡片失败: ' + e.message))
+    if (run?.routine && requestId) {
+      run.approvalTimer = setTimeout(() => this.expireRoutineApproval(sid, requestId), 2 * 60 * 60_000)
+      run.approvalTimer.unref?.()
+    }
+  }
+
+  async expireRoutineApproval(sid, requestId) {
+    const run = this.runs.get(sid)
+    if (!run?.routine || run.endedLogged || !this.approvals.has(requestId)) return
+    this._dropApproval(requestId)
+    run.state.status = 'failed'
+    run.state.error = { message: '等待批准超时' }
+    run.state.updatedAt = Date.now()
+    this.oc.replyPermission(sid, requestId, 'reject').catch(() => {})
+    this.flushRun(sid)
+    await this.notifyRoutine(run.routine, '等待批准超时，本次运行失败。').catch(() => {})
   }
 
   scheduleFlush(sid) {
@@ -364,6 +399,13 @@ export class Bridge {
       if (run.deliveryPromise) return run.deliveryPromise
       run.state.endedAt ??= run.terminalAt || Date.now()
       run.deliveryPromise = (async () => {
+        if (run.routine?.delivery.kind === 'topic' && !(run.state.status === 'done' && String(run.state.finalText || '').trim().toLowerCase() === '[pass]')) {
+          try {
+            const rootId = await this.t.sendText(run.task.chatId, `${run.routine.name} · ${new Date().toLocaleString('zh-CN', { hour12: false })}`, { replyTo: null })
+            run.task.replyTo = rootId || null
+            run.task.topicRootId = rootId || null
+          } catch (err) { this.log.warn?.(`例行任务话题根消息发送失败: ${err.message}`) }
+        }
         await this.delivery.finish(run.task, run.state)
         // 留住交付记录：交付成功后 store 会把记录删掉，运行记录还要用它写交付结果
         run.delivery = this.store.data?.deliveries?.[run.task.taskId] || null
@@ -416,6 +458,10 @@ export class Bridge {
     if (run.flushed) return
     run.flushed = true
     this._endRunRecord(run)
+    if (run.routineId) {
+      this.oc.routineApprovals?.delete(run.state.sessionId)
+      if (run.approvalTimer) clearTimeout(run.approvalTimer)
+    }
     // 仅清除属于本任务的在途记录，不影响同会话后续任务。
     this.store.clearInflight?.(sid, run.task?.taskId)
     this.store.flush?.()
@@ -659,6 +705,28 @@ export class Bridge {
     }
   }
 
+  async routineRun(routine, trigger = { type: 'manual', input: '' }) {
+    const dm = routine.delivery.kind === 'dm'
+    const delegate = routine.delivery.delegate
+    const msg = {
+      text: '', messageId: null, sender: null, isGroup: false, channel: this.t.workspace, workspace: this.t.workspace,
+      chatId: dm ? delegate : routine.delivery.chatId, chatName: routine.name,
+      routine, routineTrigger: trigger,
+      facts: { isGroup: false, who: '例行任务', where: routine.name, scope: '例行运行', appKind: 'bot' },
+    }
+    const ctx = {
+      key: `routine:${routine.id}`, chatId: msg.chatId, replyTo: null, routineId: routine.id,
+      receiveIdType: dm ? DIRECT_RECEIVE_TYPE : 'chat_id', fallbackChatId: dm ? routine.delivery.fallbackChatId : null,
+    }
+    return this._runPrompt(msg, ctx)
+  }
+
+  async notifyRoutine(routine, text) {
+    const delegate = routine.delivery.delegate
+    if (!delegate) return null
+    return this.t.sendDirectCard(delegate, this.cards.textCard(`例行任务 · ${routine.name}`, text, 'red'))
+  }
+
   async _runPrompt(msg, ctx) {
     // 接力上限挡在受理之前：Bot 之间互相 @ 没有次数上限，两个 Bot 礼貌互谢就能把额度烧完
     if (msg.isBot && this.chainStopped(msg, ctx)) return
@@ -734,9 +802,23 @@ export class Bridge {
       )
     }
 
-    const raw = msg.text || ''
-    const promptText = raw.length > MAX_PROMPT_CHARS ? raw.slice(0, MAX_PROMPT_CHARS) : raw
+    const routine = msg.routine || null
+    const now = new Date()
+    const date = now.toLocaleDateString('en-CA')
+    const time = now.toLocaleTimeString('zh-CN', { hour12: false })
+    const promptText = routine ? renderInstruction(routine, { date, time, lastRun: routine.lastRunAt || '', input: msg.routineTrigger?.input || '' }) : msg.text || ''
     let body = promptText
+    let routineMarks = null
+    if (routine) {
+      const rendered = renderBlocks({
+        doc: this.cfg.getPrompts?.() || builtinDoc(),
+        facts: { ...msg.facts, text: promptText },
+        persona: this.cfg.getPersona?.() || { role: '', instructions: '' },
+        groupRules: '', marks: this.store.promptMarks(`routine:${routine.id}`),
+      })
+      body = composeBody(rendered)
+      routineMarks = rendered.marks
+    }
     const task = await this.delivery.accept(msg, ctx)
     task.phase = 'running'
     this.store.saveDelivery(task)
@@ -753,7 +835,7 @@ export class Bridge {
     }
     if (!session) {
       try {
-        session = await this.createAndBind(ctx, directory)
+        session = await this.createAndBind(ctx, directory, routine)
       } catch (err) {
         // 会话没建起来也是一次运行：失败原因要在运行记录里查得到
         const failedRunId = this.runLog?.append({
@@ -762,7 +844,10 @@ export class Bridge {
           chatId: ctx.chatId,
           chatName: msg.chatName || null,
           threadRootId: ctx.replyTo || null,
-          trigger: triggerOf(msg, this.senderLabel(msg.sender)),
+          trigger: msg.routine ? { type: msg.routineTrigger?.type || 'manual', name: '例行任务' } : triggerOf(msg, this.senderLabel(msg.sender)),
+          routineId: msg.routine?.id || null,
+          routineName: msg.routine?.name || null,
+          skippedReason: null,
           outcome: 'failed',
           outcomeDetail: '会话创建失败',
           error: err.message,
@@ -795,8 +880,8 @@ export class Bridge {
      * 没有 facts 的消息（内部调用、手工构造）没有来源、发送者与近况，拼出来只会是
      * 一个各字段都空着的空壳，这类调用直接给正文。
      */
-    let marks = null
-    if (msg.facts) {
+    let marks = routineMarks
+    if (!routine && msg.facts) {
       const rendered = renderBlocks({
         doc: this.cfg.getPrompts?.() || builtinDoc(),
         facts: { ...msg.facts, text: promptText },
@@ -817,10 +902,15 @@ export class Bridge {
       rootId: ctx.replyTo,
       isGroup: Boolean(msg.isGroup),
     }
-    const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta }
+    const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta, routine, routineId: routine?.id || null }
+    if (routine) this.oc.routineApprovals?.set(session.id, routine.approval)
     this.runs.set(session.id, run)
     // 运行记录先写一行再发回合：进程中途被杀时这一行没有终态，下次启动补成 interrupted
     this._startRunRecord(run, { msg, ctx, sessionId: session.id, chatName: msg.chatName || binding?.chatName || null, body, userText: promptText })
+    if (routine) {
+      this.runLog?.update(run.runId, { routineId: routine.id, routineName: routine.name })
+      this.emitEvent?.('routine.updated', { id: this.memberId(), routineId: routine.id })
+    }
     task.sessionId = session.id
     task.startedAt = state.startedAt
     // meta 保留为交付记录的审计字段，finish() 不再消费
@@ -834,7 +924,7 @@ export class Bridge {
 
     try {
       await this.oc.prompt(session.id, body, {
-        userText: promptText,
+        userText: routine ? routine.instruction : promptText,
         senderName: this.senderLabel(msg.sender) || null,
         turnId: task.taskId,
         runId: run.runId || null,
@@ -876,7 +966,10 @@ export class Bridge {
       chatId: ctx.chatId,
       chatName: chatName || null,
       threadRootId: ctx.replyTo || null,
-      trigger: triggerOf(msg, this.senderLabel(msg.sender)),
+      trigger: msg.routine ? { type: msg.routineTrigger?.type || 'manual', name: '例行任务' } : triggerOf(msg, this.senderLabel(msg.sender)),
+      routineId: msg.routine?.id || null,
+      routineName: msg.routine?.name || null,
+      skippedReason: null,
       profileHash: profileMeta.hash,
       profileUpdatedAt: profileMeta.updatedAt,
       model: profile.agent?.model ?? null,
@@ -1573,12 +1666,14 @@ export class Bridge {
     // 一个号，跳号无害
     const day = dayStamp()
     const title = `${this.wsLabel}·${day}·新建会话${this.store.nextSessionSeq(day)}`
-    const session = await this.oc.createSession({ title, directory })
+    const session = await this.oc.createSession({ title, directory, kind: ctx.routineId ? 'routine' : 'chat', routineId: ctx.routineId })
     this.store.set(ctx.key, {
       sessionId: session.id,
       directory,
       chatId: ctx.chatId,
       replyTo: ctx.replyTo,
+      kind: ctx.routineId ? 'routine' : 'chat',
+      routineId: ctx.routineId || null,
     })
     this.sessionCache.delete(ctx.key)
     return session

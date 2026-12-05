@@ -67,6 +67,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const statuses = new Map()
   const profiles = new Map()
   const runs = new Map()
+  const routines = new Map()
   const traces = new Map()
   const stats = { traceRequests: 0 }
   const approvals = []
@@ -120,6 +121,14 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     profiles.set(full.id, { profile: clone(p), updatedAt: iso(), current: 1, versions: new Map([[1, { version: 1, profile: clone(p) }]]) })
     adminMessages.set(full.id, [])
     adminCards.set(full.id, [])
+    if (scenario === 'routines' && full.feishu) {
+      routines.set(full.id, [
+        { id: 'nightly-audit', name: '每晚审计', enabled: true, pausedBy: null, schedule: { type: 'cron', cron: '0 21 * * *', tz: 'Asia/Shanghai', catchUp: 'skip' }, instruction: '检查昨天的提交', delivery: { kind: 'topic', chatId: 'oc_demo', delegate: full.feishu.ownerOpenId || 'ou_owner' }, approval: 'inherit', limits: { maxTokens: null }, trigger: null, failures: 0, nextRunAt: iso(3600e3), createdAt: iso(-86400e3), updatedAt: iso() },
+        { id: 'weekly-check', name: '每周巡检', enabled: false, pausedBy: 'failures', schedule: { type: 'cron', cron: '30 9 * * 1-5', tz: 'Asia/Shanghai', catchUp: 'skip' }, instruction: '检查服务', delivery: { kind: 'dm', delegate: full.feishu.ownerOpenId || 'ou_owner' }, approval: 'ask-all', limits: { maxTokens: 10000 }, trigger: { tokenRef: `secret://${full.id}/routine.weekly-check.token` }, failures: 3, nextRunAt: null, createdAt: iso(-86400e3), updatedAt: iso() },
+      ])
+      addRun({ runId: `r_${full.id}_routine_skipped`, memberId: full.id, routineId: 'nightly-audit', routineName: '每晚审计', startedAt: iso(-3600e3), endedAt: iso(-3600e3), outcome: 'skipped', skippedReason: '上一次仍在运行', trigger: { type: 'schedule' } })
+      addRun({ runId: `r_${full.id}_routine_failed`, memberId: full.id, routineId: 'weekly-check', routineName: '每周巡检', startedAt: iso(-7200e3), endedAt: iso(-7200e3), outcome: 'failed', outcomeDetail: '答复没能送达', trigger: { type: 'schedule' } })
+    }
     return full
   }
 
@@ -161,6 +170,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatName: spec.chatName || null,
       threadRootId: spec.threadRootId || null,
       trigger: spec.trigger,
+      routineId: spec.routineId || null,
+      routineName: spec.routineName || null,
+      skippedReason: spec.skippedReason || null,
       channel: spec.channel || 'feishu',
       profileHash: spec.profileHash || 'profile-current',
       profileUpdatedAt: spec.profileUpdatedAt || profiles.get(spec.memberId)?.updatedAt || iso(),
@@ -1031,6 +1043,39 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         return ok({ environment: { ...clone(env), usedBy: usedBy(envId) }, restartRequired: restarting(usedBy(envId)) })
       }
       return ok({ ...clone(env), usedBy: usedBy(envId) })
+    }
+
+    // 例行任务：?mock=routines 提供列表、编辑、令牌与历史场景
+    if (scenario === 'routines' && (m = path.match(/^\/api\/members\/([^/]+)\/routines(?:\/([^/]+))?(?:\/(run|token|runs))?$/))) {
+      const id = decodeURIComponent(m[1])
+      if (!members.has(id)) return err(404, 'member_not_found', 'Bot 不存在')
+      const routineId = m[2] ? decodeURIComponent(m[2]) : null
+      const list = routines.get(id) || []
+      const routine = list.find((r) => r.id === routineId)
+      if (m[3] === 'runs') {
+        const items = [...runs.values()].map((entry) => entry.run).filter((r) => r.memberId === id && r.routineId === routineId)
+        return ok({ runs: clone(items), nextCursor: null })
+      }
+      if (m[3] === 'run') {
+        addRun({ runId: rid(), memberId: id, routineId, routineName: routine.name, startedAt: iso(), endedAt: iso(), outcome: 'delivered', trigger: { type: 'manual' } })
+        return ok({ queued: false })
+      }
+      if (m[3] === 'token') {
+        routine.trigger = { tokenRef: `secret://${id}/routine.${routineId}.token`, createdAt: iso() }
+        return ok({ token: 'routine-demo-token', tokenRef: routine.trigger.tokenRef })
+      }
+      if (method === 'GET') return ok(routine ? { ...clone(routine), tokenGenerated: Boolean(routine.trigger) } : { routines: clone(list).map((item) => ({ ...item, tokenGenerated: Boolean(item.trigger) })) })
+      if (method === 'POST') {
+        const created = { ...clone(body), enabled: false, pausedBy: null, failures: 0, trigger: null, nextRunAt: null, createdAt: iso(), updatedAt: iso() }
+        list.push(created); routines.set(id, list); return ok(created)
+      }
+      if (method === 'PATCH' && routine) {
+        Object.assign(routine, clone(body), { updatedAt: iso() })
+        return ok({ ...clone(routine), restartRequired: false })
+      }
+      if (method === 'DELETE' && routine) {
+        routines.set(id, list.filter((r) => r.id !== routineId)); return ok({ ok: true })
+      }
     }
 
     // Bot 列表与创建

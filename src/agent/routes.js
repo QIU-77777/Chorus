@@ -27,6 +27,24 @@ function requireLiveAdmin(ctx, id) {
 }
 
 export const routes = {
+  'GET /api/members/:id/routines': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return { routines: svc(ctx).routines.list(id) }
+  },
+  'POST /api/members/:id/routines/:routineId/run': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return svc(ctx).routines.trigger(id, req.params.routineId, { type: 'manual', input: req.body?.input || '' })
+  },
+  'GET /api/members/:id/routines/:routineId/runs': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    svc(ctx).routines.get(id, req.params.routineId)
+    const page = runsOf(ctx, id).list({ cursor: req.query.get('cursor'), limit: req.query.get('limit'), routineId: req.params.routineId })
+    return { runs: page.runs.map((r) => summaryOf(r, id)), nextCursor: page.nextCursor }
+  },
+  'POST /api/routines/trigger': async (req, ctx) => {
+    const { member, routine } = await svc(ctx).routines.authenticate(req.raw.headers.authorization)
+    return svc(ctx).routines.trigger(member.id, routine.id, { type: 'trigger', input: req.body?.input || '' })
+  },
   'GET /api/agents': async (_req, ctx) => {
     const { catalog, registry } = svc(ctx)
     // 第一次进入页面：还没有任何握手结果时触发后台扫描，结果经 agents.updated 事件推送

@@ -33,6 +33,14 @@ export class ChannelTransport {
     return this.#isAdmin(chatId) ? this.admin.sendCard(chatId, card, options) : this.#feishu().sendCard(chatId, card, options)
   }
 
+  async sendDirectText(openId, text, options = {}) {
+    return this.#feishu().sendDirectText(openId, text, options)
+  }
+
+  async sendDirectCard(openId, card, options = {}) {
+    return this.#feishu().sendDirectCard(openId, card, options)
+  }
+
   async patchCard(cardId, card) {
     if (this.admin.cardsOf().some((entry) => entry.id === cardId)) return this.admin.patchCard(cardId, card)
     return this.#feishu().patchCard(cardId, card)

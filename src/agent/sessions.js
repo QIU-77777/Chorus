@@ -49,7 +49,7 @@ export class SessionIndex {
     return join(this.dir, `${id}.jsonl`)
   }
 
-  create({ title, directory, model, registryId } = {}) {
+  create({ title, directory, model, registryId, kind = 'chat', routineId = null } = {}) {
     const id = `acp-${randomBytes(4).toString('hex')}`
     const now = Date.now()
     const entry = {
@@ -58,6 +58,8 @@ export class SessionIndex {
       location: { directory },
       model: modelRefOf(model),
       registryId: registryId || null,
+      kind,
+      ...(routineId ? { routineId } : {}),
       acpId: null,
       messageCount: 0,
       time: { created: now, updated: now },

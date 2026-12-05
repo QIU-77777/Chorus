@@ -22,8 +22,9 @@ import { ProfilePanel } from './bot-profile.js'
 import { EnvironmentPanel } from './bot-environment.js'
 import { CollaboratePanel } from './bot-collaborate.js'
 import { AccountPanel } from './bot-account.js'
+import { RoutinesPanel } from './bot-routines.js'
 
-const PANELS = { workspace: WorkspacePanel, profile: ProfilePanel, environment: EnvironmentPanel, collaborate: CollaboratePanel, account: AccountPanel }
+const PANELS = { workspace: WorkspacePanel, profile: ProfilePanel, environment: EnvironmentPanel, collaborate: CollaboratePanel, account: AccountPanel, routines: RoutinesPanel }
 
 /** 头部会显示的全部字段 */
 const headSig = (id) => {

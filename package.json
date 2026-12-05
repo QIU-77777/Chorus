@@ -86,6 +86,7 @@
   "dependencies": {
     "@agentclientprotocol/sdk": "~1.9.0",
     "@larksuiteoapi/node-sdk": "^1.76.0",
+    "croner": "^11.0.0",
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {

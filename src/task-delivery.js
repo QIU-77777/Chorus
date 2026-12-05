@@ -26,7 +26,8 @@ export class TaskDelivery {
     let record = msg.taskId && this.store.data.deliveries?.[msg.taskId]
     if (record) return record
     record = { taskId: randomUUID(), ...this.t.taskIdentity?.(), messageId: msg.messageId,
-      chatId: ctx.chatId, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now() }
+      chatId: ctx.chatId, receiveIdType: ctx.receiveIdType || 'chat_id', fallbackChatId: ctx.fallbackChatId || null,
+      routineId: ctx.routineId || null, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now() }
     if (record.messageId) {
       const accepted = this.store.data.acceptedMessages || (this.store.data.acceptedMessages = [])
       accepted.push({ messageId: record.messageId, ownerId: record.ownerId, memberId: record.memberId })
@@ -118,10 +119,10 @@ export class TaskDelivery {
         piece.unknown = true
         this.store.saveDelivery(record)
         try {
-          const messageId = await this.t.sendText(record.chatId, piece.text, {
-            replyTo: record.fallback ? null : record.replyTo, uuid: piece.uuid,
-            requireMessageId: true, attemptedAt: piece.attemptedAt,
-          })
+          const options = { replyTo: record.fallback ? null : record.replyTo, uuid: piece.uuid, requireMessageId: true, attemptedAt: piece.attemptedAt }
+          const messageId = record.receiveIdType === 'open_id'
+            ? await this.t.sendDirectText(record.chatId, piece.text, options)
+            : await this.t.sendText(record.chatId, piece.text, options)
           if (typeof messageId !== 'string' || !messageId.trim()) throw new Error('消息发送未返回有效消息 ID')
           piece.messageId = messageId
           piece.unknown = false
@@ -130,6 +131,15 @@ export class TaskDelivery {
           piece.unknown = priorUnknown || err.deliveryUnknown !== false
           piece.error = err.message
           piece.blocked = Boolean(err.permanent && !piece.unknown)
+          if (err.permanent && err.deliveryUnknown === false && record.receiveIdType === 'open_id' && record.fallbackChatId && !record.fallback) {
+            record.fallback = true
+            record.chatId = record.fallbackChatId
+            record.receiveIdType = 'chat_id'
+            record.replyTo = null
+            piece.blocked = false
+            this.store.saveDelivery(record)
+            return this._deliver(record)
+          }
           if (err.sourceGone && !piece.unknown && record.replyTo && !record.fallback) {
             record.fallback = true
             piece.blocked = false

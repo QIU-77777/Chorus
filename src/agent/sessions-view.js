@@ -33,9 +33,11 @@ export function listSessions({ layout, live }, id, { limit = 50, cursor = null }
     if (!s) continue
     const thread = String(b.key).startsWith('root:')
     const admin = String(b.chatId || b.key).startsWith('admin:')
+    const routine = b.kind === 'routine' || s.kind === 'routine' || String(b.key).startsWith('routine:')
     items.push({
       key: b.key,
-      kind: admin ? 'admin' : thread ? 'thread' : 'chat',
+      kind: routine ? 'routine' : admin ? 'admin' : thread ? 'thread' : 'chat',
+      routineId: routine ? b.routineId || s.routineId || String(b.key).slice('routine:'.length) : null,
       chatId: b.chatId,
       chatName: b.chatName || null,
       threadId: thread ? b.replyTo || String(b.key).slice('root:'.length) : null,
