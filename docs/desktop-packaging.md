@@ -32,7 +32,7 @@ npx electron-builder --win --x64
 
 Windows 配置同时生成 NSIS 安装程序与 ZIP 压缩包。Windows 安装包需要在 Windows 上构建，或在 macOS、Linux 构建环境中安装并配置 Wine。
 
-发布工作流会分别构建 macOS 的 arm64、x64 产物和 Windows 的 x64 产物，再从 `dist/desktop/` 上传到 GitHub Release。
+发布流程由 `desktop-release.yml` 统一负责。该工作流从 `dist/desktop/` 读取本配置生成的产物。
 
 ## 产物
 

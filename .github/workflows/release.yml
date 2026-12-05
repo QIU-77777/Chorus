@@ -1,6 +1,6 @@
 name: Release
 
-# 推送 v* 标签时构建 npm 包和桌面应用，并上传到 GitHub Release。不会执行 npm publish。
+# 推送 v* 标签时把 npm pack 的产物上传到 GitHub Release。不会执行 npm publish。
 on:
   push:
     tags: ['v*']
@@ -41,82 +41,12 @@ jobs:
           cp "ocb-${version}.tgz" ocb.tgz
           sha256sum "ocb-${version}.tgz" > SHA256SUMS
 
-      - name: 收集 npm 产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-npm
-          path: |
-            ocb-*.tgz
-            ocb.tgz
-            SHA256SUMS
-          if-no-files-found: error
-
-  desktop-mac:
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: 构建 macOS 应用
-        run: npx electron-builder --mac --arm64 --x64
-
-      - name: 收集 macOS 产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-desktop-mac
-          path: |
-            dist/desktop/*.dmg
-            dist/desktop/*.zip
-          if-no-files-found: error
-
-  desktop-windows:
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: 构建 Windows 应用
-        run: npx electron-builder --win --x64
-
-      - name: 收集 Windows 产物
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-desktop-windows
-          path: |
-            dist/desktop/*.exe
-            dist/desktop/*.zip
-          if-no-files-found: error
-
-  release:
-    needs: [pack, desktop-mac, desktop-windows]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: 下载全部产物
-        uses: actions/download-artifact@v4
-        with:
-          path: dist/desktop
-          merge-multiple: true
-
       - name: 上传到 Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          version="$(node -p "require('./package.json').version")"
           if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes
           fi
-          gh release upload "${GITHUB_REF_NAME}" dist/desktop/* --clobber
+          gh release upload "${GITHUB_REF_NAME}" "ocb-${version}.tgz" ocb.tgz SHA256SUMS --clobber
