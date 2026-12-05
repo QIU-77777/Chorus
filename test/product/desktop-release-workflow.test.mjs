@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url))
+const read = (path) => readFileSync(join(ROOT, path), 'utf8')
+const release = read('.github/workflows/desktop-release.yml')
+const ci = read('.github/workflows/desktop-ci.yml')
+const doc = read('docs/desktop-release.md')
+
+test('桌面发布使用根目录 electron-builder 配置', () => {
+  assert.match(doc, /根目录 `electron-builder\.yml`/)
+  assert.doesNotMatch(doc, /desktop\/electron-builder\.yml/)
+})
+
+test('macOS 使用 electron-builder 内置公证', () => {
+  assert.match(release, /printf '%s' "\$APPLE_API_KEY" \| base64 -D > "\$key_path"/)
+  assert.match(release, /echo "APPLE_API_KEY=\$key_path"/)
+  assert.match(release, /echo "APPLE_API_KEY_ID=\$APPLE_API_KEY_ID"/)
+  assert.match(release, /echo "APPLE_API_ISSUER_ID=\$APPLE_API_ISSUER_ID"/)
+  assert.match(release, /\} >> "\$GITHUB_ENV"/)
+  assert.match(release, /run: npm run desktop:build -- --mac dmg zip --publish never/)
+  assert.doesNotMatch(release, /--config\.mac\.notarize=false/)
+  assert.doesNotMatch(release, /notarytool submit|stapler staple/)
+  assert.match(doc, /`notarize: true`/)
+})
+
+test('macOS 构建后验证全部架构与归档内容', () => {
+  const verification = release.split('- name: 验证所有架构的签名和装订票据\n')[1]?.split('\n      - name:')[0]
+  assert.ok(verification, '缺少全架构验证步骤')
+  assert.match(verification, /find dist\/desktop -type d -name '\*\.app' -prune -print0/)
+  assert.match(verification, /find dist\/desktop -maxdepth 1 -type f -name '\*\.zip' -print0/)
+  assert.match(verification, /find dist\/desktop -maxdepth 1 -type f -name '\*\.dmg' -print0/)
+  assert.match(verification, /codesign --verify --deep --strict/)
+  assert.match(verification, /xcrun stapler validate/)
+  assert.doesNotMatch(verification, /-print -quit/)
+  assert.match(release, /dist\/desktop\/\*\.dmg[\s\S]*dist\/desktop\/\*\.zip[\s\S]*dist\/desktop\/\*\.blockmap/)
+  assert.match(release, /- name: 更新公证后的自动更新校验值/)
+})
+
+test('Windows 发布 NSIS 与 ZIP', () => {
+  assert.match(release, /run: npm run desktop:build -- --win nsis zip --publish never/)
+  assert.match(release, /dist\/desktop\/\*\.exe[\s\S]*dist\/desktop\/\*\.zip[\s\S]*dist\/desktop\/latest\.yml/)
+  assert.match(release, /latest-mac\.yml latest\.yml/)
+})
+
+test('桌面 CI 在脚本缺失时跳过测试和构建', () => {
+  assert.match(ci, /id: preflight/)
+  assert.match(ci, /pkg\.scripts\?\.\["test:desktop"\]/)
+  assert.match(ci, /pkg\.scripts\?\.\["desktop:build"\]/)
+  assert.equal((ci.match(/if: steps\.preflight\.outputs\.enabled == 'true'/g) || []).length, 3)
+  assert.match(ci, /--config\.mac\.identity=null/)
+  assert.doesNotMatch(ci, /--config\.mac\.identity=-/)
+})
+
+test('本地桌面构建与发布产物不会入库', () => {
+  const ignored = read('.gitignore').split(/\r?\n/).map((line) => line.trim())
+  assert.ok(ignored.includes('dist/'))
+  assert.ok(ignored.includes('release/'))
+})
+
+test('桌面 Release 只上传独立校验和资产', () => {
+  assert.match(release, /> SHA256SUMS/)
+  assert.match(release, /cp SHA256SUMS desktop-SHA256SUMS/)
+  const upload = release.split('gh release upload')[1]?.split('\n')[0]
+  assert.ok(upload, '缺少 Release 上传命令')
+  assert.match(upload, /desktop-SHA256SUMS/)
+  assert.doesNotMatch(upload, /\sSHA256SUMS(?:\s|$)/)
+})

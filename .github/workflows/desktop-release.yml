@@ -1,0 +1,327 @@
+name: Desktop Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: macOS 签名与公证
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 检查版本与发布凭据
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          MAC_CSC_NAME: ${{ secrets.MAC_CSC_NAME }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if [ "$GITHUB_REF_NAME" != "v${version}" ]; then
+            echo "标签 ${GITHUB_REF_NAME} 与 package.json 版本 v${version} 不一致" >&2
+            exit 1
+          fi
+          for name in MAC_CSC_LINK MAC_CSC_KEY_PASSWORD MAC_CSC_NAME APPLE_API_KEY APPLE_API_KEY_ID APPLE_API_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "缺少 GitHub Secret: ${name}" >&2
+              exit 1
+            fi
+          done
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 桌面单元测试
+        run: npm run test:desktop
+
+      - name: 导入 Developer ID 证书
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/desktop-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 32)"
+          CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$MAC_CSC_LINK" | base64 -D > "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$MAC_CSC_KEY_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "$(security default-keychain | tr -d '"')"
+          echo "DESKTOP_KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+
+      - name: 准备 Apple 公证凭据
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          printf '%s' "$APPLE_API_KEY" | base64 -D > "$key_path"
+          {
+            echo "APPLE_API_KEY=$key_path"
+            echo "APPLE_API_KEY_ID=$APPLE_API_KEY_ID"
+            echo "APPLE_API_ISSUER_ID=$APPLE_API_ISSUER_ID"
+          } >> "$GITHUB_ENV"
+
+      - name: 构建并签名 macOS 应用
+        env:
+          CSC_NAME: ${{ secrets.MAC_CSC_NAME }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run desktop:build -- --mac dmg zip --publish never
+
+      - name: 验证所有架构的签名和装订票据
+        run: |
+          set -euo pipefail
+          verify_root="$RUNNER_TEMP/verify-macos-artifacts"
+          rm -rf "$verify_root"
+          mkdir -p "$verify_root"
+          trap 'rm -rf "$verify_root"' EXIT
+
+          verify_app() {
+            codesign --verify --deep --strict --verbose=2 "$1"
+            codesign -dv --verbose=4 "$1" 2>&1 | grep -F 'Developer ID Application'
+            xcrun stapler validate "$1"
+          }
+
+          app_count=0
+          while IFS= read -r -d '' app_path; do
+            verify_app "$app_path"
+            app_count=$((app_count + 1))
+          done < <(find dist/desktop -type d -name '*.app' -prune -print0)
+
+          zip_count=0
+          while IFS= read -r -d '' zip_path; do
+            archive_dir="$verify_root/zip-$zip_count"
+            mkdir -p "$archive_dir"
+            ditto -x -k "$zip_path" "$archive_dir"
+            zip_app_count=0
+            while IFS= read -r -d '' app_path; do
+              verify_app "$app_path"
+              zip_app_count=$((zip_app_count + 1))
+            done < <(find "$archive_dir" -type d -name '*.app' -prune -print0)
+            if [ "$zip_app_count" -eq 0 ]; then
+              echo "ZIP 中未找到 macOS 应用包: $zip_path" >&2
+              exit 1
+            fi
+            rm -rf "$archive_dir"
+            zip_count=$((zip_count + 1))
+          done < <(find dist/desktop -maxdepth 1 -type f -name '*.zip' -print0)
+
+          dmg_count=0
+          while IFS= read -r -d '' dmg_path; do
+            xcrun stapler validate "$dmg_path"
+            dmg_count=$((dmg_count + 1))
+          done < <(find dist/desktop -maxdepth 1 -type f -name '*.dmg' -print0)
+
+          if [ "$app_count" -eq 0 ] || [ "$zip_count" -eq 0 ] || [ "$dmg_count" -eq 0 ]; then
+            echo "macOS 发布产物不完整: app=$app_count zip=$zip_count dmg=$dmg_count" >&2
+            exit 1
+          fi
+          printf '已验证 macOS 产物: app=%s zip=%s dmg=%s\n' "$app_count" "$zip_count" "$dmg_count"
+
+      - name: 更新公证后的自动更新校验值
+        run: |
+          set -euo pipefail
+          ruby -ryaml -rdigest -rbase64 -e '
+            path = ARGV.fetch(0)
+            data = YAML.load_file(path)
+            data.fetch("files").each do |file|
+              artifact = File.join(File.dirname(path), file.fetch("url"))
+              file["sha512"] = Base64.strict_encode64(Digest::SHA512.file(artifact).digest)
+              file["size"] = File.size(artifact)
+            end
+            primary = File.join(File.dirname(path), data.fetch("path"))
+            data["sha512"] = Base64.strict_encode64(Digest::SHA512.file(primary).digest)
+            File.write(path, YAML.dump(data))
+          ' dist/desktop/latest-mac.yml
+
+      - name: 上传 macOS 发布产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-macos
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/desktop/*.dmg
+            dist/desktop/*.zip
+            dist/desktop/*.blockmap
+            dist/desktop/latest-mac.yml
+
+      - name: 清理签名密钥
+        if: always()
+        run: |
+          if [ -n "${DESKTOP_KEYCHAIN_PATH:-}" ]; then
+            security delete-keychain "$DESKTOP_KEYCHAIN_PATH" || true
+            security list-keychains -d user -s "$(security default-keychain | tr -d '"')" || true
+          fi
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP"/AuthKey_*.p8
+
+  windows:
+    name: Windows 代码签名
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 检查版本与发布凭据
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "标签 $env:GITHUB_REF_NAME 与 package.json 版本 v$version 不一致"
+          }
+          foreach ($name in @('WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD')) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              throw "缺少 GitHub Secret: $name"
+            }
+          }
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 桌面单元测试
+        run: npm run test:desktop
+
+      - name: 解码代码签名证书
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [IO.File]::WriteAllBytes(
+            "$env:RUNNER_TEMP/windows-signing.pfx",
+            [Convert]::FromBase64String($env:WIN_CSC_LINK)
+          )
+
+      - name: 构建并签名 Windows 安装包
+        env:
+          CSC_LINK: ${{ runner.temp }}\windows-signing.pfx
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: npm run desktop:build -- --win nsis zip --publish never
+
+      - name: 验证 Authenticode 签名
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installers = @(Get-ChildItem dist/desktop -Filter *.exe -File)
+          if ($installers.Count -eq 0) {
+            throw '未找到 Windows 安装包'
+          }
+          foreach ($installer in $installers) {
+            $signature = Get-AuthenticodeSignature $installer.FullName
+            Write-Output "$($installer.Name): $($signature.Status)"
+            if ($signature.Status -ne 'Valid') {
+              throw "$($installer.Name) 的 Authenticode 签名无效: $($signature.StatusMessage)"
+            }
+          }
+
+      - name: 上传 Windows 发布产物
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-windows
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            dist/desktop/*.exe
+            dist/desktop/*.zip
+            dist/desktop/*.blockmap
+            dist/desktop/latest.yml
+
+      - name: 清理签名证书
+        if: always()
+        run: Remove-Item "$env:RUNNER_TEMP/windows-signing.pfx" -Force -ErrorAction SilentlyContinue
+
+  publish:
+    name: 发布 GitHub Release
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-*
+          path: dist/release
+          merge-multiple: true
+
+      - name: 检查产物并生成 SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist/release
+          test -f latest-mac.yml
+          test -f latest.yml
+          test -n "$(find . -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          test -n "$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)"
+          test -n "$(find . -maxdepth 1 -type f -name '*.exe' -print -quit)"
+          # latest-mac.yml 与 latest.yml 都必须声明 ZIP 更新产物。
+          ruby -ryaml -e '
+            ARGV.each do |path|
+              data = YAML.load_file(path)
+              entries = [data["path"], *data.fetch("files").map { |file| file["url"] }]
+              abort("#{path} 未声明 ZIP 更新产物") unless entries.compact.any? { |name| name.end_with?(".zip") }
+            end
+          ' latest-mac.yml latest.yml
+          find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name desktop-SHA256SUMS -print0 \
+            | sort -z \
+            | xargs -0 sha256sum \
+            | sed 's#  \./#  #' > SHA256SUMS
+          cp SHA256SUMS desktop-SHA256SUMS
+
+      - name: 上传 GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          created=false
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" \
+              --verify-tag --draft --title "$GITHUB_REF_NAME" --generate-notes
+            created=true
+          fi
+          cd dist/release
+          find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name desktop-SHA256SUMS -printf '%f\n' | sort > "$RUNNER_TEMP/release-files.txt"
+          mapfile -t files < "$RUNNER_TEMP/release-files.txt"
+          gh release upload "$GITHUB_REF_NAME" "${files[@]}" desktop-SHA256SUMS --clobber
+          if [ "$created" = true ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false
+          fi

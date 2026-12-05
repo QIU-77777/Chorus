@@ -1,0 +1,55 @@
+name: Desktop CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: ${{ matrix.os }} / 桌面测试与构建
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 检查桌面构建入口
+        id: preflight
+        run: |
+          node --input-type=module -e '
+            import { appendFileSync, readFileSync } from "node:fs";
+            const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+            const enabled = Boolean(pkg.scripts?.["test:desktop"] && pkg.scripts?.["desktop:build"]);
+            appendFileSync(process.env.GITHUB_OUTPUT, `enabled=${enabled}\n`);
+            console.log(enabled ? "检测到桌面脚本，执行桌面测试和构建" : "缺少桌面脚本，跳过桌面测试和构建");
+          '
+
+      - name: 安装依赖
+        if: steps.preflight.outputs.enabled == 'true'
+        run: npm ci
+
+      - name: 桌面单元测试
+        if: steps.preflight.outputs.enabled == 'true'
+        run: npm run test:desktop
+
+      - name: 无签名桌面构建检查
+        if: steps.preflight.outputs.enabled == 'true'
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run desktop:build -- --dir --publish never --config.mac.notarize=false --config.mac.identity=null
