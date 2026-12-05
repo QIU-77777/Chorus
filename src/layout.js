@@ -69,6 +69,8 @@ export function createLayout(home) {
     memberBinDir: (id) => join(memberDir(id), 'home', '.ocb-bin'),
     /** 运行记录（规格 §9.4）：每次运行一行，按日期分成 <yyyy-mm-dd>.jsonl */
     memberRunsDir: (id) => join(memberDir(id), 'runs'),
+    /** 统一执行轨迹：每次运行一个 <runId>.json */
+    memberTracesDir: (id) => join(memberDir(id), 'traces'),
     /** 用量汇总（永久保留）：明细删除之前把每一天并进这里 */
     memberUsageJson: (id) => join(memberDir(id), 'usage.json'),
     /** 环境：工作目录与共享变量，可被多个成员共用 */

@@ -117,6 +117,11 @@ export const routes = {
     return { runs: runs.map((r) => summaryOf(r, id)), nextCursor }
   },
 
+  'GET /api/members/:id/runs/:runId/trace': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return svc(ctx).traces.get(id, req.params.runId)
+  },
+
   'GET /api/members/:id/runs/:runId': async (req, ctx) => {
     const id = ctx.members.require(req.params.id).id
     const run = runsOf(ctx, id).get(req.params.runId)
@@ -203,6 +208,14 @@ export const routes = {
       if (err.message === 'admin 卡片不存在') throw notFound(err.message)
       throw err
     }
+  },
+
+  'GET /api/members/:id/sessions/:key/trace': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return svc(ctx).traces.listSession(id, req.params.key, {
+      limit: req.query.get('limit') || 20,
+      before: req.query.get('before'),
+    })
   },
 
   'GET /api/members/:id/sessions/:key/messages': async (req, ctx) => {

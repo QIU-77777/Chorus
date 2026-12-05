@@ -57,6 +57,7 @@
     │   └── .ocb-bin/           gh 包装脚本目录（PATH 前置）
     ├── sessions/               ACP 会话落盘（会话历史只读展示的数据来源，T1 拥有格式）
     ├── runs/<yyyy-mm-dd>.jsonl 运行记录，一行一次运行（T1 拥有格式）；明细保留 30 天
+    ├── traces/<runId>.json     统一执行轨迹（T1 拥有格式）；保留 30 天
     ├── usage.json              每日用量汇总，永久保留；明细删除之前先并进这里
     ├── secrets/<key>.dpapi     仅 Windows：智体密钥的 DPAPI 密文
     └── logs/member.log         智体日志
@@ -298,11 +299,13 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 | POST | `/api/agents/:registryId/login` | T1 | session | 创建登录 flow |
 | GET | `/api/members/:id/sessions` | T1 | session | 会话历史列表（只读） |
 | GET | `/api/members/:id/sessions/:key/messages` | T1 | session | 单个会话的消息（只读） |
+| GET | `/api/members/:id/sessions/:key/trace` | T1 | session | 会话的多轮统一轨迹 |
 | POST | `/api/members/:id/admin/messages` | T1 | session | 向 admin 本地会话发送一条消息 |
 | GET | `/api/members/:id/admin/messages` | T1 | session | admin 会话历史与当前临时卡片 |
 | POST | `/api/members/:id/admin/cards/:cardId/actions` | T1 | session | 提交 admin 卡片动作 |
 | GET | `/api/members/:id/runs` | T1 | session | 运行记录列表，游标分页 |
 | GET | `/api/members/:id/runs/:runId` | T1 | session | 一次运行的事实与事件时间线 |
+| GET | `/api/members/:id/runs/:runId/trace` | T1 | session | 一次运行的统一轨迹 |
 | POST | `/api/members/:id/runs/:runId/cancel` | T1 | session | 中止正在运行的任务 |
 | GET | `/api/members/:id/usage` | T1 | session | 每日运行数与用量（汇总 + 最近 30 天明细） |
 | POST | `/api/members/:id/env` | T2 | session | 添加环境变量 |
@@ -563,6 +566,8 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`。
 - `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'admin'|'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount}], nextCursor|null}`。admin 会话键为 `admin:<memberId>`。
 - `GET /api/members/:id/runs?limit=30&cursor=…&outcome=…` → `{runs: RunSummary[], nextCursor|null}`，最新在前，`cursor` 不透明（当前实现为偏移量）。`RunSummary`：`{runId, memberId, sessionKey, chatId, chatName, threadRootId, trigger:{type:'user'|'bot'|'schedule'|'manual'|'unknown', name, openId?, appId?, addressed?}, profileHash, profileUpdatedAt, profileVersion?, model, thoughtLevel, startedAt, endedAt, steps, tokens:{input, output, cacheRead}|null, outcome, outcomeDetail, delivery:{segments, confirmedAt, uncertain}|null}`。`outcome` 取值 `delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`，运行中为 `null`。存储见 §2 的 `runs/` 与 `usage.json`。- `GET /api/members/:id/runs/:runId` → `{run: RunSummary, events:[{at, type:'text'|'thought'|'tool_call'|'tool_update'|'permission'|'plan', …}]}`。运行中的事件取自内存，已结束的取自会话消息上的 `events`；没有 `runId` 的旧消息不给时间线。不存在 404 `not_found`。
+- `GET /api/members/:id/runs/:runId/trace` → `{turn:TraceTurn|null, truncated:boolean}`。没有轨迹的旧运行返回 `{turn:null, truncated:false}`。
+- `GET /api/members/:id/sessions/:key/trace?limit=20&before=…` → `{turns:TraceTurn[], nextCursor:string|null}`。每页选取最近的轨迹，页内按 `startedAt` 正序返回；`before` 使用上一页的 `nextCursor`。
 - `POST /api/members/:id/runs/:runId/cancel` → `{ok:true, cancelled:true}`，与飞书 `/stop` 同一个动作；运行已结束 409 `run_not_active`。
 - `GET /api/members/:id/usage?days=7` → `{days:[{date:'yyyy-mm-dd', runs, tokens:{input, output, cacheRead}, outcomes:{<outcome>: n}}]}`，从早到晚，没有运行的天给零。
 - `POST /api/inbox/approvals/:requestId` 请求 `{decision:'allow'|'deny'}` → `{handled:true}`。允许 = 这次申请的「允许一次」，拒绝 = 拒绝选项，没有拒绝选项时按取消。作答后原频道卡片改成「已在管理页处理」：飞书调用 `patchCard`，admin 再次发送 `admin.card`。已经作答过或申请已不在 409 `approval_gone`，同一个 `requestId` 不会执行第二次。
