@@ -189,8 +189,10 @@ export class RoutineScheduler {
           cursor = next
         }
         const selected = routine.schedule.catchUp === 'once' ? occurrences.slice(-1) : occurrences
+        const scanToleranceMs = 2 * this.pauseMs
         for (const occurrence of selected) {
-          if (routine.schedule.catchUp === 'skip') this.skipped(routine, '错过时间点', occurrence, memberId)
+          const withinScanTolerance = at - Date.parse(occurrence) <= scanToleranceMs
+          if (routine.schedule.catchUp === 'skip' && !withinScanTolerance) this.skipped(routine, '错过时间点', occurrence, memberId)
           else {
             try { await this.run(routine, { type: 'schedule', at: occurrence }, memberId) }
             catch (err) {

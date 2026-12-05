@@ -116,6 +116,51 @@ test('代办人回退、派活范围与飞书校验', () => {
   assert.doesNotThrow(() => normalizeRoutine(input({ delivery: { kind: 'dm', delegate: 'ou_other' } }), { ...member, feishu: { ownerOpenId: 'ou_owner', access: { mode: 'all' } } }))
 })
 
+test('扫描延迟 9 秒时正常执行 due 时间点，不写 skipped', async () => {
+  const dir = home()
+  try {
+    let now = Date.parse('2026-12-05T09:05:09.000Z')
+    const store = new RoutineStore(join(dir, 'routines.json'), () => new Date(now).toISOString())
+    const routine = store.create(normalizeRoutine(input({ schedule: { cron: '5 17 * * *', tz: 'Asia/Shanghai', catchUp: 'skip' } }), member))
+    store.patch(routine.id, { nextRunAt: '2026-12-05T09:05:00.000Z' })
+    const calls = [], skipped = []
+    const scheduler = new RoutineScheduler({ store, now: () => now, pauseMs: 30_000, run: async (r, trigger) => calls.push(trigger.at), skipped: (r, reason) => skipped.push(reason) })
+    await scheduler.tick()
+    assert.deepEqual(calls, ['2026-12-05T09:05:00.000Z'])
+    assert.deepEqual(skipped, [])
+    assert.equal(store.get(routine.id).nextRunAt, '2026-12-06T09:05:00.000Z')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('扫描延迟 5 分钟时写 skipped 且不执行', async () => {
+  const dir = home()
+  try {
+    const now = Date.parse('2026-12-05T09:10:00.000Z')
+    const store = new RoutineStore(join(dir, 'routines.json'), () => new Date(now).toISOString())
+    const routine = store.create(normalizeRoutine(input({ schedule: { cron: '5 17 * * *', tz: 'Asia/Shanghai', catchUp: 'skip' } }), member))
+    store.patch(routine.id, { nextRunAt: '2026-12-05T09:05:00.000Z' })
+    const calls = [], skipped = []
+    const scheduler = new RoutineScheduler({ store, now: () => now, pauseMs: 30_000, run: async (r, trigger) => calls.push(trigger.at), skipped: (r, reason) => skipped.push(reason) })
+    await scheduler.tick()
+    assert.deepEqual(calls, [])
+    assert.deepEqual(skipped, ['错过时间点'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('catchUp=once 在多个错过时间点中仍只执行最近一次', async () => {
+  const dir = home()
+  try {
+    const now = Date.parse('2026-12-05T09:16:00.000Z')
+    const store = new RoutineStore(join(dir, 'routines.json'), () => new Date(now).toISOString())
+    const routine = store.create(normalizeRoutine(input({ schedule: { cron: '*/5 * * * *', tz: 'Asia/Shanghai', catchUp: 'once' } }), member))
+    store.patch(routine.id, { nextRunAt: '2026-12-05T09:00:00.000Z' })
+    const calls = []
+    const scheduler = new RoutineScheduler({ store, now: () => now, pauseMs: 30_000, run: async (r, trigger) => calls.push(trigger.at), skipped: () => {} })
+    await scheduler.tick()
+    assert.deepEqual(calls, ['2026-12-05T09:15:00.000Z'])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('错过时间点默认逐次跳过，补跑只跑最近一次，重启读取 nextRunAt', async () => {
   const dir = home()
   try {
@@ -126,7 +171,7 @@ test('错过时间点默认逐次跳过，补跑只跑最近一次，重启读�
     store.patch(routine.id, { nextRunAt: routine.nextRunAt })
     const calls = []
     const scheduler = new RoutineScheduler({ store, now: () => now, run: async (r, trigger) => calls.push(trigger.at), skipped: (r, reason, at) => store.appendSkipped(r, reason, at) })
-    now += 16 * 60_000
+    now += 17 * 60_000
     await scheduler.tick()
     assert.equal(calls.length, 0)
     assert.equal(store.get(routine.id).nextRunAt, '2026-12-05T00:20:00.000Z')
