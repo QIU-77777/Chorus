@@ -267,7 +267,7 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 curl -X POST http://127.0.0.1:18733/api/routines/trigger \
   -H "Authorization: Bearer <触发令牌>" \
   -H "Content-Type: application/json" \
-  -d '{"routineId":"nightly-audit","input":"本次只查昨天的提交"}'
+  -d '{"input":"本次只查昨天的提交"}'
 ```
 
 端口以 `chorus status` 显示的实际端口为准。触发接口只监听 `127.0.0.1`，不接受 Cookie 认证；同一任务一分钟内重复触发返回 429。完整契约见 [docs/product/routines.md](docs/product/routines.md)。

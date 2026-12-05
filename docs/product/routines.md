@@ -117,7 +117,7 @@
 curl -X POST http://127.0.0.1:18733/api/routines/trigger \
   -H "Authorization: Bearer <触发令牌>" \
   -H "Content-Type: application/json" \
-  -d '{"routineId":"nightly-audit","input":"本次只查昨天的提交"}'
+  -d '{"input":"本次只查昨天的提交"}'
 ```
 
 - 触发令牌每个例行任务一枚，24 字节随机值，存在 `secret://<memberId>/routine.<routineId>.token`，界面只显示一次，之后只显示「已生成」。

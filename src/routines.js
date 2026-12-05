@@ -191,7 +191,12 @@ export class RoutineScheduler {
         const selected = routine.schedule.catchUp === 'once' ? occurrences.slice(-1) : occurrences
         for (const occurrence of selected) {
           if (routine.schedule.catchUp === 'skip') this.skipped(routine, '错过时间点', occurrence, memberId)
-          else await this.run(routine, { type: 'schedule', at: occurrence }, memberId)
+          else {
+            try { await this.run(routine, { type: 'schedule', at: occurrence }, memberId) }
+            catch (err) {
+              if (!err?.recorded) this.skipped(routine, err?.code === 'routine_rate_limited' ? '触发频率超限' : `触发失败：${err?.message || '未知错误'}`, occurrence, memberId)
+            }
+          }
         }
         store.patch(routine.id, { nextRunAt: nextRun(routine, new Date(at)) })
       }
@@ -297,7 +302,12 @@ export class RoutineManager {
       if (this.now() - recent.at(-1) < 60_000) throw fail(429, 'routine_rate_limited', '本机触发过于频繁')
     }
     const reason = this.limitReason(id, routineId)
-    if (reason) { this.skip(id, routine, '触发频率超限'); throw fail(429, 'routine_rate_limited', '触发频率超限') }
+    if (reason) {
+      this.skip(id, routine, '触发频率超限')
+      const err = fail(429, 'routine_rate_limited', '触发频率超限')
+      err.recorded = true
+      throw err
+    }
     const queue = this.queues.get(id) || []
     if ((this.running.get(id) || 0) >= this.concurrency) {
       if (queue.length >= 20) throw fail(429, 'routine_rate_limited', '例行任务队列已满')
@@ -409,7 +419,7 @@ export class RoutineManager {
     this.scheduler = new RoutineScheduler({
       entries: () => this.members().flatMap((member) => this.storeOf(member.id).list().map((routine) => ({ routine, store: this.storeOf(member.id), memberId: member.id }))),
       now: this.now,
-      run: (routine, trigger, memberId) => this.trigger(memberId, routine.id, { ...trigger, type: 'schedule' }).catch((err) => { if (err.code === 'routine_rate_limited') this.skip(memberId, routine, '触发频率超限') }),
+      run: (routine, trigger, memberId) => this.trigger(memberId, routine.id, { ...trigger, type: 'schedule' }),
       skipped: (routine, reason, at, memberId) => this.skip(memberId, routine, reason, at),
     })
     this.scheduler.start()

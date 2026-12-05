@@ -122,7 +122,7 @@ function RoutineForm({ memberId, routine, onSaved }) {
     ${routine ? html`<details><summary>${tr.manual}</summary><p>${tr.token}：${token ? html`<code>${token.token}</code>` : routine.tokenGenerated ? tr.generated : '—'}</p>
       ${token ? html`<button class="btn btn-sm" type="button" onClick=${() => copyText(token.token)}>${tr.copy}</button>` : null}
       <button class="btn btn-sm" type="button" onClick=${rotate}>${routine.tokenGenerated ? tr.rotate : tr.generate}</button>
-      ${token ? html`<pre tabindex="0" role="region" aria-label=${tr.curl}><code>curl -X POST http://127.0.0.1${port}/api/routines/trigger -H "Authorization: Bearer ${token.token}" -H "Content-Type: application/json" -d '{"routineId":"${routine.id}","input":"本次检查"}'</code></pre>` : null}
+      ${token ? html`<pre tabindex="0" role="region" aria-label=${tr.curl}><code>curl -X POST http://127.0.0.1${port}/api/routines/trigger -H "Authorization: Bearer ${token.token}" -H "Content-Type: application/json" -d '{"input":"本次检查"}'</code></pre>` : null}
     </details>` : null}
     <div class="dlg-actions"><button class="btn" type="button" onClick=${() => close(undefined)}>${t.common.cancel}</button><button class="btn btn-primary" type="submit" disabled=${busy}>${t.common.save}</button></div>
   </form>`

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRunStore } from '../../src/runs.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Cron } from 'croner'
@@ -59,6 +60,37 @@ test('全局调度器只创建一个 30 秒定时器，重复 start 幂等，sto
     manager.stop()
     globalThis.setInterval = originalSet
     globalThis.clearInterval = originalClear
+  }
+})
+
+test('单个成员触发失败写 skipped 记录并继续扫描后续成员', async () => {
+  const dir = home()
+  const now = Date.parse('2026-12-05T00:00:00.000Z')
+  const members = [
+    { id: 'alice', feishu: { ownerOpenId: 'ou_alice', access: { mode: 'owner' } } },
+    { id: 'bob', feishu: { ownerOpenId: 'ou_bob', access: { mode: 'owner' } } },
+  ]
+  const runs = new Map(members.map((member) => [member.id, createRunStore({ dir: join(dir, member.id, 'runs'), memberId: member.id, now: () => now })]))
+  const calls = []
+  const manager = new RoutineManager({
+    layout: { memberRoutinesJson: (id) => join(dir, id, 'routines.json') }, secrets: {},
+    getMember: (id) => members.find((member) => member.id === id), members: () => members,
+    liveOf: (id) => id === 'bob' ? { bridge: { routineRun: async (routine) => { calls.push(routine.id); return 'delivered' } } } : null,
+    runsOf: (id) => runs.get(id), now: () => now,
+  })
+  try {
+    for (const member of members) {
+      await manager.save(member.id, input({ schedule: { cron: '0 21 * * *', tz: 'Asia/Shanghai', catchUp: 'once' } }))
+      manager.storeOf(member.id).patch('nightly-audit', { nextRunAt: '2026-12-04T16:00:00.000Z' })
+    }
+    await manager.start()
+    await manager.scheduler.tick()
+    assert.equal(runs.get('alice').list({ outcome: 'skipped' }).runs.length, 1)
+    assert.match(runs.get('alice').list().runs[0].skippedReason, /请先启动 Bot/)
+    assert.deepEqual(calls, ['nightly-audit'])
+  } finally {
+    manager.stop()
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

@@ -72,7 +72,7 @@
 
 例行任务自动验证覆盖：
 
-- `routines.test.mjs`：cron 公开 API 对照、春季缺失小时与秋季重复小时、最小间隔、时区、错过时间点、全局单一定时器。
+- `routines.test.mjs`：cron 公开 API 对照、春季缺失小时与秋季重复小时、最小间隔、时区、错过时间点、全局单一定时器、单成员触发失败隔离。
 - `routines-run.test.mjs`：立即运行、串行、并发排队、出队频率限制、失败暂停与恢复、token 上限、批准超时、会话创建失败、Bot 并行上限失败。
 - `routines-trigger.test.mjs`：令牌生成与轮换、错误令牌 401、重复触发 429、未启用任务、daemon CRUD 与现有认证回归。
 - `routines-delivery.test.mjs`：三种去向、私聊 open_id、交付选项、明确拒绝回落、结果不明不回落、`[PASS]` 静默与表情隔离。

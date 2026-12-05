@@ -156,7 +156,7 @@ test('例行任务达到 Bot 并行上限时写失败记录并返回明确失败
   const { Bridge } = await import('../../src/handler.js')
   const dir = mkdtempSync(join(tmpdir(), 'routine-parallel-failure-'))
   const sent = []
-  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async (id, text) => { sent.push({ id, text }); return 'om_busy' }, splitText: (t) => [t] }
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async (id, text) => { sent.push({ kind: 'chat', id, text }); return 'om_busy' }, sendDirectText: async (id, text) => { sent.push({ kind: 'direct', id, text }); return 'om_busy_dm' }, splitText: (t) => [t] }
   const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null }
   const oc = { routineApprovals: new Map() }
   const runLog = createRunStore({ dir: join(dir, 'runs'), memberId: 'alice' })
@@ -169,6 +169,12 @@ test('例行任务达到 Bot 并行上限时写失败记录并返回明确失败
     assert.equal(runLog.last().outcome, 'failed')
     assert.equal(runLog.last().routineId, routine.id)
     assert.equal(sent.length, 1)
+    assert.equal(sent[0].kind, 'chat')
+    const dmRoutine = normalizeRoutine(raw('parallel-dm-failure', { delivery: { kind: 'dm', delegate: 'ou_owner' } }), member)
+    const dmResult = await bridge.routineRun(dmRoutine, { type: 'schedule' })
+    assert.equal(dmResult.routineOutcome, 'failed')
+    assert.equal(sent[1].kind, 'direct')
+    assert.equal(sent[1].id, 'ou_owner')
   } finally {
     bridge.stop()
     rmSync(dir, { recursive: true, force: true })
