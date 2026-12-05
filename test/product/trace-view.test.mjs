@@ -17,9 +17,9 @@ const mockTurns = [
     events: [
       { id: 'u1', type: 'user', startAt: '2026-12-05T10:00:00.000Z', endAt: '2026-12-05T10:00:00.000Z', title: '小林', content: '检查支付回调。\n核对最近一笔订单。' },
       { id: 'c1', type: 'context', startAt: '2026-12-05T10:00:00.100Z', endAt: '2026-12-05T10:00:01.100Z', title: '完整提示词', summary: '身份与群规则', content: '你是支付助手。\n完整提示词：检查回调签名。' },
-      { id: 't1', type: 'thought', startAt: '2026-12-05T10:00:01.100Z', endAt: '2026-12-05T10:00:03.100Z', title: '定位回调', content: '先读取日志，再检查验签代码。' },
+      { id: 't1', type: 'thought', startAt: '2026-12-05T10:00:01.100Z', endAt: '2026-12-05T10:00:03.100Z', title: '定位回调', content: '先读取日志，再检查验签代码。', metadata: {} },
       { id: 'p1', type: 'plan', startAt: '2026-12-05T10:00:02.000Z', endAt: '2026-12-05T10:00:02.500Z', title: '检查步骤', content: '1. 读取日志\n2. 检查验签' },
-      { id: 'tool1', type: 'tool_call', startAt: '2026-12-05T10:00:02.000Z', endAt: '2026-12-05T10:00:05.000Z', title: '读取日志', tool: { name: 'read_file', kind: 'read', status: 'completed', input: { path: '/var/log/pay.log' }, output: 'signature mismatch' } },
+      { id: 'tool1', type: 'tool_call', startAt: '2026-12-05T10:00:02.000Z', endAt: '2026-12-05T10:00:05.000Z', title: '读取日志', tool: { name: 'read_file', kind: 'read', status: 'completed', input: { path: '/var/log/pay.log' }, output: 'signature mismatch' }, metadata: { source: 'acp' } },
       { id: 'm1', type: 'message', startAt: '2026-12-05T10:00:05.000Z', endAt: '2026-12-05T10:00:06.000Z', title: '答复', summary: '重复摘要不应显示', content: '回调签名校验失败，需要检查时间戳。' },
       { id: 'usage1', type: 'usage', startAt: '2026-12-05T10:00:06.000Z', endAt: '2026-12-05T10:00:06.000Z', tokens: { input: 100, output: 20 } },
     ],
@@ -93,7 +93,8 @@ test('三泳道保持紧凑，重叠事件位于不同子行', async () => {
   assert.ok(box.height <= 64, `时间线高度应为约 50px：${box.height}`)
   assert.equal(await page.locator('.trace-lane').count(), 3)
   assert.equal(await page.locator('[data-lane="input"] .trace-bar').count(), 3)
-  assert.equal(await page.locator('[data-lane="model"] .trace-bar').count(), 5)
+  assert.equal(await page.locator('[data-lane="model"] .trace-bar').count(), 4)
+  assert.equal(await page.locator('.trace-kind-usage').count(), 0, 'usage 不进入时间线投影')
   assert.equal(await page.locator('[data-lane="tool"] .trace-bar').count(), 1)
   assert.equal(await page.locator('.trace-user-message').count(), 0, '用户消息只作为轮次标题展示')
   const width = async (id) => page.locator(`[data-event-id$="-${id}"]`).evaluate((el) => parseFloat(el.style.width))
@@ -104,7 +105,7 @@ test('三泳道保持紧凑，重叠事件位于不同子行', async () => {
   assert.equal(new Set(tops).size, 2)
 })
 
-test('轮次标题显示任务首句、状态、耗时和总 Token，用户消息不重复', async () => {
+test('轮次标题显示任务首句与状态事实，下方简约文本展示完整用户消息', async () => {
   const turn = page.locator('[data-run-id="r_1"]')
   const heading = turn.getByRole('heading', { level: 3 })
   assert.match(await heading.innerText(), /检查支付回调/)
@@ -112,6 +113,13 @@ test('轮次标题显示任务首句、状态、耗时和总 Token，用户消�
   assert.match(await turn.locator('.trace-turn-head').innerText(), /已完成/)
   assert.match(await turn.locator('.trace-turn-head').innerText(), /6 秒/)
   assert.match(await turn.locator('.trace-turn-head').innerText(), /120 token/)
+  const userText = turn.locator('.trace-user-text')
+  assert.equal(await userText.innerText(), '检查支付回调。\n核对最近一笔订单。')
+  const style = await userText.evaluate((el) => {
+    const computed = getComputedStyle(el)
+    return { border: computed.borderTopWidth, radius: computed.borderTopLeftRadius, background: computed.backgroundColor }
+  })
+  assert.deepEqual(style, { border: '0px', radius: '0px', background: 'rgba(0, 0, 0, 0)' })
   assert.equal(await page.locator('[data-trace-event$="-u1"]').count(), 0)
 })
 
@@ -150,12 +158,28 @@ test('上下文、思考和工具默认一行，点击打开完整详情检查�
   await inspector.waitFor({ state: 'hidden' })
   await thought.click()
   assert.match(await inspector.innerText(), /先读取日志，再检查验签代码/)
+  assert.doesNotMatch(await inspector.innerText(), /元数据/, '空 metadata 不渲染元数据区块')
   await page.keyboard.press('Escape')
   await inspector.waitFor({ state: 'hidden' })
   await tool.click()
   assert.match(await inspector.innerText(), /"path": "\/var\/log\/pay.log"/)
   assert.match(await inspector.innerText(), /signature mismatch/)
   assert.match(await inspector.innerText(), /120 token/)
+  assert.match(await inspector.innerText(), /元数据/)
+  assert.match(await inspector.innerText(), /"source": "acp"/)
+})
+
+test('详情切换事件后关闭，焦点返回首次打开的触发行', async () => {
+  const contextRow = page.locator('[data-trace-event$="-c1"]')
+  const thought = page.locator('[data-trace-event$="-t1"]')
+  const inspector = page.getByTestId('trace-inspector')
+  await contextRow.click()
+  await inspector.waitFor({ state: 'visible' })
+  await thought.click()
+  assert.match(await inspector.innerText(), /先读取日志/)
+  await page.getByRole('button', { name: '关闭详情' }).click()
+  await inspector.waitFor({ state: 'hidden' })
+  assert.equal(await contextRow.evaluate((el) => document.activeElement === el), true)
 })
 
 test('搜索过滤详情，时间线保留整体轮廓；点击隐藏事件会清除搜索并定位', async () => {

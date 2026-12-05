@@ -74,7 +74,7 @@ function eventMatches(event, query) {
 }
 
 function turnEvents(turn) {
-  const events = Array.isArray(turn?.events) ? [...turn.events] : []
+  const events = Array.isArray(turn?.events) ? turn.events.filter((event) => event.type !== 'usage') : []
   if (turn?.userMessage && !events.some((event) => event.type === 'user')) {
     events.push({
       id: `${turn.runId || 'turn'}-user`,
@@ -169,8 +169,12 @@ function relativeTime(event, turn) {
   return elapsed < 1000 ? `+${Math.round(elapsed)} ${t.trace.milliseconds}` : `+${shortDuration(elapsed)}`
 }
 
+function turnUser(turn) {
+  return turn.userMessage || (turn.events || []).find((event) => event.type === 'user')
+}
+
 function taskFirstLine(turn) {
-  const user = turn.userMessage || (turn.events || []).find((event) => event.type === 'user')
+  const user = turnUser(turn)
   const text = textOf(user?.text || user?.content || turn.runId || t.trace.types.user)
   return text.split(/\r?\n/).map((line) => line.trim()).find(Boolean) || t.trace.types.user
 }
@@ -417,6 +421,7 @@ function TraceTurnDetail({ turn, events, activeId, onSelect }) {
         <span>${t.trace.tokens.replace('{n}', kTokens(tokens))}</span>
       </div>
     </header>
+    ${turnUser(turn) ? html`<p class="trace-user-text">${textOf(turnUser(turn).text || turnUser(turn).content)}</p>` : null}
     <div class="trace-events">
       ${events.filter((event) => event.type !== 'user' && event.type !== 'usage').map((event) => html`<${TraceEventRow} key=${event.id || `${event.type}-${event.startAt}`} event=${event} turn=${turn} active=${activeId === eventDomId(turn, event)} onSelect=${onSelect} />`)}
     </div>
@@ -457,7 +462,7 @@ function TraceInspector({ selection, onClose }) {
     const dialog = dialogRef.current
     if (!dialog) return
     if (selection) {
-      triggerRef.current = document.activeElement
+      if (!dialog.open) triggerRef.current = document.activeElement
       if (window.matchMedia?.(NARROW).matches) {
         if (!dialog.open) dialog.showModal()
       } else if (!dialog.open) dialog.show()
@@ -479,10 +484,24 @@ function TraceInspector({ selection, onClose }) {
   }, [])
 
   const close = () => {
-    dialogRef.current?.close()
+    const dialog = dialogRef.current
+    if (!dialog?.open) return
+    dialog.close()
     onClose()
     if (triggerRef.current?.isConnected) triggerRef.current.focus({ preventScroll: true })
+    triggerRef.current = null
   }
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape' || !dialogRef.current?.open) return
+      event.preventDefault()
+      event.stopPropagation()
+      close()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const selectedEvent = selection?.event
   const selectedTurn = selection?.turn
@@ -524,7 +543,7 @@ function TraceInspector({ selection, onClose }) {
       ${selectedEvent.type === 'error' ? html`<div class="trace-error" role="alert">${textOf(selectedEvent.content || selectedEvent.summary || t.trace.errorFallback)}</div>` : null}
       ${selectedEvent.type === 'usage' ? html`<${InspectorSection} title=${t.trace.totalTokens}><p>${kTokens(turnTokens(selectedTurn))} token</p><//>` : null}
       ${!['context', 'thought', 'tool_call', 'message', 'permission', 'error', 'usage'].includes(selectedEvent.type) && selectedEvent.content ? html`<${InspectorSection} title=${eventTitle(selectedEvent)}><pre class="trace-pre">${textOf(selectedEvent.content)}</pre><//>` : null}
-      ${selectedEvent.metadata ? html`<${InspectorSection} title=${t.trace.metadata}><pre class="trace-pre">${textOf(selectedEvent.metadata)}</pre><//>` : null}
+      ${selectedEvent.metadata && typeof selectedEvent.metadata === 'object' && Object.keys(selectedEvent.metadata).length > 0 ? html`<${InspectorSection} title=${t.trace.metadata}><pre class="trace-pre">${textOf(selectedEvent.metadata)}</pre><//>` : null}
       ${selectedEvent.tokens ? html`<${InspectorSection} title=${t.trace.eventTokens}><${TokenFacts} tokens=${selectedEvent.tokens} /><//>` : null}
     </div>` : null}
   </dialog>`

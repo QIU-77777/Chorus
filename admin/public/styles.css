@@ -775,6 +775,7 @@ details.inbox-group[data-count='0'] > summary { color: var(--body-mid); }
 .trace-turn-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-sm) var(--sp-md); padding-block-end: var(--sp-sm); border-block-end: 1px solid var(--hairline); }
 .trace-turn-title { min-inline-size: 0; margin: 0; overflow: hidden; color: var(--ink); font-size: 14px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .trace-turn-facts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-sm) var(--sp-md); color: var(--body-mid); font-size: 12px; font-variant-numeric: tabular-nums; }
+.trace-user-text { margin: var(--sp-sm) 0 0; color: var(--body); font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .trace-status[data-status='completed'], .trace-status[data-status='done'], .trace-status[data-status='success'], .trace-status[data-status='succeeded'] { color: var(--ok); }
 .trace-status[data-status='failed'] { color: var(--danger); }
 .trace-status[data-status='cancelled'], .trace-status[data-status='canceled'], .trace-status[data-status='interrupted'] { color: var(--warn); }
