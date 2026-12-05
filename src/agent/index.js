@@ -20,6 +20,7 @@ import { SessionIndex } from './sessions.js'
 import { UNMAPPED_AGENT } from '../daemon/member-schema.js'
 import { profileHashOf } from '../daemon/profiles.js'
 import { ChannelTransport } from '../channels/index.js'
+import { TraceStore } from './trace.js'
 
 /** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先在成员详情里选 */
 export { UNMAPPED_AGENT }
@@ -36,8 +37,11 @@ export function createAgentModule(ctx, inject = {}) {
   const lives = new Map()
   /** 成员 id → 运行表。运行中的成员用桥接自己那份，停止后按需从盘上新建一份只读的 */
   const runStores = new Map()
+  const traces = new TraceStore({ membersDir: ctx.layout.membersDir, emit: (type, data) => ctx.events.emit(type, data) })
+  let traceSweep = null
 
   const service = {
+    traces,
     registry,
     catalog,
     liveOf: (id) => lives.get(id) || null,
@@ -63,6 +67,8 @@ export function createAgentModule(ctx, inject = {}) {
      * 环境变量 OCB_AGENT_AUTOSCAN=0 关闭启动时的自动扫描（离线测试用，避免联网与启动真实智能体）。
      */
     async start() {
+      if (!traceSweep) traceSweep = setInterval(() => traces.sweep(), 60 * 60_000)
+      traceSweep.unref?.()
       if (process.env.OCB_AGENT_AUTOSCAN === '0') return
       registry
         .refresh()
@@ -72,6 +78,9 @@ export function createAgentModule(ctx, inject = {}) {
     },
 
     async stop() {
+      if (traceSweep) clearInterval(traceSweep)
+      traceSweep = null
+      traces.close()
       for (const live of lives.values()) await live.stop?.().catch(() => {})
       lives.clear()
     },
@@ -141,6 +150,7 @@ export function createAgentModule(ctx, inject = {}) {
         capabilities: acpCapabilities(label),
         logger: log,
         runs: runLog,
+        traces,
         emit: (type, data) => emitEvent(ctx, type, data),
         getMember,
         getProfileMeta: () => {

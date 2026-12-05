@@ -302,7 +302,7 @@ test('运行表：目录还不存在时读得出空表、写得出第一行', ()
 
 // ---------- 桥接写运行记录：结果映射、触发者、SSE 节流（用飞书 mock 走真实交付） ----------
 
-async function bridgeEnv(t) {
+async function bridgeEnv(t, { withTraces = false } = {}) {
   const { Bridge } = await import('../../src/handler.js')
   const { Store } = await import('../../src/store.js')
   const { FeishuTransport } = await import('../../src/feishu.js')
@@ -315,25 +315,30 @@ async function bridgeEnv(t) {
   const runLog = createRunStore({ dir: join(home.dir, 'runs'), memberId: 'cli_a1' })
   const config = { feishu: { appId: 'cli_a1', appSecret: mock.state.apps.cli_a1, botOpenId: 'ou_bot_a', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true } }
   let n = 0
-  const backend = { health: async () => ({ ok: true }), location: async () => ({ directory: '/tmp' }), subscribe: () => () => {}, createSession: async () => ({ id: `s${n++}`, location: { directory: '/tmp' } }), getSession: async (id) => ({ id, location: { directory: '/tmp' } }), prompt: async () => {}, interrupt: async () => true }
+  const backend = { health: async () => ({ ok: true }), location: async () => ({ directory: '/tmp' }), subscribe: () => () => {}, setDriverEventSink: (fn) => { onDriverEvent = fn }, createSession: async () => ({ id: `s${n++}`, location: { directory: '/tmp' } }), getSession: async (id) => ({ id, location: { directory: '/tmp' } }), prompt: async () => {}, interrupt: async () => true }
   const quiet = { info() {}, warn() {}, error() {} }
+  const traces = withTraces ? new (await import('../../src/agent/trace.js')).TraceStore({ membersDir: join(home.dir, 'members'), emit: (type, data) => emitted.push({ type, data }) }) : null
+  let onDriverEvent = null
   let bridge
   const transport = new FeishuTransport(config, { client: mock.deps.clientFactory({ appId: 'cli_a1', appSecret: config.feishu.appSecret }), onMessage: (m) => bridge.onMessage(m), onCardAction: () => {}, memberId: 'cli_a1', logger: quiet })
   transport.cards = cards
   const emitted = []
   bridge = new Bridge({
-    store, config, oc: backend, transport, logger: quiet, runs: runLog,
+    store, config, oc: backend, transport, logger: quiet, runs: runLog, traces,
     emit: (type, data) => emitted.push({ type, data }),
     getMember: () => ({ profileVersion: 3, agent: { model: 'opus' } }),
   })
   const translate = createEventTranslator()
-  const emit = (type, data = {}, sid = [...bridge.runs.keys()].at(-1)) => {
-    for (const event of translate({ type, sessionId: sid, data })) bridge.onEvent(event)
+  const rawDriver = (type, data = {}, sid = [...bridge.runs.keys()].at(-1)) => {
+    const ev = { type, sessionId: sid, data, turnId: bridge.runs.get(sid)?.task?.taskId, runId: bridge.runs.get(sid)?.runId }
+    onDriverEvent?.(ev)
+    for (const event of translate(ev)) bridge.onEvent(event)
   }
+  const emit = rawDriver
   const settle = () => Promise.all([...bridge.runs.values()].map((r) => r.deliveryPromise))
   const query = (id, extra = {}) => bridge.onMessage({ text: '处理任务', messageId: id, chatId: 'oc_1', chatName: '研发群', isGroup: true, sender: { id: 'ou_u1', name: '张三' }, ...extra })
   t.after(async () => { bridge.stop(); store.close(); await mock.close(); home.cleanup() })
-  return { bridge, runLog, mock, emit, settle, query, emitted }
+  return { bridge, runLog, mock, emit, settle, query, emitted, traces }
 }
 
 test('桥接：送达、[PASS]、失败、中止分别写成对应结果，模型与触发者一并记下', async (t) => {
@@ -366,6 +371,33 @@ test('桥接：送达、[PASS]、失败、中止分别写成对应结果，模�
   assert.deepEqual(delivered.trigger, { type: 'user', name: '张三', openId: 'ou_u1' })
   assert.deepEqual(h.emitted.filter((e) => e.type === 'run.ended').map((e) => e.data.run.outcome), ['delivered', 'pass', 'failed', 'cancelled'])
   assert.ok(h.emitted.every((e) => !e.data.run || e.data.id === 'cli_a1'))
+})
+
+test('桥接：统一轨迹记录完整提示词和工具执行，无最终答复也保存', async (t) => {
+  const h = await bridgeEnv(t, { withTraces: true })
+  await h.bridge.start()
+  await h.query('trace1')
+  const runId = [...h.bridge.runs.values()][0].runId
+  h.emit('tool_call', { id: 't1', kind: 'execute', title: '执行命令', input: { command: 'pwd' }, status: 'pending' })
+  h.emit('tool_update', { id: 't1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '/work' } }] })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const doc = h.traces.get('cli_a1', runId)
+  assert.equal(doc.turn.userMessage.text, '处理任务')
+  assert.match(doc.turn.events.find((e) => e.type === 'context').content, /处理任务/)
+  assert.equal(doc.turn.events.find((e) => e.type === 'tool_call').tool.output, '/work')
+  assert.equal(doc.turn.status, 'succeeded')
+  assert.ok(h.emitted.some((e) => e.type === 'trace.updated' && e.data.runId === runId))
+})
+
+test('桥接：中止运行的轨迹状态使用前端约定的 cancelled', async (t) => {
+  const h = await bridgeEnv(t, { withTraces: true })
+  await h.bridge.start()
+  await h.query('trace-cancel')
+  const runId = [...h.bridge.runs.values()][0].runId
+  h.emit('done', { stopReason: 'cancelled' })
+  await h.settle()
+  assert.equal(h.traces.get('cli_a1', runId).turn.status, 'cancelled')
 })
 
 test('桥接：Bot 触发记 appId；未 @ 接手记 addressed:false', async (t) => {
