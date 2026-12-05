@@ -33,11 +33,11 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
       this.options = options
       this.destroyed = false
       this.visible = false
-      this.webContents = { setWindowOpenHandler: (handler) => { this.openHandler = handler }, on: () => {}, send: (channel, state) => calls.push(['state', channel, state]) }
+      this.webContents = { setWindowOpenHandler: (handler) => { this.openHandler = handler }, on: () => {}, send: (channel, state) => calls.push(['state', channel, state]), getURL: () => this.url }
       windows.push(this)
       calls.push(['window', options])
     }
-    async loadURL(url) { calls.push(['load', url]); return Promise.resolve() }
+    async loadURL(url) { this.url = url; calls.push(['load', url]); return Promise.resolve() }
     show() { this.visible = true; calls.push(['show']) }
     hide() { this.visible = false }
     isDestroyed() { return this.destroyed }
@@ -47,11 +47,12 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
   const tray = events({ setToolTip: (text) => calls.push(['tooltip', text]), setContextMenu: (menu) => { tray.menu = menu }, destroy: () => calls.push(['tray-destroy']) })
   let intervalCallback
   let intervalMs
+  let openCount = 0
   const daemon = {
     start: async () => { calls.push(['daemon-start']); if (startError) throw startError; return {} },
     stop: async () => { calls.push(['daemon-stop']); if (stopError) throw stopError; return {} },
     status: async () => { calls.push(['daemon-status']); return { running: true, pid: 42, port: 18733, version: '0.1.0' } },
-    open: async () => { calls.push(['daemon-open']); return 'http://127.0.0.1:18733/auth/exchange?token=abc' },
+    open: async () => { calls.push(['daemon-open']); openCount += 1; return `http://127.0.0.1:18733/auth/exchange?token=token-${openCount}` },
   }
   const desktop = createDesktopApplication({
     app, BrowserWindow: Window, Tray: function () { return tray },
@@ -60,7 +61,10 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), removeHandler: (channel) => handlers.delete(channel) },
     daemon,
     logsDir: '/custom/ocb/logs',
-    shell: { openPath: async (path) => { calls.push(['logs', path]); return '' } },
+    shell: {
+      openPath: async (path) => { calls.push(['logs', path]); return '' },
+      openExternal: async (url) => { calls.push(['external', url]) },
+    },
     setInterval: (callback, ms) => { intervalCallback = callback; intervalMs = ms; return 1 },
     clearInterval: () => calls.push(['clear-interval']),
     onError: (error) => calls.push(['error', error.message]),
@@ -86,10 +90,35 @@ test('就绪后启动守护进程并创建安全管理窗口', async () => {
   assert.equal(options.webPreferences.contextIsolation, true)
   assert.equal(options.webPreferences.sandbox, true)
   assert.match(options.webPreferences.preload, /desktop\/preload\.js$/)
-  assert.ok(f.calls.some(([name, url]) => name === 'load' && url.includes('token=abc')))
-  assert.equal(f.windows[0].openHandler({ url: 'https://example.com' }).action, 'deny')
+  assert.ok(f.calls.some(([name, url]) => name === 'load' && url.includes('token=token-1')))
+  assert.equal(f.calls.some(([name]) => name === 'show'), false)
+  f.windows[0].emit('ready-to-show')
+  assert.equal(f.windows[0].visible, true)
   assert.ok(f.calls.some(([name]) => name === 'menu'))
   assert.equal(f.intervalMs(), 5000)
+})
+
+test('HTTP 链接使用系统浏览器打开，其他协议保持拒绝', async () => {
+  const f = fixture()
+  await f.desktop.start()
+  assert.equal(f.windows[0].openHandler({ url: 'https://example.com/path' }).action, 'deny')
+  assert.equal(f.windows[0].openHandler({ url: 'http://example.com/path' }).action, 'deny')
+  assert.equal(f.windows[0].openHandler({ url: 'file:///tmp/test' }).action, 'deny')
+  assert.equal(f.windows[0].openHandler({ url: 'javascript:alert(1)' }).action, 'deny')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.ok(f.calls.some(([name, url]) => name === 'external' && url === 'https://example.com/path'))
+  assert.ok(f.calls.some(([name, url]) => name === 'external' && url === 'http://example.com/path'))
+  assert.equal(f.calls.filter(([name]) => name === 'external').length, 2)
+})
+
+test('重新打开管理页时总是取得新的令牌链接', async () => {
+  const f = fixture()
+  await f.desktop.start()
+  f.windows[0].emit('ready-to-show')
+  f.calls.length = 0
+  await f.handlers.get(IPC.ADMIN_OPEN)({ sender: f.sender })
+  assert.equal(f.calls.filter(([name]) => name === 'daemon-open').length, 1)
+  assert.ok(f.calls.some(([name, url]) => name === 'load' && url.includes('token=token-2')))
 })
 
 test('关闭窗口隐藏到托盘，退出时停止守护进程', async () => {
@@ -117,15 +146,20 @@ test('停止守护进程失败时取消退出并保留托盘', async () => {
 test('第二个实例唤起现有窗口', async () => {
   const f = fixture()
   await f.desktop.start()
+  f.windows[0].emit('ready-to-show')
   f.windows[0].hide()
   f.app.emit('second-instance')
+  await new Promise((resolve) => setImmediate(resolve))
+  f.windows[0].emit('ready-to-show')
   assert.equal(f.windows[0].visible, true)
+  assert.ok(f.calls.some(([name, url]) => name === 'load' && url.includes('token=token-2')))
 })
 
-test('启动守护进程失败时仍显示窗口和错误状态', async () => {
+test('启动守护进程失败时仍创建窗口和错误状态', async () => {
   const f = fixture({ startError: new Error('启动失败') })
   await f.desktop.start()
   assert.equal(f.windows.length, 1)
+  assert.equal(f.windows[0].visible, false)
   assert.ok(f.calls.some(([name, message]) => name === 'error' && message === '启动失败'))
   const state = await f.handlers.get(IPC.STATE_GET)()
   assert.equal(state.running, false)

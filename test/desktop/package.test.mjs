@@ -11,9 +11,11 @@ test('桌面脚本与 Electron 开发依赖已配置', () => {
   assert.equal(pkg.scripts['desktop:build'], 'electron-builder --dir')
   assert.equal(pkg.scripts['desktop:dist'], 'electron-builder')
   assert.equal(pkg.scripts['test:desktop'], 'node --test "test/desktop/*.test.mjs"')
-  for (const name of ['electron', 'electron-builder', 'electron-updater']) {
-    assert.equal(typeof pkg.devDependencies[name], 'string', `缺少 ${name}`)
+  for (const name of ['electron', 'electron-builder']) {
+    assert.equal(typeof pkg.devDependencies[name], 'string', `缺少开发依赖 ${name}`)
   }
+  assert.equal(typeof pkg.dependencies['electron-updater'], 'string', 'electron-updater 必须随应用发布')
+  assert.equal(pkg.devDependencies['electron-updater'], undefined)
   assert.ok(pkg.files.includes('desktop'))
 })
 

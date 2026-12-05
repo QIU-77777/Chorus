@@ -21,6 +21,7 @@ export function createDesktopApplication({
   onError = (error) => console.error(error),
 }) {
   let window
+  let windowReady = false
   let tray
   let timer
   let quitting = false
@@ -76,31 +77,42 @@ export function createDesktopApplication({
         sandbox: true,
       },
     })
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-    window.on('closed', () => { window = null })
+    window.webContents.setWindowOpenHandler(({ url }) => {
+      try {
+        const protocol = new URL(url).protocol
+        if (protocol === 'http:' || protocol === 'https:') {
+          Promise.resolve().then(() => shell.openExternal(url)).catch(onError)
+        }
+      } catch {
+        // 无效 URL 保持拒绝。
+      }
+      return { action: 'deny' }
+    })
+    windowReady = false
+    window.on('closed', () => { window = null; windowReady = false })
     window.on('close', (event) => {
       if (!quitting) {
         event.preventDefault()
         window.hide()
       }
     })
-    window.once('ready-to-show', () => window.show())
+    window.once('ready-to-show', () => {
+      windowReady = true
+      window.show()
+    })
     if (url) window.loadURL(url)
     return window
   }
 
   async function showAdmin() {
     const current = createWindow()
-    current.show()
-    if (!current.webContents.getURL?.()) {
-      try {
-        const url = await daemon.open()
-        if (!current.isDestroyed()) await current.loadURL(url)
-      } catch (error) {
-        onError(error)
-      }
+    try {
+      const url = await daemon.open()
+      if (!current.isDestroyed()) await current.loadURL(url)
+    } catch (error) {
+      onError(error)
     }
-    current.show()
+    if (windowReady && !current.isDestroyed()) current.show()
   }
 
   async function refresh() {
@@ -209,7 +221,7 @@ export function createDesktopApplication({
       } catch (error) {
         onError(error)
       }
-      createWindow(url).show()
+      createWindow(url)
       timer = schedule(refresh, 5000)
       return true
     },
