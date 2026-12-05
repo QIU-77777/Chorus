@@ -18,6 +18,8 @@ import { relTime, clockSeconds, shortDuration, kTokens, chatAppLink } from '../c
 import { sourceText, tokensText } from '../core/runfmt.js'
 import { useStore } from '../core/hooks.js'
 import { EventRow } from './run-detail.js'
+import { getSessionTrace } from '../core/trace.js'
+import { TraceView } from './trace-view.js'
 
 /** 一起运行的任务：每秒刷新一次耗时 */
 function useNow(active) {
@@ -198,6 +200,8 @@ export function SessionPage({ route }) {
   const [session, setSession] = useState(null)
   const [missing, setMissing] = useState(false)
   const [msgs, setMsgs] = useState(null)
+  const [trace, setTrace] = useState(null)
+  const [traceLoading, setTraceLoading] = useState(false)
   const [nextBefore, setNextBefore] = useState(null)
   const [error, setError] = useState(null)
 
@@ -227,6 +231,61 @@ export function SessionPage({ route }) {
       alive = false
     }
   }, [memberId, key])
+
+  // 会话轨迹按 Bot 维度刷新；新载荷带 sessionKey 时只刷新当前会话。
+  useEffect(() => {
+    let alive = true
+    let timer = null
+    let requestId = 0
+    setTrace(null)
+    setTraceLoading(false)
+    const refresh = () => {
+      const current = ++requestId
+      getSessionTrace(memberId, key)
+        .then((response) => {
+          if (!alive || current !== requestId) return
+          if (!response?.turns?.some((turn) => turn?.events?.length)) {
+            setTrace(null)
+            return
+          }
+          setTrace((currentTrace) => {
+            if (!currentTrace) return response
+            const turns = new Map([...currentTrace.turns, ...response.turns].map((turn) => [turn.runId, turn]))
+            return { ...response, turns: [...turns.values()].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)) }
+          })
+        })
+        .catch(() => {
+          if (alive && current === requestId) setTrace(null)
+        })
+    }
+    refresh()
+    const off = onEvent('trace.updated', (payload) => {
+      if (payload?.sessionKey && payload.sessionKey !== key) return
+      if ((payload?.memberId || payload?.id) !== memberId) return
+      clearTimeout(timer)
+      timer = setTimeout(refresh, 700)
+    })
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      off()
+    }
+  }, [memberId, key])
+
+  const loadEarlierTrace = async () => {
+    if (!trace?.nextCursor || traceLoading) return
+    setTraceLoading(true)
+    try {
+      const response = await getSessionTrace(memberId, key, { limit: 20, before: trace.nextCursor })
+      setTrace((current) => {
+        const turns = new Map([...(response.turns || []), ...(current?.turns || [])].map((turn) => [turn.runId, turn]))
+        return { ...response, turns: [...turns.values()].sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt)) }
+      })
+    } catch {
+      toast(t.trace.loadEarlierFailed, 'error')
+    }
+    setTraceLoading(false)
+  }
 
   const m = getMember(memberId)
   const link = session?.chatId ? chatAppLink(session.chatId, m?.feishu?.domain) : null
@@ -275,17 +334,28 @@ export function SessionPage({ route }) {
     </div>
     <section class="card">
       <div class="section">
-        <h2>${t.sessions.timeline}</h2>
-        ${error
-          ? html`<${ErrorBlock} error=${error} onRetry=${() => loadMessages()} />`
-          : msgs == null
-            ? html`<${StateBlock} kind="loading" />`
-            : rows.length
-              ? html`<div class="timeline" data-testid="session-timeline">
-                  ${nextBefore ? html`<div><button class="btn btn-sm" onClick=${() => loadMessages(nextBefore)}>${t.sessions.older}</button></div>` : null}
-                  ${rows.map((e, i) => html`<${EventRow} key=${e.id} event=${e} who=${e.who} last=${i === rows.length - 1} />`)}
-                </div>`
-              : html`<div class="muted">${t.sessions.noMessages}</div>`}
+        ${trace ? null : html`<h2>${t.sessions.timeline}</h2>`}
+        ${trace
+          ? html`<div data-testid="session-trace">
+              <${TraceView} turns=${trace.turns} />
+              ${trace.nextCursor
+                ? html`<div>
+                    <button class="btn btn-sm" onClick=${loadEarlierTrace} disabled=${traceLoading} data-testid="trace-load-earlier">
+                      ${traceLoading ? t.common.loading : t.trace.loadEarlier}
+                    </button>
+                  </div>`
+                : null}
+            </div>`
+          : error
+            ? html`<${ErrorBlock} error=${error} onRetry=${() => loadMessages()} />`
+            : msgs == null
+              ? html`<${StateBlock} kind="loading" />`
+              : rows.length
+                ? html`<div class="timeline" data-testid="session-timeline">
+                    ${nextBefore ? html`<div><button class="btn btn-sm" onClick=${() => loadMessages(nextBefore)}>${t.sessions.older}</button></div>` : null}
+                    ${rows.map((e, i) => html`<${EventRow} key=${e.id} event=${e} who=${e.who} last=${i === rows.length - 1} />`)}
+                  </div>`
+                : html`<div class="muted">${t.sessions.noMessages}</div>`}
       </div>
     </section>
   </div>`

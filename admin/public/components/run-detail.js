@@ -15,10 +15,13 @@ import { botHref } from '../core/router.js'
 import { clockSeconds, kTokens } from '../core/util.js'
 import { spanText, tokensDetail } from '../core/runfmt.js'
 import { modelName, thoughtName, subscribeActivity } from '../core/activity.js'
+import { getRunTrace } from '../core/trace.js'
+import { TraceView } from './trace-view.js'
 
 export function RunPage({ route }) {
   const { runId, id: memberParam } = route.params
   const [data, setData] = useState(null)
+  const [trace, setTrace] = useState(null)
   const [memberId, setMemberId] = useState(memberParam)
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -67,6 +70,36 @@ export function RunPage({ route }) {
       alive = false
     }
   }, [runId, memberParam])
+
+  // 轨迹与运行事实分开加载；旧运行没有轨迹时继续使用事件列表。
+  useEffect(() => {
+    if (!memberId) return
+    let alive = true
+    let timer = null
+    let requestId = 0
+    setTrace(null)
+    const refresh = () => {
+      const current = ++requestId
+      getRunTrace(memberId, runId)
+        .then((response) => {
+          if (alive && current === requestId) setTrace(response?.turn?.events?.length ? response : null)
+        })
+        .catch(() => {
+          if (alive && current === requestId) setTrace(null)
+        })
+    }
+    refresh()
+    const off = onEvent('trace.updated', (payload) => {
+      if ((payload?.memberId || payload?.id) !== memberId || payload?.runId !== runId) return
+      clearTimeout(timer)
+      timer = setTimeout(refresh, 700)
+    })
+    return () => {
+      alive = false
+      clearTimeout(timer)
+      off()
+    }
+  }, [memberId, runId])
 
   // 进行中的运行：run.updated 增量追加，run.ended 收尾
   useEffect(() => {
@@ -174,13 +207,15 @@ export function RunPage({ route }) {
     </div>
     <section class="card">
       <div class="section">
-        <h2>${t.run.timeline}</h2>
-        ${(data.events || []).length
-          ? html`<div class="timeline" data-testid="run-timeline">
-              ${(data.events || []).map((e, i) => html`<${EventRow} key=${i} event=${e} last=${i === data.events.length - 1} />`)}
-              <span ref=${eventsEnd}></span>
-            </div>`
-          : html`<div class="muted">${t.run.noEvents}</div>`}
+        ${trace ? null : html`<h2>${t.run.timeline}</h2>`}
+        ${trace
+          ? html`<div data-testid="run-trace"><${TraceView} turn=${trace.turn} truncated=${trace.truncated} /></div>`
+          : (data.events || []).length
+            ? html`<div class="timeline" data-testid="run-timeline">
+                ${(data.events || []).map((e, i) => html`<${EventRow} key=${i} event=${e} last=${i === data.events.length - 1} />`)}
+                <span ref=${eventsEnd}></span>
+              </div>`
+            : html`<div class="muted">${t.run.noEvents}</div>`}
       </div>
     </section>
   </div>`

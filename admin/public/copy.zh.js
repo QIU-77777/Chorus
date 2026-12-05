@@ -217,6 +217,8 @@ const zh = {
     tokenKeys: { input: '输入', output: '输出', cacheRead: '缓存读取' },
     decision: '决定：{value}',
     errorFallback: '执行过程中发生错误',
+    loadEarlier: '加载更早轨迹',
+    loadEarlierFailed: '加载更早轨迹失败',
   },
   chat: {
     title: '对话',
