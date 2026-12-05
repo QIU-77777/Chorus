@@ -89,7 +89,7 @@ test('就绪后启动守护进程并创建安全管理窗口', async () => {
   assert.equal(options.webPreferences.nodeIntegration, false)
   assert.equal(options.webPreferences.contextIsolation, true)
   assert.equal(options.webPreferences.sandbox, true)
-  assert.match(options.webPreferences.preload, /desktop\/preload\.js$/)
+  assert.match(options.webPreferences.preload, /desktop[\\/]preload\.js$/)
   assert.ok(f.calls.some(([name, url]) => name === 'load' && url.includes('token=token-1')))
   assert.equal(f.calls.some(([name]) => name === 'show'), false)
   f.windows[0].emit('ready-to-show')
