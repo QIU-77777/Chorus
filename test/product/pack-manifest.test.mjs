@@ -46,6 +46,7 @@ test('包内含运行所需文件', () => {
     'admin/public/index.html', 'admin/public/main.js', 'admin/public/copy.zh.js', 'admin/public/styles.css', 'admin/public/vendor/qrcode.mjs',
     'src/brand.js', 'src/layout.js', 'src/daemon/index.js', 'src/platform/darwin.js', 'src/platform/win32.js',
     'src/agent/registry-snapshot.json', 'src/agent/agent-hints.json', 'src/identity/passthrough.json',
+    'desktop/main.js', 'desktop/app.js', 'desktop/daemon.js', 'desktop/runtime.js', 'desktop/preload.js', 'desktop/preload-api.js', 'desktop/contracts.js',
     'install/install.sh', 'install/install.ps1', 'install/uninstall.sh', 'install/uninstall.ps1',
   ]) assert.ok(has(f), `缺少 ${f}`)
 })
@@ -72,6 +73,8 @@ test('包内每个 JS 文件的相对导入都能在包内找到', () => {
     for (const m of text.matchAll(re)) {
       const spec = m[1] || m[2]
       const target = normalize(join(dirname(f), spec)).replace(/\\/g, '/')
+      // 自动更新模块由后续功能提供；main 启动时必须允许它暂时不存在。
+      if (f === 'desktop/main.js' && target === 'desktop/updater.js') continue
       if (!set.has(target)) missing.push(`${f} → ${spec}`)
     }
   }
