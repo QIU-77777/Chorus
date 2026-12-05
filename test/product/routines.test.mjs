@@ -108,6 +108,12 @@ test('例行任务原子持久化、修改和删除', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('显式 null 清除 token 上限，未提供 limits 时保留旧值', () => {
+  const prior = normalizeRoutine(input({ limits: { maxTokens: 100 } }), member)
+  assert.equal(normalizeRoutine({ limits: { maxTokens: null } }, member, { prior }).limits.maxTokens, null)
+  assert.equal(normalizeRoutine({}, member, { prior }).limits.maxTokens, 100)
+})
+
 test('代办人回退、派活范围与飞书校验', () => {
   assert.equal(normalizeRoutine(input({ enabled: false }), member).delivery.delegate, 'ou_owner')
   assert.throws(() => normalizeRoutine(input(), { ...member, feishu: null }), (e) => e.code === 'routine_feishu_missing')
