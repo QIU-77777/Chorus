@@ -400,6 +400,8 @@ export function createFeishuHub(ctx, deps = {}) {
         sendCard: (chatId, card, o) => via((c) => c.sendCard(chatId, card, o)),
         patchCard: (cardId, card) => via((c) => c.patchCard(cardId, card)),
         sendText: (chatId, text, o) => via((c) => c.sendText(chatId, text, o)),
+        sendDirectText: (openId, text, o) => via((c) => c.sendDirectText(openId, text, o)),
+        sendDirectCard: (openId, card, o) => via((c) => c.sendDirectCard(openId, card, o)),
         taskIdentity: () => ({ ownerId: entries.get(id)?.appId || ctx.members.get(id)?.feishu?.appId, memberId: id }),
         setTaskStatus: (messageId, status) => via((c) => c.setTaskStatus(messageId, status)),
         clearTaskStatus: (messageId, reactionId) => via((c) => c.clearTaskStatus(messageId, reactionId)),
