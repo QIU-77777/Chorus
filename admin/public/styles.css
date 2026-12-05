@@ -456,6 +456,18 @@ dialog.dlg { overscroll-behavior: contain; }
 .dlg-head { display: flex; align-items: center; gap: var(--sp-sm); padding: var(--sp-lg) var(--sp-lg) var(--sp-lg) var(--sp-xl); border-bottom: 1px solid var(--hairline); }
 .dlg-head h2 { flex: 1; }
 .dlg-body { padding: var(--sp-xl); overflow: auto; }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+.routine-list { display: grid; gap: 10px; }
+.routine-row { display: flex; gap: 16px; align-items: center; padding: 14px; border: 1px solid var(--border); border-radius: 12px; }
+.routine-form fieldset { border: 1px solid var(--border); border-radius: 12px; margin: 0 0 16px; padding: 16px; }
+.routine-form legend { padding: 0 6px; }
+.routine-form label { display: grid; gap: 6px; margin-bottom: 12px; }
+.routine-form .row label { display: flex; margin: 0; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.routine-history { display: grid; gap: 8px; }
+.routine-run { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); color: inherit; text-decoration: none; }
+@media (max-width: 720px) { .routine-row { align-items: flex-start; flex-direction: column; } }
 .dlg-actions { display: flex; justify-content: flex-end; gap: var(--sp-sm); margin-top: var(--sp-xl); }
 .dlg-text { line-height: 1.65; }
 #toasts { position: fixed; left: 50%; top: var(--sp-lg); transform: translateX(-50%); z-index: 100; display: flex; flex-direction: column; align-items: center; gap: var(--sp-sm); pointer-events: none; }

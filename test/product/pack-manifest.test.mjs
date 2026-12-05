@@ -40,7 +40,7 @@ test('package.json 发布字段完整', () => {
   assert.equal(pkg.repository.url, 'https://github.com/QIU-77777/Chorus')
   assert.equal(pkg.bugs.url, 'https://github.com/QIU-77777/Chorus/issues')
   assert.notEqual(pkg.private, true, '需要能打成可安装、可发布的包')
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@agentclientprotocol/sdk', '@larksuiteoapi/node-sdk', 'electron-updater'], '运行时依赖保持最少')
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), ['@agentclientprotocol/sdk', '@larksuiteoapi/node-sdk', 'croner', 'electron-updater'], '运行时依赖保持最少')
 })
 
 test('包内含运行所需文件', () => {

@@ -279,6 +279,15 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 | GET | `/api/members/:id/logs` | T0 | session | 智体日志尾部 |
 | GET | `/api/members/:id/group-rules` | T0 | session | 这个智体在各群里的规则 |
 | PUT | `/api/members/:id/group-rules/:chatId` | T0 | session | 写某个群的规则；空串删除 |
+| GET | `/api/members/:id/routines` | T1 | session | 例行任务列表 |
+| POST | `/api/members/:id/routines` | T0 | session | 新建例行任务 |
+| GET | `/api/members/:id/routines/:routineId` | T0 | session | 例行任务详情 |
+| PATCH | `/api/members/:id/routines/:routineId` | T0 | session | 修改例行任务 |
+| DELETE | `/api/members/:id/routines/:routineId` | T0 | session | 删除例行任务与触发令牌 |
+| POST | `/api/members/:id/routines/:routineId/run` | T1 | session | 立即运行一次 |
+| POST | `/api/members/:id/routines/:routineId/token` | T2 | session | 生成或轮换触发令牌 |
+| GET | `/api/members/:id/routines/:routineId/runs` | T1 | session | 例行任务运行历史 |
+| POST | `/api/routines/trigger` | T1 | token | 本机令牌触发 |
 | GET | `/api/members/:id/profile` | T0 | session | 当前档案与更新时间 |
 | PUT | `/api/members/:id/profile` | T0 | session | 保存当前档案 |
 | GET | `/api/environments` | T0 | session | 环境列表（含引用它的智体 id） |
@@ -614,6 +623,8 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 - `GET /api/members/:id/bot-candidates` → `{bots:[{appId, name, source, memberId?}]}`，`source` 为 `member`（本机智体，带 `memberId`）或 `external`（从群消息里认到的外部智体）。按 `appId` 去重，本机来源优先。智体未运行时只剩本机来源。
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与智体私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入智体」的链接，`qr` 恒为 null。智体不必在运行。
 
+`auth: token` 只用于 `POST /api/routines/trigger`。请求头为 `Authorization: Bearer <例行任务触发令牌>`，由处理函数校验；该令牌不能访问其它接口或静态页面。`public` 与 `state` 的现有语义保持不变，未知认证方式返回 500。
+
 ### 5.10 各模块错误码登记
 
 各任务在这里追加自己新增的错误码（含 HTTP 状态与含义）。T0 预置：
@@ -646,6 +657,17 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 | `feishu_not_connected` | 409 | T3 | 当前 Bot 没有配置飞书连接，不能执行飞书群组操作 |
 | `env_key_exists` | 409 | T2 | 变量名已存在（成员专属与共享变量共用这个码） |
 | `mcp_env_missing` | — | T1 | 档案里 MCP 的 `{{env.KEY}}` 找不到变量：启动失败码，`key` 指出缺失的变量 |
+| `routine_not_found` | 404 | T0 / T1 | 例行任务不存在 |
+| `routine_invalid` | 400 | T0 | 例行任务字段不合法，`field` 指出字段 |
+| `routine_too_frequent` | 400 | T0 | cron 相邻触发点小于 5 分钟 |
+| `routine_delegate_missing` | 400 | T0 | 代办人与创建者都为空 |
+| `routine_feishu_missing` | 409 | T0 | Bot 未配置飞书连接 |
+| `routine_delegate_forbidden` | 400 | T0 | 代办人不在派活范围内 |
+| `routine_chat_unavailable` | 409 | T0 / T1 | Bot 不在目标群 |
+| `routine_limit` | 409 | T0 | Bot 例行任务数量达到上限 |
+| `routine_rate_limited` | 429 | T1 | 触发频率超限 |
+| `routine_trigger_unauthorized` | 401 | T1 | 本机触发令牌无效 |
+| `routine_disabled` / `routine_busy` | 409 | T1 | 例行任务未启用 / 上一次仍在运行 |
 
 ## 6. 内部模块接口
 

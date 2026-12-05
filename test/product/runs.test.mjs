@@ -78,7 +78,7 @@ test('运行表：开一次运行、写进度、写终态，摘要是固定的�
     // 摘要只给列表、详情与 SSE 用的字段，不带日期文件这类内部字段
     assert.deepEqual(Object.keys(h.store.summary(runId)).sort(), [
       'channel', 'chatId', 'chatName', 'delivery', 'endedAt', 'memberId', 'model', 'outcome', 'outcomeDetail',
-      'profileHash', 'profileUpdatedAt', 'runId', 'sessionKey', 'startedAt', 'steps', 'thoughtLevel', 'threadRootId',
+      'profileHash', 'profileUpdatedAt', 'routineId', 'routineName', 'runId', 'sessionKey', 'skippedReason', 'startedAt', 'steps', 'thoughtLevel', 'threadRootId',
       'tokens', 'trigger',
     ])
     assert.equal(h.store.summary(runId).memberId, 'alice')

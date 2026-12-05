@@ -251,6 +251,29 @@ Bot 之间不互相接手，Bot 之间只能靠真实 @ 协作。要收到没 @ 
 
 ---
 
+## 例行任务
+
+打开 Bot 详情，进入「例行任务」标签页。这里可以创建由时间或本机脚本触发的自动运行，也可以点「立即运行」检查指令。
+
+- **定时**：支持每 N 分钟、每 N 小时、每天、每周工作日和高级五段 cron。时区默认取守护进程所在机器，最小间隔为 5 分钟。
+- **错过时间点**：默认跳过；选择「错过时补跑一次」后，只补跑最近一个时间点。
+- **指令模板**：支持 `{{date}}`、`{{time}}`、`{{routine}}`、`{{lastRun}}` 和 `{{input}}`。最终答复为 `[PASS]` 时不发送消息。
+- **去向**：群主聊天流、群里新开话题、与代办人的私聊。启用前必须配置飞书和有效的代办人。
+- **护栏**：同一任务串行，Bot 级并发排队，频率超限跳过，连续失败三次暂停，可设置单次运行 token 上限。
+
+本机触发使用每个任务独立的令牌。在编辑页的「手动触发」中生成或轮换令牌，明文只显示一次：
+
+```sh
+curl -X POST http://127.0.0.1:18733/api/routines/trigger \
+  -H "Authorization: Bearer <触发令牌>" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"本次只查昨天的提交"}'
+```
+
+端口以 `chorus status` 显示的实际端口为准。触发接口只监听 `127.0.0.1`，不接受 Cookie 认证；同一任务一分钟内重复触发返回 429。完整契约见 [docs/product/routines.md](docs/product/routines.md)。
+
+---
+
 ## 命令行
 
 | 命令 | 作用 |
@@ -356,6 +379,7 @@ install/            安装与卸载脚本
 | [docs/product/contract.md](docs/product/contract.md) | 接口与目录布局的权威契约 |
 | [docs/product/admin.md](docs/product/admin.md) | 管理页面的结构与测试 |
 | [docs/product/bot-admin.md](docs/product/bot-admin.md) | Bot 产品形态、环境、档案、运行记录与接手规则的设计方案 |
+| [docs/product/routines.md](docs/product/routines.md) | 例行任务、本机触发、授权、去向与护栏的需求和验收标准 |
 | [docs/design-notes.md](docs/design-notes.md) | 设计笔记：飞书卡片 2.0 的坑、状态与并发、群聊话题模型 |
 | [docs/topic-context-spec.md](docs/topic-context-spec.md) | 话题近况的需求与决策 |
 | [docs/context-marking-proposal.md](docs/context-marking-proposal.md) | 发给模型的内容结构方案 |
@@ -373,4 +397,4 @@ install/            安装与卸载脚本
 4. 守护进程必须存活。电脑休眠、断网或关机期间 Bot 不会响应；开机自启让登录系统后自动恢复。
 5. 同一条话题里所有人共用一个会话，隔离粒度是话题。
 6. 多条话题可以并行，但同一工作目录没有自动 worktree 隔离；同时修改同一份文件时仍可能互相覆盖。
-7. 尚无定时任务、webhook 触发或跨话题的 Bot 长期记忆。
+7. 不支持公网 webhook 触发或跨话题的 Bot 长期记忆。

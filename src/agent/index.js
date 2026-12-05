@@ -22,6 +22,7 @@ import { profileHashOf } from '../daemon/profiles.js'
 import { ChannelTransport } from '../channels/index.js'
 import { TraceStore } from './trace.js'
 import { envValue } from '../brand.js'
+import { RoutineManager } from '../routines.js'
 
 /** 「还没有选择本地智能体」的占位 registryId：启动时 409 agent_unmapped，提示先在成员详情里选 */
 export { UNMAPPED_AGENT }
@@ -41,8 +42,14 @@ export function createAgentModule(ctx, inject = {}) {
   const traces = new TraceStore({ membersDir: ctx.layout.membersDir, emit: (type, data) => ctx.events.emit(type, data) })
   let traceSweep = null
 
+  const routines = new RoutineManager({
+    layout: ctx.layout, secrets: ctx.platform.secrets,
+    getMember: (id) => ctx.members.get(id), members: () => ctx.members.list(),
+    liveOf: (id) => lives.get(id), runsOf: (id) => service.runsOf(id), logger: ctx.logger,
+  })
   const service = {
     traces,
+    routines,
     registry,
     catalog,
     liveOf: (id) => lives.get(id) || null,
@@ -68,6 +75,7 @@ export function createAgentModule(ctx, inject = {}) {
      * 环境变量 CHORUS_AGENT_AUTOSCAN=0 关闭启动时的自动扫描。
      */
     async start() {
+      routines.start()
       if (!traceSweep) traceSweep = setInterval(() => traces.sweep(), 60 * 60_000)
       traceSweep.unref?.()
       if (envValue('AGENT_AUTOSCAN') === '0') return
@@ -79,6 +87,7 @@ export function createAgentModule(ctx, inject = {}) {
     },
 
     async stop() {
+      routines.stop()
       if (traceSweep) clearInterval(traceSweep)
       traceSweep = null
       traces.close()

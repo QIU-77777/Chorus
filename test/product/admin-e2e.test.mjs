@@ -364,8 +364,8 @@ test('模拟层：跳过飞书与 GitHub 创建 Bot，本地对话可用', skip,
   assert.equal(await page.locator('nav.tabs a[data-tab="chat"]').count(), 0)
   assert.equal(await page.locator('nav.tabs a[data-tab="activity"]').count(), 0)
   assert.equal(await page.locator('nav.tabs a[data-tab="logs"]').count(), 0)
-  // 工作台排在最后
-  assert.equal(await page.locator('nav.tabs a').last().getAttribute('data-tab'), 'workspace')
+  // 例行任务排在最后
+  assert.equal(await page.locator('nav.tabs a').last().getAttribute('data-tab'), 'routines')
   await page.locator('nav.tabs a[data-tab="workspace"]').click()
   await page.getByTestId('workspace-panel').waitFor()
   await page.getByTestId('chat-input').waitFor()

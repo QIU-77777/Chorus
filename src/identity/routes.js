@@ -21,6 +21,12 @@ export function buildRoutes({ identity, envVars, appFlows, githubService, tokenC
     }
   }
   return {
+    'POST /api/members/:id/routines/:routineId/token': async (req, ctx) => {
+      const m = member(req, ctx)
+      const routines = ctx.modules.agent.service.routines
+      routines.get(m.id, req.params.routineId)
+      return routines.rotateToken(m.id, req.params.routineId)
+    },
     'POST /api/members/:id/env': async (req) => reply(201, await envVars.add(req.params.id, req.body)),
     'PUT /api/members/:id/env/:key': (req) => envVars.update(req.params.id, req.params.key, req.body),
     'DELETE /api/members/:id/env/:key': (req) => envVars.remove(req.params.id, req.params.key),

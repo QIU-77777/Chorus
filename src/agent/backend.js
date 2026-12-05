@@ -102,6 +102,7 @@ export class AcpBackend {
     this.busy = new Set()
     /** 权限请求 id → 选项列表 */
     this.permOptions = new Map()
+    this.routineApprovals = new Map()
     /** 桥接会话 id → 建立 ACP 会话之前索引里记着的 acpId（用于判断恢复是否成功） */
     this.priorAcp = new Map()
     this.onEvent = (ev) => this.#handle(ev)
@@ -138,8 +139,8 @@ export class AcpBackend {
     }
   }
 
-  async createSession({ title, directory, model } = {}) {
-    return this.sessions.create({ title, directory: directory || this.defaultDirectory, model: model ?? this.getModel(), registryId: this.registryId })
+  async createSession({ title, directory, model, kind, routineId } = {}) {
+    return this.sessions.create({ title, directory: directory || this.defaultDirectory, model: model ?? this.getModel(), registryId: this.registryId, kind, routineId })
   }
 
   async getSession(id) {
@@ -286,7 +287,8 @@ export class AcpBackend {
         // 确认：发卡片等人点。
         const kinds = this.getPermissions?.()?.kinds || {}
         const kind = TOOL_KINDS.includes(d.kind) ? d.kind : 'other'
-        const decision = kinds[kind] || 'allow'
+        const routineApproval = this.routineApprovals?.get(sid)
+        const decision = routineApproval === 'allow-all' ? 'allow' : routineApproval === 'ask-all' ? 'ask' : kinds[kind] || 'allow'
         const once = (d.options || []).find((o) => o.kind === 'allow_once')
         if (decision === 'allow' && once) {
           this.log.info?.(`权限请求按档案策略自动放行（${kind}）：${d.title || d.id}`)

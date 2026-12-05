@@ -106,6 +106,8 @@ export function createDaemonServer(ctx, { publicDir } = {}) {
       if (route.auth === 'session') {
         const sid = parseCookies(req.headers.cookie)[BRAND.cookieName]
         if (!ctx.auth.verifySession(sid)) throw new ApiError(401, 'unauthorized', '未登录：请用 ' + BRAND.command + ' open 打开页面')
+      } else if (!['public', 'state', 'token'].includes(route.auth)) {
+        throw new ApiError(500, 'invalid_route_auth', '路由认证方式无效')
       }
 
       const body = method === 'GET' || method === 'HEAD' ? undefined : await readBody(req)

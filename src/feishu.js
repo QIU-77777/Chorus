@@ -638,10 +638,10 @@ export class FeishuTransport {
    * 发送消息。replyTo 有值就进话题（reply_in_thread），否则发到会话主聊天流。
    * 群里的所有输出都应该带 replyTo，否则卡片会散落在主群、和话题对不上。
    */
-  async _send(chatId, msgType, content, replyTo, { uuid, requireMessageId = false, attemptedAt } = {}) {
+  async _send(chatId, msgType, content, replyTo, { uuid, requireMessageId = false, attemptedAt, receiveIdType = 'chat_id' } = {}) {
     const send = () => replyTo
       ? this.client.im.v1.message.reply({ path: { message_id: replyTo }, data: { msg_type: msgType, content, reply_in_thread: true, ...(uuid ? { uuid } : {}) } })
-      : this.client.im.v1.message.create({ params: { receive_id_type: 'chat_id' }, data: { receive_id: chatId, msg_type: msgType, content, ...(uuid ? { uuid } : {}) } })
+      : this.client.im.v1.message.create({ params: { receive_id_type: receiveIdType }, data: { receive_id: chatId, msg_type: msgType, content, ...(uuid ? { uuid } : {}) } })
     const res = await this._taskRequest(send, replyTo ? 'reply' : 'create', {
       retry: Boolean(uuid), attemptedAt,
       validate: (r) => !requireMessageId || (typeof r?.data?.message_id === 'string' && Boolean(r.data.message_id.trim())),
@@ -826,6 +826,14 @@ export class FeishuTransport {
 
   async sendText(chatId, text, { replyTo = null, ...options } = {}) {
     return this._send(chatId, 'text', JSON.stringify({ text }), replyTo, options)
+  }
+
+  async sendDirectText(openId, text, options = {}) {
+    return this._send(openId, 'text', JSON.stringify({ text }), null, { ...options, receiveIdType: 'open_id' })
+  }
+
+  async sendDirectCard(openId, card, options = {}) {
+    return this._send(openId, 'interactive', JSON.stringify(card), null, { ...options, receiveIdType: 'open_id' })
   }
 
   _setWs(state, error = null) {

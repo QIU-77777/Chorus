@@ -10,6 +10,7 @@
 | 真实飞书长连接与群里端到端 | 未验证 | 需用户手动（见「用户手动验收」） |
 | 真实 Windows | 未验证：只有平台层命令构造与脚本语法测试。CI 的 Windows 矩阵暂时移出必过集合：假 ACP 智能体那批用例在 Windows 上 32 项失败（目录分类、probe、prompt、权限、取消、忙时排队、成员连接飞书超时），失败后进程不退、任务挂到 30 分钟被取消，与界面无关 | 单独立项 |
 | 真实 GitHub App 创建 | 未验证：只有 Manifest 流程的 mock 测试 | 需用户手动 |
+| 例行任务 | 自动验证通过：cron 与时区、错过时间点、触发令牌、运行护栏、三种去向、批准策略、管理页 | 真实飞书、睡眠唤醒与两小时批准超时待手动验证 |
 
 ## 一、14 条决策
 
@@ -29,7 +30,7 @@
 | 10 | 前端零构建，原生 ES 模块与 Web Components；仅中文且文案集中；信息架构；空、加载、错误态；实时更新 | `admin-e2e.test.mjs`（Playwright：令牌登录、欢迎页、成员墙与实时状态、向导、详情各区块、设置、深色模式）；`admin-copy.test.mjs`（代码引用的文案键都已定义）；`status-map.test.mjs`；截图在 `screenshots/` | 通过 | 仅在 Chromium 系浏览器上跑过；Safari、Firefox 未验证 |
 | 11 | 群与协作：加入群聊、成员间互相可见、白名单人员选择器（默认仅创建者） | `feishu-hub.test.mjs`（群列表、群成员标出机器人、不在群 404、邀请指引、闸门、同伴通讯录、`visibleToMembers`）；`e2e-integration.test.mjs`「链路」（默认仅创建者；非名单的人点按钮被拒）；管理页「成员详情各区块」（人员选择器、互相可见开关） | 通过（离线） | 真实群里多个成员互相 @ 协作 |
 | 13 | npm 全局包 `chorus`；两份安装脚本；检查并安装 Node ≥ 20；装完启动、注册自启、打开浏览器 | `install-scripts.test.mjs`、`install-cli.test.mjs`、`pack-manifest.test.mjs`；`npm run smoke:install`（`npm pack` → 临时目录全局安装 → `chorus start`、健康检查、`stop`；再用 `install.sh` 安装、重复执行、`uninstall.sh --dry-run`）；`npm pack` 清单含全部运行时 JSON（`prompts.json`、`src/agent/agent-hints.json`、`src/agent/registry-snapshot.json`、`src/identity/passthrough.json`），不含 `docs/` 与测试 | 通过 | `install.ps1` 的真实执行；从 GitHub release 包安装（冒烟用本地 tgz） |
-| 14 | 运行时依赖尽量少：@larksuiteoapi/node-sdk、@agentclientprotocol/sdk | `package.json` 的 `dependencies` 只有这两项；`playwright-core` 在 `devDependencies` | 通过 | — |
+| 14 | 运行时依赖尽量少：@larksuiteoapi/node-sdk、@agentclientprotocol/sdk | `package.json` 另含桌面更新依赖 `electron-updater`；例行任务 cron 解析使用无传递依赖的 `croner` 11；`playwright-core` 在 `devDependencies` | 通过 | — |
 
 ## 二、Q12 四条验收标准
 
@@ -67,7 +68,15 @@
 | `npm run smoke:install` | 打包、全局安装、启停、`install.sh` |
 | `npm run test:e2e` | 联调端到端 |
 
-`npm run test:product` 连续 3 次：229 个用例，227 通过，0 失败，2 个跳过；`npm run test:bridge` 与 `npm run smoke:install` 全绿。跳过的用例：macOS 以外平台的专有用例、本机没有 `pwsh` 时的 PowerShell 脚本解析。
+本轮 `npm run test:product` 与 `npm run test:desktop` 均全部通过，`git diff --check` 通过。用例数量以命令最终输出为准。
+
+例行任务自动验证覆盖：
+
+- `routines.test.mjs`：cron 公开 API 对照、春季缺失小时与秋季重复小时、最小间隔、时区、错过时间点、全局单一定时器、单成员触发失败隔离。
+- `routines-run.test.mjs`：立即运行、串行、并发排队、出队频率限制、失败暂停与恢复、token 上限、批准超时、会话创建失败、Bot 并行上限失败。
+- `routines-trigger.test.mjs`：令牌生成与轮换、错误令牌 401、重复触发 429、未启用任务、daemon CRUD 与现有认证回归。
+- `routines-delivery.test.mjs`：三种去向、私聊 open_id、交付选项、明确拒绝回落、结果不明不回落、`[PASS]` 静默与表情隔离。
+- `routines-ui.test.mjs`：列表、编辑、令牌一次性显示、运行历史与详情入口。
 
 ## 四、未验证项汇总
 
@@ -76,6 +85,7 @@
 3. 真实 GitHub App：Manifest 创建、安装、以 `xxx[bot]` 提交、令牌续期。
 4. 真实智能体的完整对话：claude-acp、codex-acp 等需要账号登录的适配器。
 5. 从 GitHub release 包安装（需要已发布的 release）。
+6. 例行任务真实环境：测试群每 5 分钟运行、代办人私聊批准卡片、两小时批准超时、睡眠 30 分钟后的跳过或补跑、本机 curl 触发与私聊回落。
 
 ## 五、用户手动验收
 
@@ -130,6 +140,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps
 1. 新建第二个成员，GitHub 身份选「一键创建独立 GitHub App」，在浏览器里点一次确认，选择要安装的仓库。预期：页面检测到安装并列出可访问仓库。
 2. 让成员在该仓库里提交一个测试分支。预期：提交署名为 `xxx[bot]`。
 3. 同时让两个成员各自运行 `git config user.name`、`gh auth status`、`echo $HOME`，预期互不相同，且 `HOME` 指向各自的 `~/.chorus/members/<id>/home`。
+
+### D. 例行任务（待真实环境验证）
+
+1. 在测试群创建每 5 分钟的例行任务，选择「群里新开话题」，观察至少两次运行、运行记录和会话列表。
+2. 创建需要批准的任务，确认卡片进入代办人私聊；点「允许一次」后运行继续。另建任务等待两小时不点，确认超时失败并计入连续失败。
+3. 让电脑睡眠 30 分钟后唤醒，分别验证默认跳过与「错过时补跑一次」。
+4. 在编辑页生成本机触发令牌，用 curl 触发并确认 `{{input}}` 进入指令；使用错误令牌确认返回 401。
+5. 验证私聊发送明确拒绝时回落到配置群，网络超时时不回落。
+
+以上步骤尚未在真实飞书与本机睡眠场景执行，不能视为已通过真机验收。
 
 ## 六、已知残留风险
 

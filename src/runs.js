@@ -60,6 +60,9 @@ export function summaryOf(rec, memberId = null) {
     chatName: rec.chatName ?? null,
     threadRootId: rec.threadRootId ?? null,
     trigger: rec.trigger || { type: 'unknown', name: '' },
+    routineId: rec.routineId ?? null,
+    routineName: rec.routineName ?? null,
+    skippedReason: rec.skippedReason ?? null,
     profileHash: rec.profileHash ?? null,
     profileUpdatedAt: rec.profileUpdatedAt ?? null,
     model: rec.model ?? null,
@@ -230,6 +233,9 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
         // 只给本地用：按 sessionId 找运行详情的事件，不写进 RunSummary
         sessionId: run.sessionId ?? null,
         trigger: run.trigger || { type: 'unknown', name: '' },
+        routineId: run.routineId ?? null,
+        routineName: run.routineName ?? null,
+        skippedReason: run.skippedReason ?? null,
         profileHash: run.profileHash ?? null,
         profileUpdatedAt: run.profileUpdatedAt ?? null,
         model: run.model ?? null,
@@ -301,6 +307,9 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
         threadRootId: record.threadRootId ?? null,
         sessionId: record.sessionId ?? null,
         trigger: record.trigger || { type: 'unknown', name: '' },
+        routineId: record.routineId ?? null,
+        routineName: record.routineName ?? null,
+        skippedReason: record.skippedReason ?? null,
         profileHash: record.profileHash ?? null,
         profileUpdatedAt: record.profileUpdatedAt ?? null,
         model: record.model ?? null,
@@ -330,11 +339,12 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
      * 运行列表，最新在前。cursor 是不透明字符串（当前实现为偏移量），
      * 与 GET /api/members/:id/sessions 的做法一致。
      */
-    list({ cursor = null, limit = 30, outcome = null } = {}) {
+    list({ cursor = null, limit = 30, outcome = null, routineId = null } = {}) {
       ensure()
       // 同一毫秒开始的运行按写入先后排，分页不会因为排序不稳定而重复或漏掉
       let all = [...runs.values()].map((r, order) => ({ r, order }))
       if (outcome) all = all.filter(({ r }) => (r.outcome || 'interrupted') === outcome)
+      if (routineId) all = all.filter(({ r }) => r.routineId === routineId)
       all.sort((a, b) => String(b.r.startedAt).localeCompare(String(a.r.startedAt)) || b.order - a.order)
       all = all.map(({ r }) => r)
       const n = Math.min(Math.max(1, Number(limit) || 30), 200)

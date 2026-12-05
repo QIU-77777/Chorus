@@ -44,6 +44,16 @@ export const ROUTES = Object.freeze(
     ['GET', '/api/members/:id/logs', 'T0'],
     ['GET', '/api/members/:id/group-rules', 'T0'],
     ['PUT', '/api/members/:id/group-rules/:chatId', 'T0'],
+    // —— 例行任务 ——
+    ['GET', '/api/members/:id/routines', 'T1'],
+    ['POST', '/api/members/:id/routines', 'T0'],
+    ['GET', '/api/members/:id/routines/:routineId', 'T0'],
+    ['PATCH', '/api/members/:id/routines/:routineId', 'T0'],
+    ['DELETE', '/api/members/:id/routines/:routineId', 'T0'],
+    ['POST', '/api/members/:id/routines/:routineId/run', 'T1'],
+    ['POST', '/api/members/:id/routines/:routineId/token', 'T2'],
+    ['GET', '/api/members/:id/routines/:routineId/runs', 'T1'],
+    ['POST', '/api/routines/trigger', 'T1', 'token'],
     // —— 档案 ——
     ['GET', '/api/members/:id/profile', 'T0'],
     ['PUT', '/api/members/:id/profile', 'T0'],

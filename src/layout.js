@@ -56,6 +56,7 @@ export function createLayout(home) {
     memberHome: (id) => join(memberDir(id), 'home'),
     memberSessionsDir: (id) => join(memberDir(id), 'sessions'),
     memberStateJson: (id) => join(memberDir(id), 'state.json'),
+    memberRoutinesJson: (id) => join(memberDir(id), 'routines.json'),
     /** 这个智体在各个群里的规则（见 src/group-rules.js） */
     memberGroupRules: (id) => join(memberDir(id), 'group-rules.json'),
     memberSecretsDir: (id) => join(memberDir(id), 'secrets'),

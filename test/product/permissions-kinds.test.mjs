@@ -39,6 +39,21 @@ test('三态生效：allow 自动允许一次，ask 发卡片，deny 走 ACP 的
   } finally { b.close() }
 })
 
+test('例行任务全部放行与全部先问只作用于当前会话', () => {
+  const b = backendWith({ execute: 'deny' })
+  try {
+    b.backend.routineApprovals.set('s', 'allow-all')
+    b.request('a1', 'execute', ALL)
+    assert.deepEqual(b.answers, [['a1', 'once']])
+    b.backend.routineApprovals.set('s', 'ask-all')
+    b.request('a2', 'read', ALL)
+    assert.deepEqual(b.asked, ['a2'])
+    b.backend.routineApprovals.delete('s')
+    b.request('a3', 'read', ALL)
+    assert.deepEqual(b.answers.at(-1), ['a3', 'once'])
+  } finally { b.close() }
+})
+
 test('deny：没有 reject_once 时用 reject_always；连拒绝选项都没有就按取消回答', () => {
   const b = backendWith({ execute: 'deny' })
   try {

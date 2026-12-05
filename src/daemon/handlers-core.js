@@ -206,7 +206,7 @@ function uncertainItem(m, record, state, now, sending) {
   if (!record || record.acknowledgedAt || sending) return null
   const stuck = (record.pieces || [])
     .map((p, index) => ({ p, index }))
-    .filter(({ p }) => p.unknown === true && !p.messageId)
+    .filter(({ p }) => (p.unknown === true || (record.routineId && p.blocked)) && !p.messageId)
   if (!stuck.length) return null
   const segments = stuck.map(({ index }) => index + 1)
   return {
@@ -217,8 +217,8 @@ function uncertainItem(m, record, state, now, sending) {
     chatId: record.chatId || null,
     chatName: state?.chats?.[record.key]?.chatName || null,
     at: new Date(record.endedAt || stuck[0].p.attemptedAt || now).toISOString(),
-    title: `答复第 ${segments.join('、')} 段的发送结果不明`,
-    detail: stuck[0].p.text ? clip(stuck[0].p.text, 200) : null,
+    title: record.routineId && stuck[0].p.blocked ? '例行任务答复没能送达' : `答复第 ${segments.join('、')} 段的发送结果不明`,
+    detail: stuck[0].p.error || (stuck[0].p.text ? clip(stuck[0].p.text, 200) : null),
     taskId: record.taskId,
   }
 }
@@ -261,6 +261,13 @@ export function inboxSnapshot(ctx) {
     const runs = runStoreOf(ctx, m.id)
     for (const run of runs ? runs.list({ limit: 200, outcome: 'chain_stopped' }).runs : []) {
       if (!run.acknowledgedAt) groups.chain.push(chainItem(m, run))
+    }
+    const skippedRoutine = new Map()
+    for (const run of runs ? runs.list({ limit: 200, outcome: 'skipped' }).runs : []) {
+      if (run.routineId && !skippedRoutine.has(run.routineId)) skippedRoutine.set(run.routineId, run)
+    }
+    for (const run of skippedRoutine.values()) {
+      groups.attention.push({ id: `routine:${m.id}:${run.routineId}`, type: 'attention', memberId: m.id, memberName: m.name, chatId: null, chatName: null, at: run.endedAt || run.startedAt, title: `例行任务「${run.routineName || run.routineId}」已跳过`, detail: run.skippedReason, fix: 'routines' })
     }
   }
   const newest = (a, b) => String(b.at || '').localeCompare(String(a.at || ''))
@@ -318,6 +325,23 @@ function needsRestart(before, after) {
 
 /** @type {Record<string, import('./context.js').RouteHandler>} */
 export const coreHandlers = {
+  'POST /api/members/:id/routines': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return agentService(ctx).routines.save(id, req.body)
+  },
+  'GET /api/members/:id/routines/:routineId': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return agentService(ctx).routines.get(id, req.params.routineId)
+  },
+  'PATCH /api/members/:id/routines/:routineId': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    const routine = await agentService(ctx).routines.save(id, req.body, req.params.routineId)
+    return { ...routine, restartRequired: false, nextRunAt: routine.nextRunAt }
+  },
+  'DELETE /api/members/:id/routines/:routineId': async (req, ctx) => {
+    const id = ctx.members.require(req.params.id).id
+    return agentService(ctx).routines.remove(id, req.params.routineId)
+  },
   'GET /healthz': (_req, ctx) => ({ ok: true, name: BRAND.npmName, version: ctx.version }),
 
   'GET /auth/exchange': (req, ctx) => {

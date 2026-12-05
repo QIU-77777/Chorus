@@ -10,6 +10,7 @@ export function outcomeText(run) {
   const o = run?.outcome
   if (!o) return t.run.outcome.running
   if (o === 'failed') return run.outcomeDetail ? `${t.run.outcome.failed} · ${run.outcomeDetail}` : t.run.outcome.failed
+  if (o === 'skipped') return run.skippedReason ? `${t.run.outcome.skipped} · ${run.skippedReason}` : t.run.outcome.skipped
   return t.run.outcome[o] || o
 }
 
@@ -20,7 +21,7 @@ export function outcomeKind(run) {
   if (o === 'delivered') return 'ok'
   if (o === 'pass') return 'pass'
   if (o === 'uncertain') return 'warn'
-  if (o === 'chain_stopped' || o === 'cancelled' || o === 'interrupted') return 'mute'
+  if (o === 'chain_stopped' || o === 'cancelled' || o === 'interrupted' || o === 'skipped') return 'mute'
   return 'error'
 }
 
