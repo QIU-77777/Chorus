@@ -1,6 +1,6 @@
 # 桌面应用发布
 
-桌面发布由 `.github/workflows/desktop-release.yml` 执行。推送 `v*` 标签后，工作流在 macOS 和 Windows 上分别运行桌面单元测试、构建、签名和产物验证。macOS 产物还会通过 Apple 公证并装订票据。两个平台成功后，工作流上传 GitHub Release 和自动更新元数据。
+桌面发布由 `.github/workflows/desktop-release.yml` 执行。推送 `v*` 标签后，工作流在 macOS 和 Windows 上分别运行桌面单元测试、构建和产物验证。配置完整签名 Secrets 时，macOS 会签名并通过 Apple 公证，Windows 会进行 Authenticode 签名。缺少签名 Secrets 时，工作流自动构建未签名桌面包，用于小范围分发，并将 Release 标记为 Prerelease。两个平台成功后，工作流上传 GitHub Release 和自动更新元数据。
 
 `.github/workflows/desktop-ci.yml` 在每个拉取请求上检查桌面构建入口。根目录 `package.json` 同时提供 `test:desktop` 与 `desktop:build` 时，工作流在 macOS 与 Windows 上运行桌面单元测试及无签名构建检查。任一脚本不存在时，工作流跳过桌面测试和构建并正常结束。拉取请求工作流不读取签名证书。
 
@@ -24,7 +24,7 @@
 
 ## GitHub Secrets
 
-在仓库的 **Settings → Secrets and variables → Actions** 中配置以下 Secrets。Secret 值使用 Base64 编码，不要添加换行。
+在仓库的 **Settings → Secrets and variables → Actions** 中配置以下 Secrets。Secret 值使用 Base64 编码，不要添加换行。未配置完整签名 Secrets 时，发布工作流会使用未签名模式，不会阻塞构建。
 
 | Secret | 内容 |
 | --- | --- |
@@ -80,14 +80,15 @@ GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流�
    ```
 
 5. 在 GitHub Actions 中观察 `Desktop Release` 工作流。macOS 和 Windows 作业必须全部成功。
-6. 检查 GitHub Release 是否包含以下文件：
+6. 如果 Release 被标记为 Prerelease，说明本次包含未签名桌面包。macOS 用户可能需要右键“打开”，Windows 用户可能看到 SmartScreen 警告；优先分发 ZIP 供手动解压运行。
+7. 检查 GitHub Release 是否包含以下文件：
    - 全部 macOS 架构的 DMG、ZIP 和 `.blockmap`。
    - Windows EXE、ZIP 和 `.blockmap`。
    - `latest-mac.yml` 与 `latest.yml`，两份元数据都声明 ZIP 产物。
    - `desktop-SHA256SUMS`。
-7. 从 Release 下载 macOS ZIP，确认可以挂载或安装，并检查签名和公证状态。
-8. 从 Release 下载 Windows EXE 和 ZIP，确认 EXE 可以安装并检查数字签名选项卡，确认 ZIP 中的应用程序可以运行。
-9. 验证更新检查能够读取当前版本的 `latest-mac.yml` 与 `latest.yml`。
+8. 从 Release 下载 macOS ZIP，确认可以挂载或安装，并检查签名和公证状态。
+9. 从 Release 下载 Windows EXE 和 ZIP，确认 EXE 可以安装并检查数字签名选项卡，确认 ZIP 中的应用程序可以运行。
+10. 验证更新检查能够读取当前版本的 `latest-mac.yml` 与 `latest.yml`。
 
 已有 Release 会继续保留原有资产。新建 Release 先保存为草稿，全部桌面上传完成后公开发布。同一标签上的 npm 发布工作流可以并行运行，两者保留各自资产。
 

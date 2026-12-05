@@ -22,7 +22,9 @@ test('macOS 使用 electron-builder 内置公证', () => {
   assert.match(release, /echo "APPLE_API_ISSUER_ID=\$APPLE_API_ISSUER_ID"/)
   assert.match(release, /\} >> "\$GITHUB_ENV"/)
   assert.match(release, /run: npm run desktop:build -- --mac dmg zip --publish never/)
-  assert.doesNotMatch(release, /--config\.mac\.notarize=false/)
+  const signedBuild = release.split('- name: 构建并签名 macOS 应用')[1]?.split('\n      - name:')[0]
+  assert.ok(signedBuild, '缺少 macOS 签名构建步骤')
+  assert.doesNotMatch(signedBuild, /--config\.mac\.notarize=false/)
   assert.doesNotMatch(release, /notarytool submit|stapler staple/)
   assert.match(doc, /`notarize: true`/)
 })
@@ -44,6 +46,24 @@ test('Windows 发布 NSIS 与 ZIP', () => {
   assert.match(release, /run: npm run desktop:build -- --win nsis zip --publish never/)
   assert.match(release, /dist\/desktop\/\*\.exe[\s\S]*dist\/desktop\/\*\.zip[\s\S]*dist\/desktop\/latest\.yml/)
   assert.match(release, /latest-mac\.yml latest\.yml/)
+})
+
+test('缺少签名 Secrets 时自动构建未签名桌面包', () => {
+  assert.match(release, /id: signing/)
+  assert.match(release, /signed=true/)
+  assert.match(release, /signed=false/)
+  assert.match(release, /--config\.mac\.identity=null/)
+  assert.match(release, /--config\.mac\.notarize=false/)
+  assert.match(release, /steps\.signing\.outputs\.signed == 'true'/)
+  assert.match(release, /steps\.signing\.outputs\.signed != 'true'/)
+  assert.match(release, /needs\.macos\.outputs\.signed/)
+  assert.match(release, /needs\.windows\.outputs\.signed/)
+})
+
+test('未签名 Release 标记为 Prerelease 并注明限制', () => {
+  assert.match(release, /--prerelease/)
+  assert.match(release, /unsigned desktop artifacts/i)
+  assert.match(release, /Gatekeeper|SmartScreen/)
 })
 
 test('桌面 CI 在脚本缺失时跳过测试和构建', () => {
