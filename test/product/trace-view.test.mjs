@@ -20,6 +20,7 @@ const mockTurns = [
       { id: 't1', type: 'thought', startAt: '2026-12-05T10:00:01.100Z', endAt: '2026-12-05T10:00:03.100Z', title: '定位回调', content: '先读取日志，再检查验签代码。', metadata: {} },
       { id: 'p1', type: 'plan', startAt: '2026-12-05T10:00:02.000Z', endAt: '2026-12-05T10:00:02.500Z', title: '检查步骤', content: '1. 读取日志\n2. 检查验签' },
       { id: 'tool1', type: 'tool_call', startAt: '2026-12-05T10:00:02.000Z', endAt: '2026-12-05T10:00:05.000Z', title: '读取日志', tool: { name: 'read_file', kind: 'read', status: 'completed', input: { path: '/var/log/pay.log' }, output: 'signature mismatch' }, metadata: { source: 'acp' } },
+      { id: 'permission1', type: 'permission', startAt: '2026-12-05T10:00:05.000Z', endAt: '2026-12-05T10:00:05.000Z', title: '读取日志权限', content: '允许读取支付日志', metadata: { decision: 'allow' } },
       { id: 'm1', type: 'message', startAt: '2026-12-05T10:00:05.000Z', endAt: '2026-12-05T10:00:06.000Z', title: '答复', summary: '重复摘要不应显示', content: '回调签名校验失败，需要检查时间戳。' },
       { id: 'usage1', type: 'usage', startAt: '2026-12-05T10:00:06.000Z', endAt: '2026-12-05T10:00:06.000Z', tokens: { input: 100, output: 20 } },
     ],
@@ -88,40 +89,33 @@ test.beforeEach(async () => {
   })
 })
 
-test('三泳道保持紧凑，重叠事件位于不同子行', async () => {
-  const timeline = page.getByTestId('trace-timeline')
-  const box = await timeline.boundingBox()
-  assert.ok(box.height <= 64, `时间线高度应为约 50px：${box.height}`)
-  assert.equal(await page.locator('.trace-lane').count(), 3)
-  assert.equal(await page.locator('[data-lane="input"] .trace-bar').count(), 3)
-  assert.equal(await page.locator('[data-lane="model"] .trace-bar').count(), 4)
-  assert.equal(await page.locator('.trace-kind-usage').count(), 0, 'usage 不进入时间线投影')
-  assert.equal(await page.locator('[data-lane="tool"] .trace-bar').count(), 1)
-  assert.equal(await page.locator('.trace-user-message').count(), 0, '用户消息只作为轮次标题展示')
-  const width = async (id) => page.locator(`[data-event-id$="-${id}"]`).evaluate((el) => parseFloat(el.style.width))
-  const thoughtWidth = await width('t1')
-  const toolWidth = await width('tool1')
-  assert.ok(Math.abs(toolWidth / thoughtWidth - 3 / 2) < 0.01)
-  const tops = await page.locator('[data-lane="model"] .trace-bar').evaluateAll((els) => els.map((el) => el.style.top))
-  assert.equal(new Set(tops).size, 2)
+test('默认不渲染拥挤的三泳道时间线', async () => {
+  assert.equal(await page.getByTestId('trace-timeline').count(), 0)
+  assert.equal(await page.locator('.trace-lane, .trace-bar, .trace-chart').count(), 0)
+  assert.equal(await page.locator('[data-trace-event$="-usage1"]').count(), 0, 'usage 不生成独立事件行')
 })
 
-test('轮次标题显示任务首句与状态事实，下方简约文本展示完整用户消息', async () => {
+test('轮次标题带用户发言胶囊并完整展示 query，不重复正文', async () => {
   const turn = page.locator('[data-run-id="r_1"]')
   const heading = turn.getByRole('heading', { level: 3 })
+  assert.match(await heading.innerText(), /USER/)
   assert.match(await heading.innerText(), /检查支付回调/)
-  assert.doesNotMatch(await heading.innerText(), /核对最近一笔订单/)
+  assert.match(await heading.innerText(), /核对最近一笔订单/)
   assert.match(await turn.locator('.trace-turn-head').innerText(), /已完成/)
   assert.match(await turn.locator('.trace-turn-head').innerText(), /6 秒/)
   assert.match(await turn.locator('.trace-turn-head').innerText(), /120 token/)
-  const userText = turn.locator('.trace-user-text')
-  assert.equal(await userText.innerText(), '检查支付回调。\n核对最近一笔订单。')
-  const style = await userText.evaluate((el) => {
-    const computed = getComputedStyle(el)
-    return { border: computed.borderTopWidth, radius: computed.borderTopLeftRadius, background: computed.backgroundColor }
-  })
-  assert.deepEqual(style, { border: '0px', radius: '0px', background: 'rgba(0, 0, 0, 0)' })
+  assert.equal(await turn.locator('.trace-user-text').count(), 0)
   assert.equal(await page.locator('[data-trace-event$="-u1"]').count(), 0)
+})
+
+test('零基轮次索引显示为第一轮', async () => {
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    turns[0].index = 0
+    window.__renderTrace({ turns })
+  })
+  assert.match(await page.locator('[data-run-id="r_1"] .trace-turn-head').innerText(), /第 1 轮/)
+  assert.doesNotMatch(await page.locator('[data-run-id="r_1"] .trace-turn-head').innerText(), /第 0 轮/)
 })
 
 test('事件为无卡片线性列表，正文保持文本', async () => {
@@ -131,11 +125,35 @@ test('事件为无卡片线性列表，正文保持文本', async () => {
     const computed = getComputedStyle(el)
     return { border: computed.borderTopWidth, radius: computed.borderTopLeftRadius, shadow: computed.boxShadow, background: computed.backgroundColor }
   })
-  assert.deepEqual(style, { border: '0px', radius: '0px', shadow: 'none', background: 'rgba(0, 0, 0, 0)' })
+  assert.deepEqual(style, { border: '0px', radius: '6px', shadow: 'none', background: 'rgba(0, 0, 0, 0)' })
   const message = page.locator('[data-trace-event$="-m1"]')
   assert.match(await message.innerText(), /回调签名校验失败，需要检查时间戳/)
   assert.doesNotMatch(await message.innerText(), /重复摘要不应显示/)
   assert.equal(await page.locator('[data-trace-event$="-usage1"]').count(), 0)
+})
+
+test('事件归入四种 DSH 语义胶囊，不使用无意义符号', async () => {
+  const expected = [
+    ['c1', 'SYSTEM'], ['t1', 'ASSISTANT'], ['p1', 'ASSISTANT'],
+    ['tool1', 'TOOL'], ['permission1', 'TOOL'], ['m1', 'ASSISTANT'], ['e2', 'ASSISTANT'],
+  ]
+  for (const [id, label] of expected) {
+    const row = page.locator(`[data-trace-event$="-${id}"]`)
+    assert.equal(await row.locator('.trace-event-label').innerText(), label)
+    assert.equal(await row.locator('.trace-event-icon').count(), 0)
+  }
+  assert.match(await page.locator('[data-trace-event$="-e2"]').innerText(), /执行错误/)
+})
+
+test('搜索框默认使用轻量底边，不显示浏览器粗描边', async () => {
+  const style = await page.getByTestId('trace-search').evaluate((el) => {
+    const computed = getComputedStyle(el)
+    return { borderTop: computed.borderTopWidth, borderBottom: computed.borderBottomWidth, borderColor: computed.borderBottomColor, appearance: computed.appearance }
+  })
+  assert.equal(style.borderTop, '0px')
+  assert.equal(style.borderBottom, '1px')
+  assert.notEqual(style.borderColor, 'rgb(0, 0, 0)')
+  assert.equal(style.appearance, 'none')
 })
 
 test('上下文、思考和工具默认一行，点击打开完整详情检查器', async () => {
@@ -158,6 +176,7 @@ test('上下文、思考和工具默认一行，点击打开完整详情检查�
   await page.getByRole('button', { name: '关闭详情' }).click()
   await inspector.waitFor({ state: 'hidden' })
   await thought.click()
+  await inspector.waitFor({ state: 'visible' })
   assert.match(await inspector.innerText(), /先读取日志，再检查验签代码/)
   assert.doesNotMatch(await inspector.innerText(), /元数据/, '空 metadata 不渲染元数据区块')
   await page.keyboard.press('Escape')
@@ -207,22 +226,16 @@ test('实时轨迹刷新后检查器使用最新事件，事件消失时关闭�
   await inspector.waitFor({ state: 'hidden' })
 })
 
-test('搜索过滤详情，时间线保留整体轮廓；点击隐藏事件会清除搜索并定位', async () => {
-  const before = await page.locator('.trace-bar').count()
+test('搜索只过滤事件流，并可清除查询', async () => {
   await page.getByTestId('trace-search').fill('signature mismatch')
-  assert.equal(await page.locator('.trace-bar').count(), before)
   assert.equal(await page.getByTestId('trace-turn').count(), 1)
   assert.equal(await page.locator('[data-trace-event$="-tool1"]').count(), 1)
   assert.equal(await page.locator('[data-trace-event$="-m1"]').count(), 0)
-  await page.locator('[data-event-id$="-m1"]').click()
-  const inspector = page.getByTestId('trace-inspector')
-  await inspector.waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: '清除搜索' }).click()
   assert.equal(await page.getByTestId('trace-search').inputValue(), '')
-  assert.match(await inspector.innerText(), /回调签名校验失败/)
-  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('[data-trace-event$="-m1"]').count(), 1)
   await page.getByTestId('trace-search').fill('不存在的轨迹内容')
   await page.getByText('没有匹配的轨迹内容').waitFor()
-  assert.equal(await page.locator('.trace-bar').count(), before)
 })
 
 test('窄屏详情使用模态底部覆盖层，页面没有横向溢出', async () => {
@@ -234,12 +247,9 @@ test('窄屏详情使用模态底部覆盖层，页面没有横向溢出', async
   const dimensions = await page.evaluate(() => ({
     pageWidth: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
-    scroller: document.querySelector('.trace-chart-scroll').scrollWidth,
-    client: document.querySelector('.trace-chart-scroll').clientWidth,
     panel: document.querySelector('[data-testid="trace-inspector"]').getBoundingClientRect().toJSON(),
   }))
   assert.ok(dimensions.pageWidth <= dimensions.viewport + 1, JSON.stringify(dimensions))
-  assert.ok(dimensions.scroller > dimensions.client, JSON.stringify(dimensions))
   assert.ok(dimensions.panel.width <= dimensions.viewport + 1)
 })
 

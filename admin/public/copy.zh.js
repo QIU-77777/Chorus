@@ -207,6 +207,9 @@ const zh = {
       running: '进行中', completed: '已完成', done: '已完成', success: '已完成', succeeded: '已完成',
       failed: '失败', cancelled: '已中止', canceled: '已中止', interrupted: '已中断', unknown: '状态未知',
     },
+    eventLabels: {
+      system: 'SYSTEM', user: 'USER', assistant: 'ASSISTANT', tool: 'TOOL',
+    },
     turn: '第 {n} 轮',
     tokens: '{n} token',
     milliseconds: '毫秒',
