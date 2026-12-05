@@ -333,14 +333,15 @@ jobs:
           test -n "$(find . -maxdepth 1 -type f -name '*.dmg' -print -quit)"
           test -n "$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)"
           test -n "$(find . -maxdepth 1 -type f -name '*.exe' -print -quit)"
-          # latest-mac.yml 与 latest.yml 都必须声明 ZIP 更新产物。
+          # macOS 使用 ZIP 更新；Windows 可以声明 EXE 或 ZIP 更新产物。
           ruby -ryaml -e '
-            ARGV.each do |path|
-              data = YAML.load_file(path)
-              entries = [data["path"], *data.fetch("files").map { |file| file["url"] }]
-              abort("#{path} 未声明 ZIP 更新产物") unless entries.compact.any? { |name| name.end_with?(".zip") }
-            end
-          ' latest-mac.yml latest.yml
+            mac = YAML.load_file("latest-mac.yml")
+            mac_entries = [mac["path"], *mac.fetch("files").map { |file| file["url"] }]
+            abort("latest-mac.yml 未声明 ZIP 更新产物") unless mac_entries.compact.any? { |name| name.end_with?(".zip") }
+            win = YAML.load_file("latest.yml")
+            win_entries = [win["path"], *win.fetch("files").map { |file| file["url"] }]
+            abort("latest.yml 未声明 EXE 或 ZIP 更新产物") unless win_entries.compact.any? { |name| name.end_with?(".zip") || name.end_with?(".exe") }
+          '
           find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name desktop-SHA256SUMS -print0 \
             | sort -z \
             | xargs -0 sha256sum \

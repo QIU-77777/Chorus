@@ -45,7 +45,8 @@ test('macOS 构建后验证全部架构与归档内容', () => {
 test('Windows 发布 NSIS 与 ZIP', () => {
   assert.match(release, /run: npm run desktop:build -- --win nsis zip --publish never/)
   assert.match(release, /dist\/desktop\/\*\.exe[\s\S]*dist\/desktop\/\*\.zip[\s\S]*dist\/desktop\/latest\.yml/)
-  assert.match(release, /latest-mac\.yml latest\.yml/)
+  assert.match(release, /YAML\.load_file\("latest-mac\.yml"\)/)
+  assert.match(release, /YAML\.load_file\("latest\.yml"\)/)
 })
 
 test('缺少签名 Secrets 时自动构建未签名桌面包', () => {
@@ -64,6 +65,10 @@ test('未签名 Release 标记为 Prerelease 并注明限制', () => {
   assert.match(release, /--prerelease/)
   assert.match(release, /unsigned desktop artifacts/i)
   assert.match(release, /Gatekeeper|SmartScreen/)
+})
+
+test('Windows 更新元数据允许声明 EXE 或 ZIP', () => {
+  assert.match(release, /name\.end_with\?\("\.zip"\) \|\| name\.end_with\?\("\.exe"\)/)
 })
 
 test('桌面 CI 在脚本缺失时跳过测试和构建', () => {

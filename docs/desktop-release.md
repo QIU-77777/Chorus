@@ -14,7 +14,7 @@
 根目录 `electron-builder.yml` 必须满足：
 
 - macOS 目标包含 `dmg` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`。
-- Windows 目标包含 `nsis` 和 `zip`。自动更新需要 ZIP 及其 `.blockmap`，安装包使用 NSIS EXE。
+- Windows 目标包含 `nsis` 和 `zip`。安装包使用 NSIS EXE；自动更新元数据可以声明 EXE 或 ZIP，并为对应产物生成 `.blockmap`。
 - `publish` 配置为当前 GitHub 仓库的 GitHub Provider。
 - macOS 启用 `hardenedRuntime` 和 `notarize: true`，并配置签名权限文件。
 - macOS 与 Windows 产物使用包含版本号和架构的文件名。
@@ -84,7 +84,7 @@ GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流�
 7. 检查 GitHub Release 是否包含以下文件：
    - 全部 macOS 架构的 DMG、ZIP 和 `.blockmap`。
    - Windows EXE、ZIP 和 `.blockmap`。
-   - `latest-mac.yml` 与 `latest.yml`，两份元数据都声明 ZIP 产物。
+   - `latest-mac.yml` 与 `latest.yml`，macOS 元数据声明 ZIP，Windows 元数据声明 EXE 或 ZIP。
    - `desktop-SHA256SUMS`。
 8. 从 Release 下载 macOS ZIP，确认可以挂载或安装，并检查签名和公证状态。
 9. 从 Release 下载 Windows EXE 和 ZIP，确认 EXE 可以安装并检查数字签名选项卡，确认 ZIP 中的应用程序可以运行。
