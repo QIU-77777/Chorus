@@ -17,7 +17,7 @@ const ROW_HEIGHT = 6
 const ROW_GAP = 2
 const MIN_BAR_WIDTH = 6
 const TOOLTIP_ID = 'trace-event-tooltip'
-const NARROW = '(max-width: 760px)'
+const INSPECTOR_NARROW_WIDTH = 840
 
 const timeOf = (value) => {
   const ms = Date.parse(value)
@@ -219,10 +219,33 @@ export function TraceView({
 }) {
   const list = useMemo(() => (turns || (turn ? [turn] : [])).filter(Boolean), [turns, turn])
   const [innerQuery, setInnerQuery] = useState('')
-  const [selection, setSelection] = useState(null)
+  const [selectionIds, setSelectionIds] = useState(null)
+  const [narrow, setNarrow] = useState(false)
+  const viewRef = useRef(null)
   const pendingLocate = useRef(null)
   const query = controlledQuery ?? innerQuery
   const normalizedQuery = query.trim().toLocaleLowerCase()
+
+  const selection = useMemo(() => {
+    if (!selectionIds) return null
+    const selectedTurn = list.find((item) => (item.runId ?? null) === (selectionIds.runId ?? null))
+    const selectedEvent = selectedTurn?.events?.find((event) => (event.id || 'event') === selectionIds.eventId)
+    return selectedEvent ? { turn: selectedTurn, event: selectedEvent } : null
+  }, [list, selectionIds])
+
+  useLayoutEffect(() => {
+    const element = viewRef.current
+    if (!element) return
+    const update = () => setNarrow(element.getBoundingClientRect().width <= INSPECTOR_NARROW_WIDTH)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [list.length])
+
+  useEffect(() => {
+    if (selectionIds && !selection) setSelectionIds(null)
+  }, [selectionIds, selection])
 
   const setQuery = (value) => {
     if (controlledQuery === undefined) setInnerQuery(value)
@@ -253,14 +276,14 @@ export function TraceView({
     let found = null
     for (const item of list) {
       const event = (item.events || []).find((candidate) => eventDomId(item, candidate) === id)
-      if (event) { found = { turn: item, event }; break }
+      if (event) { found = { runId: item.runId ?? null, eventId: event.id || 'event' }; break }
     }
     if (!found) return
     if (!visibleIds.has(id)) {
       pendingLocate.current = id
       setQuery('')
     }
-    setSelection(found)
+    setSelectionIds(found)
   }
 
   if (loading && !list.length) return html`<${StateBlock} kind="loading" />`
@@ -270,7 +293,7 @@ export function TraceView({
   const eventCount = list.reduce((count, item) => count + (item.events || []).filter((event) => event.type !== 'usage').length, 0)
   const matchingEvents = filtered.reduce((count, item) => count + item.events.length, 0)
 
-  return html`<section class=${`trace-view ${selection ? 'has-inspector' : ''} ${className}`.trim()} data-testid="trace-view">
+  return html`<section ref=${viewRef} class=${`trace-view ${selection ? 'has-inspector' : ''} ${narrow ? 'is-narrow' : ''} ${className}`.trim()} data-testid="trace-view">
     ${truncated ? html`<div class="trace-notice" role="status">${t.trace.truncated}</div>` : null}
     <${TraceTimeline} turns=${list} onLocate=${selectEvent} />
     <div class="trace-details-head">
@@ -299,7 +322,7 @@ export function TraceView({
           </div>`
         : html`<${StateBlock} kind="empty" title=${t.trace.noResults} />`}
     </div>
-    <${TraceInspector} selection=${selection} onClose=${() => setSelection(null)} />
+    <${TraceInspector} selection=${selection} narrow=${narrow} onClose=${() => setSelectionIds(null)} />
   </section>`
 }
 
@@ -454,34 +477,27 @@ function eventIcon(event) {
   return event.type
 }
 
-function TraceInspector({ selection, onClose }) {
+function TraceInspector({ selection, narrow, onClose }) {
   const dialogRef = useRef(null)
   const triggerRef = useRef(null)
+  const suppressClose = useRef(false)
 
   useEffect(() => {
     const dialog = dialogRef.current
     if (!dialog) return
     if (selection) {
       if (!dialog.open) triggerRef.current = document.activeElement
-      if (window.matchMedia?.(NARROW).matches) {
-        if (!dialog.open) dialog.showModal()
-      } else if (!dialog.open) dialog.show()
+      if (!dialog.open) {
+        if (narrow) dialog.showModal()
+        else dialog.show()
+      } else if (dialog.matches(':modal') !== narrow) {
+        suppressClose.current = true
+        dialog.close()
+        if (narrow) dialog.showModal()
+        else dialog.show()
+      }
     } else if (dialog.open) dialog.close()
-  }, [selection])
-
-  useEffect(() => {
-    const dialog = dialogRef.current
-    if (!dialog) return
-    const media = window.matchMedia?.(NARROW)
-    const onChange = () => {
-      if (!dialog.open) return
-      dialog.close()
-      if (media.matches) dialog.showModal()
-      else dialog.show()
-    }
-    media?.addEventListener?.('change', onChange)
-    return () => media?.removeEventListener?.('change', onChange)
-  }, [])
+  }, [selection, narrow])
 
   const close = () => {
     const dialog = dialogRef.current
@@ -512,7 +528,13 @@ function TraceInspector({ selection, onClose }) {
     aria-labelledby="trace-inspector-title"
     onCancel=${(event) => { event.preventDefault(); close() }}
     onKeyDown=${(event) => { if (event.key === 'Escape') { event.preventDefault(); close() } }}
-    onClose=${onClose}
+    onClose=${() => {
+      if (suppressClose.current) {
+        suppressClose.current = false
+        return
+      }
+      onClose()
+    }}
   >
     ${selection ? html`<header class="trace-inspector-head">
       <div>

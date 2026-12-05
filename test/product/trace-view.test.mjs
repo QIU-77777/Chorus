@@ -40,6 +40,7 @@ function fixtureHtml() {
     import { html } from '/ui/html.js'
     import { TraceView } from '/components/trace-view.js'
     const turns = ${JSON.stringify(mockTurns)}
+    window.__traceTurns = turns
     window.__renderTrace = (props = {}) => render(h(TraceView, { turns, ...props }), document.getElementById('root'))
     window.__renderTrace()
   </script></body></html>`
@@ -182,6 +183,30 @@ test('详情切换事件后关闭，焦点返回首次打开的触发行', async
   assert.equal(await contextRow.evaluate((el) => document.activeElement === el), true)
 })
 
+test('实时轨迹刷新后检查器使用最新事件，事件消失时关闭详情', async () => {
+  const thought = page.locator('[data-trace-event$="-t1"]')
+  const inspector = page.getByTestId('trace-inspector')
+  await thought.click()
+  await inspector.waitFor({ state: 'visible' })
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    const event = turns[0].events.find((item) => item.id === 't1')
+    event.title = '更新后的思考'
+    event.content = '实时刷新后的完整思考内容。'
+    event.endAt = '2026-12-05T10:00:04.100Z'
+    window.__renderTrace({ turns })
+  })
+  await inspector.getByRole('heading', { name: '更新后的思考' }).waitFor()
+  assert.match(await inspector.innerText(), /实时刷新后的完整思考内容/)
+  assert.match(await inspector.innerText(), /3 秒/)
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    turns[0].events = turns[0].events.filter((item) => item.id !== 't1')
+    window.__renderTrace({ turns })
+  })
+  await inspector.waitFor({ state: 'hidden' })
+})
+
 test('搜索过滤详情，时间线保留整体轮廓；点击隐藏事件会清除搜索并定位', async () => {
   const before = await page.locator('.trace-bar').count()
   await page.getByTestId('trace-search').fill('signature mismatch')
@@ -216,6 +241,29 @@ test('窄屏详情使用模态底部覆盖层，页面没有横向溢出', async
   assert.ok(dimensions.pageWidth <= dimensions.viewport + 1, JSON.stringify(dimensions))
   assert.ok(dimensions.scroller > dimensions.client, JSON.stringify(dimensions))
   assert.ok(dimensions.panel.width <= dimensions.viewport + 1)
+})
+
+test('轨迹容器较窄时使用底部模态，不预留 400px，并随容器宽度切换', async () => {
+  const sidebarStyle = await page.addStyleTag({ content: '#root{max-width:none;inline-size:calc(100% - 264px);margin:0}' })
+  await page.locator('[data-trace-event$="-tool1"]').click()
+  const inspector = page.getByTestId('trace-inspector')
+  await inspector.waitFor({ state: 'visible' })
+  assert.equal(await inspector.evaluate((el) => el.matches(':modal')), false, '1200px 视口减去侧栏后容器仍较宽')
+  await page.setViewportSize({ width: 900, height: 844 })
+  await page.waitForFunction(() => document.querySelector('[data-testid="trace-inspector"]').matches(':modal'))
+  const dimensions = await page.evaluate(() => ({
+    container: document.querySelector('[data-testid="trace-view"]').getBoundingClientRect().width,
+    padding: getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd,
+    panel: document.querySelector('[data-testid="trace-inspector"]').getBoundingClientRect().toJSON(),
+    viewport: window.innerWidth,
+  }))
+  assert.ok(dimensions.container < 640, JSON.stringify(dimensions))
+  assert.equal(dimensions.padding, '0px')
+  assert.ok(dimensions.panel.width <= dimensions.viewport + 1)
+  await page.setViewportSize({ width: 861, height: 844 })
+  await page.waitForFunction(() => document.querySelector('[data-testid="trace-inspector"]').matches(':modal'))
+  assert.equal(await page.locator('.trace-workspace').evaluate((el) => getComputedStyle(el).paddingInlineEnd), '0px')
+  await sidebarStyle.evaluate((el) => el.remove())
 })
 
 test('旧运行可以传入降级内容，API 封装使用契约地址与游标', async () => {
