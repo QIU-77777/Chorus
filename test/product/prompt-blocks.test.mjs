@@ -337,7 +337,7 @@ function deliveryHarness(t) {
 test('[PASS]：不产生文本片段，Get 换成 DONE，任务正常结束', async (t) => {
   const h = deliveryHarness(t)
   const task = await h.delivery.accept({ messageId: 'om_q' }, { chatId: 'oc_1', replyTo: 'om_root', key: 'root:om_root' })
-  h.delivery.finish(task, { status: 'done', finalText: '  [PASS]\n' })
+  await h.delivery.finish(task, { status: 'done', finalText: '  [PASS]\n' })
   assert.deepEqual(task.pieces, [], '没有任何文本片段')
   await h.delivery.deliver(task)
   assert.equal(h.log.filter((x) => x[0] === 'text').length, 0, '不发任何文本')
@@ -349,12 +349,12 @@ test('[PASS]：不产生文本片段，Get 换成 DONE，任务正常结束', as
 test('[PASS] 只影响文本交付：失败与中止照常发说明', async (t) => {
   const h = deliveryHarness(t)
   const failed = await h.delivery.accept({ messageId: 'om_f' }, { chatId: 'oc_1', replyTo: null, key: 'oc_1' })
-  h.delivery.finish(failed, { status: 'failed', error: { message: 'x' }, finalText: '[PASS]' })
+  await h.delivery.finish(failed, { status: 'failed', error: { message: 'x' }, finalText: '[PASS]' })
   await h.delivery.deliver(failed)
   assert.equal(h.log.filter((x) => x[0] === 'text').length, 1, '失败仍然发说明')
 
   const aborted = await h.delivery.accept({ messageId: 'om_a' }, { chatId: 'oc_1', replyTo: null, key: 'oc_1' })
-  h.delivery.finish(aborted, { status: 'aborted', finalText: '[PASS]' })
+  await h.delivery.finish(aborted, { status: 'aborted', finalText: '[PASS]' })
   await h.delivery.deliver(aborted)
   assert.equal(h.log.filter((x) => x[0] === 'text').length, 2, '中止仍然发说明')
 })
@@ -362,7 +362,7 @@ test('[PASS] 只影响文本交付：失败与中止照常发说明', async (t) 
 test('[PASS] 旁边的正常答复照常交付', async (t) => {
   const h = deliveryHarness(t)
   const task = await h.delivery.accept({ messageId: 'om_ok' }, { chatId: 'oc_1', replyTo: null, key: 'oc_1' })
-  h.delivery.finish(task, { status: 'done', finalText: '[PASS] 之后还有一句' })
+  await h.delivery.finish(task, { status: 'done', finalText: '[PASS] 之后还有一句' })
   await h.delivery.deliver(task)
   assert.equal(h.log.filter((x) => x[0] === 'text').length, 1)
 })

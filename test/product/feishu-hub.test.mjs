@@ -155,13 +155,14 @@ test('闸门：只放行 allowFrom 里的人；创建者兜底；热生效；群
   } finally { await e.close() }
 })
 
-test('闸门：智体之间默认同群互通，可以整体关掉，也可以按 app_id 挡住个别智体', async () => {
+test('闸门：群内 Bot mention 默认允许，忽略总开关、黑名单与 app_id 解析结果；私聊仍拒绝', async () => {
   const e = await env({
     mockOver: {
       messageSenders: {
         om_b1: { id: 'cli_b2', id_type: 'app_id', sender_type: 'app' },
         om_b2: { id: 'cli_b2', id_type: 'app_id', sender_type: 'app' },
         om_x1: { id: 'cli_stranger', id_type: 'app_id', sender_type: 'app' },
+        om_x2: { id: 'cli_stranger', id_type: 'app_id', sender_type: 'app' },
         om_u1: { id: 'ou_someone', id_type: 'open_id', sender_type: 'app' },
       },
     },
@@ -170,63 +171,41 @@ test('闸门：智体之间默认同群互通，可以整体关掉，也可以�
     await e.hub.connect(e.alice, e.handlers)
     const botMsg = (id, from) => groupMsg({ id, from, senderType: 'bot', text: '帮我看下', mentions: [{ openId: ME, name: 'Alice Bot' }] })
     const flush = () => settle(e)
-    const setBots = (bots) => e.ctx.members.update('alice', { feishu: { bots } })
 
-    // 默认互通：本机智体与别的机器上的智体都能唤醒它
     await e.ws.emitMessage(botMsg('om_b1', 'ou_bob_in_a'))
     await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
     await flush()
     assert.equal(e.got.messages.length, 2)
     assert.equal(e.got.messages[0].isBot, true)
 
-    // 总开关关掉：一句都不响应
-    setBots({ enabled: false, blockedAppIds: [] })
+    e.ctx.members.update('alice', { feishu: { bots: { enabled: false, blockedAppIds: ['cli_b2', 'cli_stranger'] } } })
     await e.ws.emitMessage(botMsg('om_b2', 'ou_bob_in_a'))
-    await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
-    await flush()
-    assert.equal(e.got.messages.length, 2)
-
-    // 打开并按 app_id 挡住陌生智体：本机智体照常，被挡的不响应
-    setBots({ enabled: true, blockedAppIds: ['cli_stranger'] })
-    await e.ws.emitMessage(botMsg('om_b2', 'ou_bob_in_a'))
-    await e.ws.emitMessage(botMsg('om_x1', 'ou_stranger_bot'))
-    await flush()
-    assert.equal(e.got.messages.length, 3)
-
-    // 认过一次就进身份缓存：同一个智体的下一条消息不再查接口
-    setBots({ enabled: true, blockedAppIds: [] })
-    const before = e.mock.calls('GET', '/open-apis/im/v1/messages/om_x2').length
     await e.ws.emitMessage(botMsg('om_x2', 'ou_stranger_bot'))
     await flush()
     assert.equal(e.got.messages.length, 4)
-    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/messages/om_x2').length, before)
 
-    // 接口查得到消息却拿不到 cli_ 开头的 app_id：识别不出来，宁可拦下
     await e.ws.emitMessage(botMsg('om_u1', 'ou_unresolvable'))
     await flush()
-    assert.equal(e.got.messages.length, 4)
+    assert.equal(e.got.messages.length, 5)
 
-    // 私聊里的智体不响应
     await e.ws.emitMessage({
       sender: { sender_id: { open_id: 'ou_bob_in_a' }, sender_type: 'bot' },
       message: { message_id: 'om_bp', chat_id: 'oc_p2', chat_type: 'p2p', message_type: 'text', content: JSON.stringify({ text: '私聊' }), mentions: [], create_time: String(Date.now()) },
     })
     await flush()
-    assert.equal(e.got.messages.length, 4)
+    assert.equal(e.got.messages.length, 5)
 
-    // 自己发的消息（回溯）不收
     await e.ws.emitMessage(groupMsg({ id: 'om_self', from: ME, senderType: 'bot', text: '回流', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await flush()
-    assert.equal(e.got.messages.length, 4)
+    assert.equal(e.got.messages.length, 5)
 
-    // 同伴通讯录与身份缓存都落了盘
     const peers = e.hub.inspect('alice').peers
     assert.equal(peers.get('ou_bob_in_a').memberId, 'bob')
     assert.equal(e.hub.inspect('alice').botIds.appIdOf('ou_stranger_bot'), 'cli_stranger')
   } finally { await e.close() }
 })
 
-test('同伴通讯录：从 @ 的名字认出其他智体，写进提示词的可 @ 名单；关掉互通后名单为空', async () => {
+test('同伴通讯录：从 @ 的名字认出其他智体；旧互通开关关闭后名单仍保留', async () => {
   const e = await env()
   try {
     e.ctx.members.update('bob', { feishu: { botName: 'Bob Bot' } })
@@ -238,12 +217,27 @@ test('同伴通讯录：从 @ 的名字认出其他智体，写进提示词的�
     const { readFileSync } = await import('node:fs')
     const file = JSON.parse(readFileSync(e.ctx.layout.memberDir('alice') + '/peers.json', 'utf8'))
     assert.equal(file.peers.ou_bob_in_a.memberId, 'bob')
-    assert.equal(e.got.messages[0].facts.peers, 'Bob Bot=ou_bob_in_a', '可 @ 名单给的是本应用视角的 open_id')
-    // 关掉自己的互通开关后，名单为空：提示词不再教它去 @ 一个闸门会拦掉的同伴
+    assert.equal(e.got.messages[0].facts.peers, 'Bob Bot', '可 @ 名单只给名字，由桥接解析')
+    // 旧互通开关不再控制唤醒或同伴名单
     e.ctx.members.update('alice', { feishu: { bots: { enabled: false, blockedAppIds: [] } } })
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
-    assert.equal(e.got.messages[1].facts.peers, '', '闸门关掉后不再教它去 @ 一个会被拦掉的同伴')
+    assert.equal(e.got.messages[1].facts.peers, 'Bob Bot', '旧互通开关关闭后仍展示可协作 Bot')
+  } finally { await e.close() }
+})
+
+test('同伴名单：冷启动列出所有互通本地 Bot，合成 key 不进入模型可见名字', async () => {
+  const e = await env()
+  try {
+    e.ctx.members.update('alice', { feishu: { bots: { enabled: true, blockedAppIds: [] } } })
+    e.ctx.members.update('bob', { feishu: { botName: 'BobBot' } })
+    e.ctx.members.create({ id: 'local-only', name: 'Local Only', feishu: null })
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({ id: 'om_cold', from: 'ou_u1', text: '你好', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.equal(e.hub.inspect('alice').peers.idOf('bob'), null)
+    assert.deepEqual(Object.keys(e.hub.inspect('alice').conn.cfg.names), ['member:bob'])
   } finally { await e.close() }
 })
 
@@ -387,6 +381,86 @@ test('GET /api/feishu/requirements：权限、事件、回调与可复制清单'
     // 批量导入部分是合法 JSON
     const jsonPart = r.json.copyText.split('\n\n')[0].split('\n').slice(1).join('\n')
     assert.deepEqual(JSON.parse(jsonPart).scopes.tenant, ALL_SCOPES)
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：按当前群解析本地 Bot，缓存群机器人列表并记录未知名字', async (t) => {
+  const e = await env({
+    mockOver: {
+      chatBots: {
+        oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }],
+        oc_2: [{ bot_id: 'ou_bob_other_a', bot_name: 'BobBot' }],
+      },
+    },
+  })
+  try {
+    e.ctx.members.update('bob', { feishu: { botName: 'BobBot' } })
+    const warnings = []
+    t.mock.method(e.ctx.logger, 'warn', (message) => warnings.push(message))
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@BobBot 检查'), '<at user_id="ou_bob_in_a"></at> 检查')
+    assert.equal(await transport.resolveMentions('oc_1', '@Missing 检查'), '@Missing 检查')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+    assert.equal(await transport.resolveMentions('oc_2', '@BobBot 检查'), '<at user_id="ou_bob_other_a"></at> 检查')
+    assert.equal(e.hub.inspect('alice').peers.get('ou_bob_in_a'), null)
+    assert.equal(e.hub.inspect('alice').peers.get('ou_bob_other_a'), null)
+    assert.ok(warnings.some((x) => x.includes('unknown_mention') && x.includes('oc_1') && x.includes('Missing')))
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：群机器人接口不可用时回退到当前群 PeerBook 映射', async () => {
+  const e = await env()
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_cached', 'bob', 'CachedBot', 'oc_1')
+    e.ctx.members.update('bob', { feishu: { botName: 'CachedBot' } })
+    e.mock.state.chatBots.oc_1 = null
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@CachedBot 检查'), '<at user_id="ou_cached"></at> 检查')
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：换绑飞书应用后不使用旧群名单缓存', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_old_view', bot_name: 'BobBot' }] } } })
+  try {
+    e.ctx.members.update('bob', { feishu: { botName: 'BobBot' } })
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@BobBot'), '<at user_id="ou_old_view"></at>')
+    e.mock.state.chatBots.oc_1 = [{ bot_id: 'ou_new_view', bot_name: 'BobBot' }]
+    e.mock.state.bots.cli_c3 = { open_id: 'ou_bot_c', app_name: 'Alice Rebound' }
+    await e.h.secrets.set('secret://alice/feishu.appSecret', e.mock.state.apps.cli_c3)
+    e.ctx.members.update('alice', { feishu: { appId: 'cli_c3' } })
+    await e.hub.connect(e.ctx.members.get('alice'), e.handlers)
+    assert.equal(await transport.resolveMentions('oc_1', '@BobBot'), '<at user_id="ou_new_view"></at>')
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：当前群名单中的外部 Bot 可直接解析', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_external', bot_name: 'ExternalBot' }] } } })
+  try {
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@ExternalBot 检查'), '<at user_id="ou_external"></at> 检查')
+    assert.equal(e.hub.inspect('alice').peers.get('ou_external'), null)
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：全局同名但当前群名单只有一个目标时直接解析', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_dup', bot_name: 'SameBot' }] } } })
+  try {
+    await e.h.secrets.set('secret://carol/feishu.appSecret', e.mock.state.apps.cli_c3)
+    e.ctx.members.create({ id: 'carol', name: 'Carol', agent: { registryId: 'claude-acp', cwd: e.h.mkdir('carol') }, feishu: { appId: 'cli_c3', appSecretRef: 'secret://carol/feishu.appSecret', botName: 'SameBot' } })
+    e.ctx.members.update('bob', { feishu: { botName: 'SameBot' } })
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@SameBot 检查'), '<at user_id="ou_dup"></at> 检查')
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：当前群名单出现同名 Bot 时按歧义保留原文', async (t) => {
+  const e = await env({
+    mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_dup_1', bot_name: 'SameBot' }, { bot_id: 'ou_dup_2', bot_name: 'SameBot' }] } },
+  })
+  try {
+    const warnings = []
+    t.mock.method(e.ctx.logger, 'warn', (message) => warnings.push(message))
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@SameBot 检查'), '@SameBot 检查')
+    assert.ok(warnings.some((x) => x.includes('ambiguous_mention') && x.includes('SameBot')))
   } finally { await e.close() }
 })
 

@@ -545,26 +545,23 @@ export class FeishuTransport {
   }
 
   /**
-   * 可 @ 的同伴：来源只有配置里的 feishu.names。open_id 按应用隔离——我眼里
-   * Lil_O 的 id 和 Lil_O 眼里自己的 id 不是同一个值，所以这里给的必须是
-   * 「本应用视角」的那一个，也正是 @ 唤醒时要传的值。按 id 排自己；自身
+   * 可 @ 的同伴：来源只有配置里的 feishu.names，只展示名字。
+   * open_id 由桥接按当前群解析，模型不需要查找或传递。按 id 排自己；自身
    * open_id 没拿到时（bot/v3/info 失败且没配 botOpenId）退一级按名字排，
    * 否则名单里会有自己，@ 自己会直接起循环。
    */
   peerList(self) {
     return Object.entries(this.cfg.names || {})
       .filter(([id, name]) => id && id !== self?.open_id && name !== self?.name)
-      .map(([id, name]) => `${name || '?'}=${id}`)
+      .map(([, name]) => name || '?')
       .join('，')
   }
 
   /**
    * 把一条消息的事实算成一组变量：谁、在哪、谁说的、什么时候、协作 id、近况。
    *
-   * 为什么把 id 全给出来：飞书里 agent 之间的每一次互动都要落到具体的
-   * chat / thread / message 上——@ 唤醒别人要 chat_id，拉话题历史要
-   * thread_id，回话题里发言要 root 消息 id，精确回复本条要 msg id。这些 id
-   * 事件里全都有，以前只往下传了一个 thread，于是每次协作都得先去
+   * chat / thread / message id 用于读取历史、定位话题与排查交付。
+   * 这些 id 事件里全都有，以前只往下传了一个 thread，于是每次协作都得先去
    * logs/bridge.log 里翻剩下的（真实事故：回复话题前满仓库找 root 消息 id）。
    *
    * 纯函数、不碰网络：测试直接喂事件字段（scripts/test-prompt-ids.mjs）。

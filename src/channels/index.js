@@ -59,6 +59,11 @@ export class ChannelTransport {
     return this.feishu?.nameOf?.(openId) || ''
   }
 
+  resolveMentions(chatId, text) {
+    if (this.#isAdmin(chatId) || !this.feishu?.resolveMentions) return Promise.resolve(text)
+    return this.feishu.resolveMentions(chatId, text)
+  }
+
   taskIdentity() {
     return { ownerId: this.feishu?.taskIdentity?.().ownerId || `admin:${this.memberId}`, memberId: this.memberId }
   }

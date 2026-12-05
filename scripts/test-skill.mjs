@@ -45,8 +45,8 @@ const skill = readFileSync(skillPath, 'utf8')
   const musts = [
     ['身份：怎么确认自己是哪个应用', /FEISHU_APP_ID/],
     ['发言：答复由桥接发送', /最终答复[\s\S]*桥接/],
-    ['派活：msg send 与真实 at', /msg send[\s\S]*<at user_id=/],
-    ['@：at 标签与 open_id', /<at user_id=/],
+    ['派活：最终答复使用纯文本 @名字', /最终答复[\s\S]*@同伴名/],
+    ['@：桥接转换纯文本 mention', /桥接[\s\S]*转换/],
     ['忙时：引导与排队的语义', /排队/],
     ['更早历史：230027 如实说明', /230027/],
   ]
@@ -76,8 +76,9 @@ const skill = readFileSync(skillPath, 'utf8')
 
   // 硬约束：不知道就会发错消息，必须无条件送达，不能只放在 skill 里
   const hard = [
-    ['派活用 msg send', /feishu-cli msg send/],
-    ['@ 用 at 标签加 open_id', /<at user_id="[^"]*"/],
+    ['派活用最终答复 @名字', /最终答复[\s\S]*@/],
+    ['不要用 CLI 给 Bot 派活', /不要[\s\S]*飞书 CLI[\s\S]*发送/],
+    ['不要查找 Bot open_id', /不要[\s\S]*open_id/],
     ['230027 时请人贴原文或开权限', /230027[\s\S]*贴原文/],
     ['指向 skill 名', /bridge-collaboration/],
   ]
@@ -88,8 +89,7 @@ const skill = readFileSync(skillPath, 'utf8')
   ok(rules.length < 1600, '提示词保持精简（细则在 skill 里）', `${rules.length} 字`)
 
   // 提示词里出现的每个 feishu-cli 子命令，skill 里都要有完整用法可查
-  const cmds = new Set([...rules.matchAll(/feishu-cli (msg \w+)/g)].map((m) => m[1]))
-  for (const c of cmds) ok(skill.includes(`feishu-cli ${c}`), `提示词用到的 feishu-cli ${c} 在 skill 里有用法`)
+  ok(!/feishu-cli msg (send|reply)/.test(rules), '提示词没有教模型用 CLI 给 Bot 派活或发言')
 
   // 提示词的 description 要能被「正忙」「派活」两个场景命中
   const fmDesc = (skill.match(/^---\n([\s\S]*?)\n---\n/) || [, ''])[1]
