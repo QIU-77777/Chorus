@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T10:26:25Z",
-  "updated_at": "2026-12-05T11:39:58Z",
+  "updated_at": "2026-12-05T12:16:04Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -957,15 +957,15 @@
     },
     "package-lock.json": {
       "role": "observe",
-      "sha256": "1c5e8c45da69fb4583d70bd0c0405ed64b477861d93ac02cc35c7fb6af9d7ed1",
+      "sha256": "599dfbee7256a5b38b7f7d80a96aad90d2f5ccf88d13d82c58144078cfdf7da5",
       "size": 146452,
-      "normalized_sha256": "1c5e8c45da69fb4583d70bd0c0405ed64b477861d93ac02cc35c7fb6af9d7ed1"
+      "normalized_sha256": "599dfbee7256a5b38b7f7d80a96aad90d2f5ccf88d13d82c58144078cfdf7da5"
     },
     "package.json": {
       "role": "index",
-      "sha256": "382bd76dff3e44e534dd16c346dc241af0a39af653d07a3c00bbf22f0bb41102",
+      "sha256": "835d9e2715e1f0f1ef70c7d8c6a8cef4aa3790cc547e89c9e892cae7157f3a69",
       "size": 3909,
-      "normalized_sha256": "382bd76dff3e44e534dd16c346dc241af0a39af653d07a3c00bbf22f0bb41102"
+      "normalized_sha256": "835d9e2715e1f0f1ef70c7d8c6a8cef4aa3790cc547e89c9e892cae7157f3a69"
     },
     "prompts.json": {
       "role": "index",
