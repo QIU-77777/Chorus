@@ -1,6 +1,6 @@
 # 桌面应用发布
 
-桌面发布由 `.github/workflows/desktop-release.yml` 执行。推送 `v*` 标签后，工作流在 macOS 和 Windows 上分别运行桌面单元测试、构建和产物验证。配置完整签名 Secrets 时，macOS 会签名并通过 Apple 公证，Windows 会进行 Authenticode 签名。缺少签名 Secrets 时，工作流自动构建未签名桌面包，用于小范围分发，并将 Release 标记为 Prerelease。两个平台成功后，工作流上传 GitHub Release 和自动更新元数据。
+桌面发布由 `.github/workflows/desktop-release.yml` 执行。推送 `v*` 标签后，工作流在 macOS 和 Windows 上分别运行桌面单元测试、构建和产物验证。配置完整签名 Secrets 时，macOS 会签名并通过 Apple 公证，Windows 会进行 Authenticode 签名。缺少签名 Secrets 时，工作流自动构建带免费 ad-hoc 签名的 macOS 应用和未签名 Windows 桌面包，用于小范围分发，并将 Release 标记为 Prerelease。两个平台成功后，工作流上传 GitHub Release 和自动更新元数据。
 
 `.github/workflows/desktop-ci.yml` 在每个拉取请求上检查桌面构建入口。根目录 `package.json` 同时提供 `test:desktop` 与 `desktop:build` 时，工作流在 macOS 与 Windows 上运行桌面单元测试及无签名构建检查。任一脚本不存在时，工作流跳过桌面测试和构建并正常结束。拉取请求工作流不读取签名证书。
 
@@ -22,9 +22,23 @@
 
 发布工作流执行 `npm run desktop:build -- --publish never`，并附加平台目标。构建过程不会直接发布到 GitHub。macOS 使用 electron-builder 内置公证流程，对配置中的全部架构执行签名、Apple 公证和票据装订。工作流将 `APPLE_API_KEY` 指向临时 `.p8` 文件，并提供 `APPLE_API_KEY_ID` 与 `APPLE_API_ISSUER_ID`。构建完成后，工作流遍历所有架构的 `.app`、ZIP 内应用和 DMG，验证 Developer ID 签名与装订票据。工作流继续重新计算 `latest-mac.yml` 中的文件大小与 SHA512，保证更新元数据与最终产物一致。
 
+### 免费 ad-hoc 签名
+
+未配置完整 macOS 签名 Secrets 时，工作流通过 `--config.mac.identity=null` 跳过 electron-builder 的 Developer ID 签名。electron-builder 26 会在跳过签名时跳过 `afterSign` hook，因此 `electron-builder.yml` 注册 `afterPack` hook，调用 `scripts/macos-adhoc-sign.mjs`。hook 在每个架构的应用复制完成后执行 `xattr -cr` 和 `codesign --force --deep --sign -`，并立即运行 `codesign --verify --deep --strict`。签名完成后才生成 ZIP 和 DMG，发布作业会再次验证构建目录、ZIP 内和 DMG 内的应用。配置完整 Secrets 时，hook 检测到 Developer ID 身份并直接退出，原签名、公证和票据装订流程保持不变。
+
+ad-hoc 签名无需 Apple Developer 证书，也不会上传应用给 Apple。它只能保证本机 `codesign --verify` 通过，不能建立 Apple 信任链，不能代替 Apple 公证。ZIP 的 SHA256 校验只能确认下载文件完整，不能替代签名验证。
+
+用户下载后仍需要先移除 quarantine，再打开应用：
+
+```sh
+xattr -cr /Applications/Chorus.app
+```
+
+如果 ZIP 尚未复制到 `/Applications`，对解压后的 `Chorus.app` 执行同一命令。首次打开仍可能显示“已损坏”或无法验证开发者。用户可以在 Finder 中右键 `Chorus.app`，选择“打开”，然后确认。此流程不提供 Apple 公证，无法保证所有 macOS 版本和分发渠道都不显示警告。需要消除 Gatekeeper 警告时，必须使用 Developer ID 证书并完成 Apple 公证。
+
 ## GitHub Secrets
 
-在仓库的 **Settings → Secrets and variables → Actions** 中配置以下 Secrets。Secret 值使用 Base64 编码，不要添加换行。未配置完整签名 Secrets 时，发布工作流会使用未签名模式，不会阻塞构建。
+在仓库的 **Settings → Secrets and variables → Actions** 中配置以下 Secrets。Secret 值使用 Base64 编码，不要添加换行。未配置完整签名 Secrets 时，发布工作流会使用免费 ad-hoc 签名模式，不会阻塞构建。
 
 | Secret | 内容 |
 | --- | --- |
@@ -69,18 +83,18 @@ GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流�
 
 1. 合并桌面应用、自动更新和本发布工作流。
 2. 更新根目录 `package.json` 的版本号与锁文件，并提交到 `main`。
-3. 确认 `package.json` 的版本号与待发布标签一致。例如版本 `0.2.0` 对应标签 `v0.2.0`。
+3. 确认 `package.json` 的版本号与待发布标签一致。例如版本 `0.2.1` 对应标签 `v0.2.1`。
 4. 在 `main` 的最新提交上创建并推送标签：
 
    ```sh
    git switch main
    git pull --ff-only
-   git tag -a v0.2.0 -m "Release v0.2.0"
-   git push origin v0.2.0
+   git tag -a v0.2.1 -m "Release v0.2.1"
+   git push origin v0.2.1
    ```
 
 5. 在 GitHub Actions 中观察 `Desktop Release` 工作流。macOS 和 Windows 作业必须全部成功。
-6. 如果 Release 被标记为 Prerelease，说明本次包含未签名桌面包。macOS 用户可能需要右键“打开”，Windows 用户可能看到 SmartScreen 警告；优先分发 ZIP 供手动解压运行。
+6. 如果 Release 被标记为 Prerelease，说明本次包含 ad-hoc 签名的 macOS 应用或未签名 Windows 桌面包。macOS 用户需要先移除 quarantine，再尝试右键“打开”；Windows 用户可能看到 SmartScreen 警告。优先分发 ZIP 供手动解压运行。
 7. 检查 GitHub Release 是否包含以下文件：
    - 全部 macOS 架构的 DMG、ZIP 和 `.blockmap`。
    - Windows EXE、ZIP 和 `.blockmap`。
