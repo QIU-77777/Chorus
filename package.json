@@ -1,6 +1,6 @@
 {
   "name": "@qiu77777/chorus",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "把本地 coding agent 接入飞书群协作：一个常驻守护进程加一个浏览器管理页面",
   "keywords": [
     "feishu",

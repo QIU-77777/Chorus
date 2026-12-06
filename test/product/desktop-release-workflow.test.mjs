@@ -61,9 +61,9 @@ test('缺少签名 Secrets 时自动构建未签名桌面包', () => {
   assert.match(release, /needs\.windows\.outputs\.signed/)
 })
 
-test('未签名 Release 标记为 Prerelease 并注明限制', () => {
+test('ad-hoc 或未签名 Release 标记为 Prerelease 并注明限制', () => {
   assert.match(release, /--prerelease/)
-  assert.match(release, /unsigned desktop artifacts/i)
+  assert.match(release, /ad-hoc signed macOS artifacts/i)
   assert.match(release, /Gatekeeper|SmartScreen/)
 })
 

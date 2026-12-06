@@ -99,7 +99,7 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run desktop:build -- --mac dmg zip --publish never
 
-      - name: 构建未签名 macOS 应用
+      - name: 构建并临时签名 macOS 应用
         if: steps.signing.outputs.signed != 'true'
         run: npm run desktop:build -- --mac dmg zip --publish never --config.mac.identity=null --config.mac.notarize=false
 
@@ -154,14 +154,64 @@ jobs:
           fi
           printf '已验证 macOS 产物: app=%s zip=%s dmg=%s\n' "$app_count" "$zip_count" "$dmg_count"
 
-      - name: 验证未签名 macOS 产物
+      - name: 验证 ad-hoc macOS 产物
         if: steps.signing.outputs.signed != 'true'
         run: |
           set -euo pipefail
           test -f dist/desktop/latest-mac.yml
-          test -n "$(find dist/desktop -maxdepth 1 -type f -name '*.dmg' -print -quit)"
-          test -n "$(find dist/desktop -maxdepth 1 -type f -name '*.zip' -print -quit)"
+          verify_root="$RUNNER_TEMP/verify-adhoc-macos-artifacts"
+          rm -rf "$verify_root"
+          mkdir -p "$verify_root"
+          trap 'rm -rf "$verify_root"' EXIT
+
+          app_count=0
+          while IFS= read -r -d '' app_path; do
+            node scripts/macos-adhoc-sign.mjs verify "$app_path"
+            app_count=$((app_count + 1))
+          done < <(find dist/desktop -type d -name '*.app' -prune -print0)
+
+          zip_count=0
+          while IFS= read -r -d '' zip_path; do
+            archive_dir="$verify_root/zip-$zip_count"
+            mkdir -p "$archive_dir"
+            ditto -x -k "$zip_path" "$archive_dir"
+            zip_app_count=0
+            while IFS= read -r -d '' app_path; do
+              node scripts/macos-adhoc-sign.mjs verify "$app_path"
+              zip_app_count=$((zip_app_count + 1))
+            done < <(find "$archive_dir" -type d -name '*.app' -prune -print0)
+            if [ "$zip_app_count" -eq 0 ]; then
+              echo "ZIP 中未找到 macOS 应用包: $zip_path" >&2
+              exit 1
+            fi
+            rm -rf "$archive_dir"
+            zip_count=$((zip_count + 1))
+          done < <(find dist/desktop -maxdepth 1 -type f -name '*.zip' -print0)
+
+          dmg_count=0
+          while IFS= read -r -d '' dmg_path; do
+            mount_dir="$verify_root/dmg-$dmg_count"
+            mkdir -p "$mount_dir"
+            hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" "$dmg_path" >/dev/null
+            dmg_app_count=0
+            while IFS= read -r -d '' app_path; do
+              node scripts/macos-adhoc-sign.mjs verify "$app_path"
+              dmg_app_count=$((dmg_app_count + 1))
+            done < <(find "$mount_dir" -type d -name '*.app' -prune -print0)
+            hdiutil detach "$mount_dir" >/dev/null
+            if [ "$dmg_app_count" -eq 0 ]; then
+              echo "DMG 中未找到 macOS 应用包: $dmg_path" >&2
+              exit 1
+            fi
+            dmg_count=$((dmg_count + 1))
+          done < <(find dist/desktop -maxdepth 1 -type f -name '*.dmg' -print0)
+
+          if [ "$app_count" -eq 0 ] || [ "$zip_count" -eq 0 ] || [ "$dmg_count" -eq 0 ]; then
+            echo "macOS 发布产物不完整: app=$app_count zip=$zip_count dmg=$dmg_count" >&2
+            exit 1
+          fi
           test -n "$(find dist/desktop -maxdepth 1 -type f -name '*.blockmap' -print -quit)"
+          printf '已验证 ad-hoc macOS 产物: app=%s zip=%s dmg=%s\n' "$app_count" "$zip_count" "$dmg_count"
 
       - name: 更新公证后的自动更新校验值
         if: steps.signing.outputs.signed == 'true'
@@ -370,9 +420,9 @@ jobs:
           fi
           if [ "$MAC_SIGNED" != "true" ] || [ "$WIN_SIGNED" != "true" ]; then
             body="$(gh release view "$GITHUB_REF_NAME" --json body -q .body)"
-            note=$'\n\n> This release contains unsigned desktop artifacts. macOS may show a Gatekeeper warning; Windows may show a SmartScreen warning. Use the ZIP builds for manual installation.'
+            note=$'\n\n> This release contains ad-hoc signed macOS artifacts and/or unsigned Windows artifacts. macOS may show a Gatekeeper warning; remove quarantine and right-click Open if needed. Windows may show a SmartScreen warning. Use the ZIP builds for manual installation.'
             case "$body" in
-              *"unsigned desktop artifacts"*) ;;
+              *"ad-hoc signed macOS artifacts"*) ;;
               *) gh release edit "$GITHUB_REF_NAME" --notes "${body}${note}" ;;
             esac
             gh release edit "$GITHUB_REF_NAME" --prerelease

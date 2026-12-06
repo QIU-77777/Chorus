@@ -23,6 +23,8 @@ files:
 
 asar: true
 
+afterPack: scripts/macos-adhoc-sign.mjs
+
 extraMetadata:
   main: desktop/main.js
 
