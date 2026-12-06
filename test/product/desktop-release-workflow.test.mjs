@@ -9,6 +9,8 @@ const read = (path) => readFileSync(join(ROOT, path), 'utf8')
 const release = read('.github/workflows/desktop-release.yml')
 const ci = read('.github/workflows/desktop-ci.yml')
 const doc = read('docs/desktop-release.md')
+const version = JSON.parse(read('package.json')).version
+const escapedVersion = version.replace(/\./g, '\\.')
 
 test('桌面发布使用根目录 electron-builder 配置', () => {
   assert.match(doc, /根目录 `electron-builder\.yml`/)
@@ -47,7 +49,12 @@ test('Windows CI 与发布构建后执行打包 CLI 的 RunAsNode 冒烟', () =>
     assert.match(workflow, /\$env:ELECTRON_RUN_AS_NODE\s*=\s*'1'/, `${name} 未启用 RunAsNode`)
     assert.match(workflow, /\$cli\s*=\s*Join-Path\s+\(Split-Path\s+-Parent\s+\$exe\)\s+['"]resources\\app\.asar\\bin\\chorus\.js['"]/, `${name} 未基于 EXE 目录解析 ASAR CLI`)
     assert.match(workflow, /&\s+\$exe\s+\$cli\s+--version/, `${name} 未使用绝对路径执行 ASAR 内 CLI`)
-    assert.match(workflow, /0\.2\.1/, `${name} 未断言版本 0.2.1`)
+    // 版本号跟随 package.json，避免发版时漏改工作流里的硬编码断言
+    assert.match(
+      workflow,
+      new RegExp(`\\$version\\s+-ne\\s+'${escapedVersion}'`),
+      `${name} 未断言当前版本 ${version}`,
+    )
     assert.match(workflow, /\$LASTEXITCODE/, `${name} 未检查子进程退出码`)
   }
 })
