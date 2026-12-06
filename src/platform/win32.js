@@ -95,7 +95,11 @@ export function createWin32Platform(opts = {}) {
     ]
   }
 
-  const exts = () => ['', ...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean)]
+  // npm 全局目录里每个命令行都有三份：无扩展名的 POSIX shim、.cmd、.ps1。
+  // Windows 打不开无扩展名的那份（它只是 shell 脚本，不是可执行文件），所以
+  // 必须按 PATHEXT 先找可执行的，再用 '' 兜底；顺序反了会让 which 返回
+  // ...\npm\opencode 这种路径，spawn 直接 ENOENT。
+  const exts = () => [...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean), '']
 
   const processApi = {
     // Windows 没有进程组信号；detached 让子进程脱离控制台，终止时用 taskkill /T 带上子树
