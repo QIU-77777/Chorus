@@ -15,6 +15,7 @@ export function createDesktopApplication({
   ipcMain,
   daemon,
   logsDir,
+  dialog,
   shell,
   setInterval: schedule = setInterval,
   clearInterval: cancel = clearInterval,
@@ -28,7 +29,49 @@ export function createDesktopApplication({
   let started = false
   let state = { running: false, error: null }
   let resolveQuit
+  const errorPages = new WeakSet()
   const quitDone = new Promise((resolve) => { resolveQuit = resolve })
+
+  function errorPageUrl(message) {
+    const escape = (value) => value.replace(/[&<>"']/g, (character) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character])
+    const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>${BRAND_NAME} 启动失败</title>
+<style>
+body { margin: 0; padding: 48px; box-sizing: border-box; background: #f7f7f8; color: #1f2328; font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 720px; margin: 8vh auto; padding: 32px; border: 1px solid #d0d7de; border-radius: 12px; background: #fff; }
+h1 { margin-top: 0; font-size: 24px; }
+[role="alert"] { white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body><main><h1>${BRAND_NAME} 无法打开管理页面</h1><div role="alert">${escape(message)}</div></main></body>
+</html>`
+    return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+  }
+
+  async function showError(current, error) {
+    if (!current || current.isDestroyed()) return
+    const message = error?.message || String(error)
+    updateState({ error: message })
+    onError(error)
+    current.show()
+    if (errorPages.has(current)) return
+    errorPages.add(current)
+    try {
+      await current.loadURL(errorPageUrl(message))
+    } catch (loadError) {
+      onError(loadError)
+      dialog?.showErrorBox(`${BRAND_NAME} 启动失败`, `${message}\n\n${loadError.message}`)
+    } finally {
+      errorPages.delete(current)
+    }
+  }
 
   function sendState(event) {
     const payload = { ...state, autostart: app.getLoginItemSettings().openAtLogin }
@@ -60,9 +103,9 @@ export function createDesktopApplication({
     tray.setContextMenu(Menu.buildFromTemplate(items))
   }
 
-  function createWindow(url) {
+  function createWindow(url, error) {
     if (window && !window.isDestroyed()) return window
-    window = new BrowserWindow({
+    const current = new BrowserWindow({
       title: BRAND_NAME,
       width: 1180,
       height: 760,
@@ -77,7 +120,8 @@ export function createDesktopApplication({
         sandbox: true,
       },
     })
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    window = current
+    current.webContents.setWindowOpenHandler(({ url }) => {
       try {
         const protocol = new URL(url).protocol
         if (protocol === 'http:' || protocol === 'https:') {
@@ -89,28 +133,38 @@ export function createDesktopApplication({
       return { action: 'deny' }
     })
     windowReady = false
-    window.on('closed', () => { window = null; windowReady = false })
-    window.on('close', (event) => {
+    current.on('closed', () => { window = null; windowReady = false })
+    current.on('close', (event) => {
       if (!quitting) {
         event.preventDefault()
-        window.hide()
+        current.hide()
       }
     })
-    window.once('ready-to-show', () => {
+    current.once('ready-to-show', () => {
       windowReady = true
-      window.show()
+      if (!current.isDestroyed()) current.show()
     })
-    if (url) window.loadURL(url)
-    return window
+    current.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
+      if (isMainFrame === false || errorCode === -3 || errorPages.has(current)) return
+      void showError(current, new Error(`页面加载失败（${errorCode}）：${errorDescription}`))
+    })
+    current.webContents.on('render-process-gone', (_event, details) => {
+      void showError(current, new Error(`渲染进程已退出（${details.reason}）`))
+    })
+    if (url) Promise.resolve(current.loadURL(url)).catch((loadError) => showError(current, loadError))
+    if (error) void showError(current, error)
+    return current
   }
 
   async function showAdmin() {
     const current = createWindow()
     try {
       const url = await daemon.open()
+      if (!url) throw new Error('未取得管理页面链接')
       if (!current.isDestroyed()) await current.loadURL(url)
     } catch (error) {
-      onError(error)
+      await showError(current, error)
+      return
     }
     if (windowReady && !current.isDestroyed()) current.show()
   }
@@ -205,7 +259,7 @@ export function createDesktopApplication({
   return {
     async start() {
       if (!app.requestSingleInstanceLock()) {
-        app.quit()
+        app.exit(0)
         return false
       }
       if (started) return true
@@ -215,13 +269,15 @@ export function createDesktopApplication({
       tray = new Tray(nativeImage.createFromPath(ICON_PATH).resize({ width: 18, height: 18 }))
       updateTray()
       let url
+      let startupError
       try {
         await startDaemon()
         url = await daemon.open()
+        if (!url) throw new Error('未取得管理页面链接')
       } catch (error) {
-        onError(error)
+        startupError = error
       }
-      createWindow(url)
+      createWindow(url, startupError)
       timer = schedule(refresh, 5000)
       return true
     },

@@ -14,7 +14,7 @@ function events(target = {}) {
   })
 }
 
-function fixture({ hasLock = true, startError, stopError } = {}) {
+function fixture({ hasLock = true, startError, openError, loadError, stopError } = {}) {
   const calls = []
   const windows = []
   const handlers = new Map()
@@ -23,6 +23,7 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
     isPackaged: false,
     requestSingleInstanceLock: () => { calls.push(['lock']); return hasLock },
     quit: () => { calls.push(['quit']); app.emit('before-quit', { preventDefault() {} }) },
+    exit: (code) => calls.push(['exit', code]),
     whenReady: async () => {},
     setLoginItemSettings: (settings) => { calls.push(['autostart', settings]); return true },
     getLoginItemSettings: () => ({ openAtLogin: true }),
@@ -33,11 +34,16 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
       this.options = options
       this.destroyed = false
       this.visible = false
-      this.webContents = { setWindowOpenHandler: (handler) => { this.openHandler = handler }, on: () => {}, send: (channel, state) => calls.push(['state', channel, state]), getURL: () => this.url }
+      this.webContents = events({ setWindowOpenHandler: (handler) => { this.openHandler = handler }, send: (channel, state) => calls.push(['state', channel, state]), getURL: () => this.url })
       windows.push(this)
       calls.push(['window', options])
     }
-    async loadURL(url) { this.url = url; calls.push(['load', url]); return Promise.resolve() }
+    async loadURL(url) {
+      this.url = url
+      calls.push(['load', url])
+      if (loadError) throw loadError
+      return Promise.resolve()
+    }
     show() { this.visible = true; calls.push(['show']) }
     hide() { this.visible = false }
     isDestroyed() { return this.destroyed }
@@ -52,7 +58,7 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
     start: async () => { calls.push(['daemon-start']); if (startError) throw startError; return {} },
     stop: async () => { calls.push(['daemon-stop']); if (stopError) throw stopError; return {} },
     status: async () => { calls.push(['daemon-status']); return { running: true, pid: 42, port: 18733, version: '0.1.0' } },
-    open: async () => { calls.push(['daemon-open']); openCount += 1; return `http://127.0.0.1:18733/auth/exchange?token=token-${openCount}` },
+    open: async () => { calls.push(['daemon-open']); if (openError) throw openError; openCount += 1; return `http://127.0.0.1:18733/auth/exchange?token=token-${openCount}` },
   }
   const desktop = createDesktopApplication({
     app, BrowserWindow: Window, Tray: function () { return tray },
@@ -61,6 +67,7 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler), removeHandler: (channel) => handlers.delete(channel) },
     daemon,
     logsDir: '/custom/chorus/logs',
+    dialog: { showErrorBox: (title, message) => calls.push(['error-box', title, message]) },
     shell: {
       openPath: async (path) => { calls.push(['logs', path]); return '' },
       openExternal: async (url) => { calls.push(['external', url]) },
@@ -72,11 +79,13 @@ function fixture({ hasLock = true, startError, stopError } = {}) {
   return { app, desktop, windows, tray, daemon, handlers, calls, sender, tick: () => intervalCallback?.(), intervalMs: () => intervalMs }
 }
 
-test('单实例锁获取失败时退出', async () => {
+test('单实例锁获取失败时直接退出且不停止首个实例的守护进程', async () => {
   const f = fixture({ hasLock: false })
   await f.desktop.start()
   assert.equal(f.windows.length, 0)
-  assert.ok(f.calls.some(([name]) => name === 'quit'))
+  assert.ok(f.calls.some(([name, code]) => name === 'exit' && code === 0))
+  assert.equal(f.calls.some(([name]) => name === 'quit'), false)
+  assert.equal(f.calls.some(([name]) => name === 'daemon-stop'), false)
 })
 
 test('就绪后启动守护进程并创建安全管理窗口', async () => {
@@ -155,15 +164,64 @@ test('第二个实例唤起现有窗口', async () => {
   assert.ok(f.calls.some(([name, url]) => name === 'load' && url.includes('token=token-2')))
 })
 
-test('启动守护进程失败时仍创建窗口和错误状态', async () => {
+test('启动守护进程失败时显示可见错误页面和错误状态', async () => {
   const f = fixture({ startError: new Error('启动失败') })
   await f.desktop.start()
   assert.equal(f.windows.length, 1)
-  assert.equal(f.windows[0].visible, false)
+  assert.equal(f.windows[0].visible, true)
   assert.ok(f.calls.some(([name, message]) => name === 'error' && message === '启动失败'))
+  const errorPage = f.calls.filter(([name, url]) => name === 'load' && url.startsWith('data:text/html')).at(-1)
+  assert.ok(errorPage, '缺少可见错误页面')
+  assert.match(decodeURIComponent(errorPage[1]), /启动失败/)
   const state = await f.handlers.get(IPC.STATE_GET)()
   assert.equal(state.running, false)
   assert.equal(state.error, '启动失败')
+})
+
+test('启动时取得管理页面失败也显示错误页面', async () => {
+  const f = fixture({ openError: new Error('无法取得管理页面链接') })
+  await f.desktop.start()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(f.windows[0].visible, true)
+  const errorPage = f.calls.filter(([name, url]) => name === 'load' && url.startsWith('data:text/html')).at(-1)
+  assert.match(decodeURIComponent(errorPage[1]), /无法取得管理页面链接/)
+})
+
+test('管理页面主框架加载失败时显示可见错误页面', async () => {
+  const f = fixture()
+  await f.desktop.start()
+  f.windows[0].webContents.emit('did-fail-load', {}, -105, 'ERR_NAME_NOT_RESOLVED', 'http://127.0.0.1:18733/', true)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(f.windows[0].visible, true)
+  const errorPage = f.calls.filter(([name, url]) => name === 'load' && url.startsWith('data:text/html')).at(-1)
+  assert.match(decodeURIComponent(errorPage[1]), /ERR_NAME_NOT_RESOLVED/)
+})
+
+test('忽略子框架加载失败和主框架导航取消', async () => {
+  const f = fixture()
+  await f.desktop.start()
+  f.windows[0].webContents.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'http://127.0.0.1:18733/', true)
+  f.windows[0].webContents.emit('did-fail-load', {}, -105, 'ERR_FAILED', 'http://127.0.0.1:18733/', false)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(f.calls.some(([name, url]) => name === 'load' && url.startsWith('data:text/html')), false)
+})
+
+test('渲染进程退出时显示可见错误页面', async () => {
+  const f = fixture()
+  await f.desktop.start()
+  f.windows[0].webContents.emit('render-process-gone', {}, { reason: 'crashed' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(f.windows[0].visible, true)
+  const errorPage = f.calls.filter(([name, url]) => name === 'load' && url.startsWith('data:text/html')).at(-1)
+  assert.match(decodeURIComponent(errorPage[1]), /crashed/)
+})
+
+test('错误页面加载失败时仍显示窗口并弹出原生错误', async () => {
+  const f = fixture({ loadError: new Error('页面无法加载') })
+  await f.desktop.start()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(f.windows[0].visible, true)
+  assert.ok(f.calls.some(([name]) => name === 'error-box'))
 })
 
 test('IPC 提供守护进程、日志和登录项操作', async () => {

@@ -33,7 +33,9 @@ export function createDaemonController({
       maxBuffer: 1024 * 1024,
     })
     const output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
-    if (result.code !== 0) throw new Error(output || `CLI 退出码 ${result.code}`)
+    if (result.code !== 0) {
+      throw new Error(output || result.error?.message || `CLI 退出码 ${result.code}`, { cause: result.error })
+    }
     return { ...result, output }
   }
 

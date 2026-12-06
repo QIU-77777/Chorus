@@ -2,9 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { activateUpdater, createUpdaterLifecycle } from '../../desktop/updater-hook.js'
 
-test('开发环境不创建自动更新控制器', () => {
+test('开发环境不创建自动更新控制器', async () => {
   let called = false
-  const result = activateUpdater({
+  const result = await activateUpdater({
     isPackaged: false,
     updaterModule: { createUpdater: () => { called = true } },
     dependencies: {},
@@ -13,21 +13,42 @@ test('开发环境不创建自动更新控制器', () => {
   assert.equal(called, false)
 })
 
-test('打包环境缺少更新模块时安全跳过', () => {
-  assert.equal(activateUpdater({ isPackaged: true, updaterModule: undefined, dependencies: {} }), null)
-  assert.equal(activateUpdater({ isPackaged: true, updaterModule: {}, dependencies: {} }), null)
+test('打包环境缺少更新模块时安全跳过', async () => {
+  assert.equal(await activateUpdater({ isPackaged: true, updaterModule: undefined, dependencies: {} }), null)
+  assert.equal(await activateUpdater({ isPackaged: true, updaterModule: {}, dependencies: {} }), null)
 })
 
-test('打包环境使用 Electron 依赖和 logger 创建更新控制器', () => {
+test('打包环境使用 Electron 依赖和 logger 创建更新控制器', async () => {
   const dependencies = { app: {}, BrowserWindow: {}, dialog: {}, logger: console }
   const controller = { update() {} }
   let received
-  const result = activateUpdater({
+  const result = await activateUpdater({
     isPackaged: true,
     updaterModule: { createUpdater: (value) => { received = value; return controller } },
     dependencies,
   })
   assert.equal(received, dependencies)
+  assert.equal(result, controller)
+})
+
+test('激活接口统一返回 Promise 以强制调用方等待工厂完成', async () => {
+  const controller = { checkForUpdates() {} }
+  const pending = activateUpdater({
+    isPackaged: true,
+    updaterModule: { createUpdater: () => controller },
+    dependencies: {},
+  })
+  assert.equal(typeof pending?.then, 'function')
+  assert.equal(await pending, controller)
+})
+
+test('异步更新工厂完成后才返回可用的控制器', async () => {
+  const controller = { checkForUpdates() {} }
+  const result = await activateUpdater({
+    isPackaged: true,
+    updaterModule: { createUpdater: async () => controller },
+    dependencies: {},
+  })
   assert.equal(result, controller)
 })
 
@@ -38,9 +59,9 @@ test('打包环境创建控制器后立即检查，每 6 小时复查，退出�
     checkForUpdates: async () => { calls.push(['check']) },
     dispose: async () => { calls.push(['dispose']) },
   }
-  const updaterController = activateUpdater({
+  const updaterController = await activateUpdater({
     isPackaged: true,
-    updaterModule: { createUpdater: () => controller },
+    updaterModule: { createUpdater: async () => controller },
     dependencies: {},
   })
   let intervalCallback
@@ -66,7 +87,7 @@ test('打包环境创建控制器后立即检查，每 6 小时复查，退出�
 })
 
 test('开发环境没有控制器时不检查、不创建定时器', async () => {
-  const updaterController = activateUpdater({ isPackaged: false, updaterModule: { createUpdater() {} }, dependencies: {} })
+  const updaterController = await activateUpdater({ isPackaged: false, updaterModule: { createUpdater() {} }, dependencies: {} })
   let scheduled = false
   const lifecycle = createUpdaterLifecycle({
     controller: updaterController,

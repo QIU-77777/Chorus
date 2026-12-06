@@ -60,6 +60,16 @@ test('CLI 非零退出码转为可展示的错误', async () => {
   await assert.rejects(controller.start(), /启动失败/)
 })
 
+test('CLI 没有输出时保留进程错误详情和原因', async () => {
+  const cause = new Error('spawn Chorus.exe ENOENT')
+  const { controller } = fixture({ status: { code: 1, stdout: '', stderr: '', error: cause } })
+  await assert.rejects(controller.start(), (error) => {
+    assert.match(error.message, /spawn Chorus\.exe ENOENT/)
+    assert.equal(error.cause, cause)
+    return true
+  })
+})
+
 test('未设置 CHORUS_HOME 时保留系统默认数据目录', async () => {
   const calls = []
   const controller = createDaemonController({

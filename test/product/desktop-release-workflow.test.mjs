@@ -42,6 +42,16 @@ test('macOS 构建后验证全部架构与归档内容', () => {
   assert.match(release, /- name: 更新公证后的自动更新校验值/)
 })
 
+test('Windows CI 与发布构建后执行打包 CLI 的 RunAsNode 冒烟', () => {
+  for (const [name, workflow] of [['CI', ci], ['发布', release]]) {
+    assert.match(workflow, /\$env:ELECTRON_RUN_AS_NODE\s*=\s*'1'/, `${name} 未启用 RunAsNode`)
+    assert.match(workflow, /\$cli\s*=\s*Join-Path\s+\(Split-Path\s+-Parent\s+\$exe\)\s+['"]resources\\app\.asar\\bin\\chorus\.js['"]/, `${name} 未基于 EXE 目录解析 ASAR CLI`)
+    assert.match(workflow, /&\s+\$exe\s+\$cli\s+--version/, `${name} 未使用绝对路径执行 ASAR 内 CLI`)
+    assert.match(workflow, /0\.2\.1/, `${name} 未断言版本 0.2.1`)
+    assert.match(workflow, /\$LASTEXITCODE/, `${name} 未检查子进程退出码`)
+  }
+})
+
 test('Windows 发布 NSIS 与 ZIP', () => {
   assert.match(release, /run: npm run desktop:build -- --win nsis zip --publish never/)
   assert.match(release, /dist\/desktop\/\*\.exe[\s\S]*dist\/desktop\/\*\.zip[\s\S]*dist\/desktop\/latest\.yml/)

@@ -4,6 +4,8 @@
 
 `.github/workflows/desktop-ci.yml` 在每个拉取请求上检查桌面构建入口。根目录 `package.json` 同时提供 `test:desktop` 与 `desktop:build` 时，工作流在 macOS 与 Windows 上运行桌面单元测试及无签名构建检查。任一脚本不存在时，工作流跳过桌面测试和构建并正常结束。拉取请求工作流不读取签名证书。
 
+Windows 构建完成后，CI 与发布工作流设置 `ELECTRON_RUN_AS_NODE=1`，调用打包后的 `Chorus.exe` 执行 `resources\app.asar\bin\chorus.js --version`，断言输出为 `0.2.1`。该检查覆盖 ASAR 路径和 Electron Node 运行时，不启动 GUI 或守护进程。
+
 ## 桌面构建契约
 
 桌面相关代码合并后，根目录 `package.json` 必须提供：
