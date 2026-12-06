@@ -49,7 +49,7 @@ test('包内含运行所需文件', () => {
     'admin/public/index.html', 'admin/public/main.js', 'admin/public/copy.zh.js', 'admin/public/styles.css', 'admin/public/vendor/qrcode.mjs',
     'src/brand.js', 'src/layout.js', 'src/daemon/index.js', 'src/platform/darwin.js', 'src/platform/win32.js',
     'src/agent/registry-snapshot.json', 'src/agent/agent-hints.json', 'src/identity/passthrough.json',
-    'desktop/main.js', 'desktop/app.js', 'desktop/daemon.js', 'desktop/runtime.js', 'desktop/preload.js', 'desktop/preload-api.js', 'desktop/contracts.js', 'desktop/updater-hook.js',
+    'desktop/main.js', 'desktop/app.js', 'desktop/daemon.js', 'desktop/runtime.js', 'desktop/preload.js', 'desktop/preload-api.js', 'desktop/preload-api.cjs', 'desktop/contracts.js', 'desktop/updater-hook.js',
     'install/install.sh', 'install/install.ps1', 'install/uninstall.sh', 'install/uninstall.ps1',
   ]) assert.ok(has(f), `缺少 ${f}`)
 })

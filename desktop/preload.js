@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
-import { createPreload } from './preload-api.js'
+const { contextBridge, ipcRenderer } = require('electron')
+const { createPreload } = require('./preload-api.cjs')
 
 createPreload({ contextBridge, ipcRenderer })

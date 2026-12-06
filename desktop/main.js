@@ -22,6 +22,7 @@ const desktop = createDesktopApplication({
   ipcMain,
   daemon,
   logsDir: layout.logsDir,
+  dialog,
   shell,
 })
 
@@ -36,7 +37,7 @@ try {
 
 let updaterController
 try {
-  updaterController = activateUpdater({
+  updaterController = await activateUpdater({
     isPackaged: app.isPackaged,
     updaterModule,
     dependencies: { app, BrowserWindow, dialog, logger: console },

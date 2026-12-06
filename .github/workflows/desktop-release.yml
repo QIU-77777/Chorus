@@ -315,6 +315,23 @@ jobs:
         if: steps.signing.outputs.signed != 'true'
         run: npm run desktop:build -- --win nsis zip --publish never --config.win.signAndEditExecutable=false
 
+      - name: 验证打包后的 Windows Node 运行时
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exe = (Resolve-Path 'dist/desktop/win-unpacked/Chorus.exe').Path
+          $cli = Join-Path (Split-Path -Parent $exe) 'resources\app.asar\bin\chorus.js'
+          $previous = $env:ELECTRON_RUN_AS_NODE
+          try {
+            $env:ELECTRON_RUN_AS_NODE = '1'
+            $version = (& $exe $cli --version 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "ASAR 内 CLI 执行失败: $version" }
+            if ($version -ne '0.2.1') { throw "ASAR 内 CLI 版本错误: $version" }
+            Write-Output "ASAR CLI 版本: $version"
+          } finally {
+            $env:ELECTRON_RUN_AS_NODE = $previous
+          }
+
       - name: 验证 Authenticode 签名
         if: steps.signing.outputs.signed == 'true'
         run: |

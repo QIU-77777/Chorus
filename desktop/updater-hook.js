@@ -1,7 +1,7 @@
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 /** 仅在打包应用中激活更新控制器；模块缺失或未导出工厂函数时跳过。 */
-export function activateUpdater({ isPackaged, updaterModule, dependencies }) {
+export async function activateUpdater({ isPackaged, updaterModule, dependencies }) {
   if (!isPackaged || typeof updaterModule?.createUpdater !== 'function') return null
   return updaterModule.createUpdater(dependencies)
 }

@@ -1,6 +1,40 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { runInNewContext } from 'node:vm'
 import { createPreload } from '../../desktop/preload-api.js'
+import preloadApi from '../../desktop/preload-api.cjs'
+import { IPC } from '../../desktop/contracts.js'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const nativeRequire = createRequire(import.meta.url)
+
+test('沙盒 preload 的 IPC 通道与主进程契约完全一致', () => {
+  assert.deepEqual(preloadApi.IPC, IPC)
+})
+
+test('沙盒 preload 使用 CommonJS require 并暴露相同 API', () => {
+  let exposed
+  const electron = {
+    contextBridge: { exposeInMainWorld: (name, api) => { exposed = { name, api } } },
+    ipcRenderer: { invoke: async () => 'ok', on: () => {}, removeListener: () => {} },
+  }
+  const source = readFileSync(resolve(root, 'desktop/preload.js'), 'utf8')
+  runInNewContext(source, {
+    require(specifier) {
+      if (specifier === 'electron') return electron
+      if (specifier === './preload-api.cjs') return nativeRequire(resolve(root, 'desktop/preload-api.cjs'))
+      throw new Error(`沙盒 preload 不允许加载: ${specifier}`)
+    },
+  })
+  assert.equal(exposed.name, 'chorus')
+  assert.deepEqual(Object.keys(exposed.api).sort(), [
+    'getAutostart', 'getState', 'onStateChanged', 'openAdmin', 'openLogs', 'quit', 'setAutostart', 'startDaemon', 'status', 'stopDaemon',
+  ])
+})
 
 test('preload 暴露受限的桌面 API', () => {
   const invocations = []
