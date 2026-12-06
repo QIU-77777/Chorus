@@ -320,7 +320,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $exe = (Resolve-Path 'dist/desktop/win-unpacked/Chorus.exe').Path
-          $cli = Join-Path (Split-Path -Parent $exe) 'resources\app.asar\bin\chorus.js'
+          $appRoot = Split-Path -Parent $exe
+          $cli = Join-Path $appRoot 'resources\app.asar\bin\chorus.js'
+          # --version 只加载 CLI 自身，不会加载 ACP SDK；0.2.1 的安装包正是因为
+          # SDK 的 peer 依赖 zod 没被打进 app.asar 而启动失败，所以这里补一次
+          # 真实 import 的冒烟，避免同类“打包缺依赖”再次漏过。
+          $probe = Join-Path $env:RUNNER_TEMP 'chorus-asar-acp-probe.mjs'
+          @'
+          import { pathToFileURL } from 'node:url'
+          const [appAsar] = process.argv.slice(2)
+          await import(pathToFileURL(appAsar + '/src/agent/acp-process.js').href)
+          console.log('ACP 模块加载成功')
+          '@ | Set-Content -Path $probe -Encoding utf8
           $previous = $env:ELECTRON_RUN_AS_NODE
           try {
             $env:ELECTRON_RUN_AS_NODE = '1'
@@ -328,6 +339,9 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "ASAR 内 CLI 执行失败: $version" }
             if ($version -ne '0.2.2') { throw "ASAR 内 CLI 版本错误: $version" }
             Write-Output "ASAR CLI 版本: $version"
+            $acp = (& $exe $probe (Join-Path $appRoot 'resources\app.asar') 2>&1 | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0) { throw "ASAR 内 ACP SDK 加载失败: $acp" }
+            Write-Output "ASAR ACP 冒烟: $acp"
           } finally {
             $env:ELECTRON_RUN_AS_NODE = $previous
           }
