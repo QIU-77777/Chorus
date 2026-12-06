@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T10:26:25Z",
-  "updated_at": "2026-12-05T17:23:20Z",
+  "updated_at": "2026-12-06T12:11:07Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -17,15 +17,15 @@
     },
     ".github/workflows/desktop-ci.yml": {
       "role": "index",
-      "sha256": "692c452df1ec62dfb1456430afb76f110fa0a6b212a9ac5c7c23368e34e53aed",
-      "size": 1752,
-      "normalized_sha256": "692c452df1ec62dfb1456430afb76f110fa0a6b212a9ac5c7c23368e34e53aed"
+      "sha256": "bdcb025435575cccb7bfd6ad3dbb9f1f7c6ef2a10433deb430bc1970933f4419",
+      "size": 2618,
+      "normalized_sha256": "bdcb025435575cccb7bfd6ad3dbb9f1f7c6ef2a10433deb430bc1970933f4419"
     },
     ".github/workflows/desktop-release.yml": {
       "role": "index",
-      "sha256": "9a807b7a44ccd6933d4344a115e0d17db7c2b577dcbba3e58ceab2da78793b9f",
-      "size": 15848,
-      "normalized_sha256": "9a807b7a44ccd6933d4344a115e0d17db7c2b577dcbba3e58ceab2da78793b9f"
+      "sha256": "673a1859e997e3d773c84c533249fe2da1c281bcbb36a6d074161252d2803105",
+      "size": 18961,
+      "normalized_sha256": "673a1859e997e3d773c84c533249fe2da1c281bcbb36a6d074161252d2803105"
     },
     ".github/workflows/release.yml": {
       "role": "index",
@@ -507,9 +507,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "dd8eb0815089ce21ce1640142c5ad10af2f7c90cae923588637aff6b658d670c",
-      "size": 114261,
-      "normalized_sha256": "dd8eb0815089ce21ce1640142c5ad10af2f7c90cae923588637aff6b658d670c"
+      "sha256": "e6198dc59cee3d1001133a093856ea3bebf2bf7ac3d6a6530196f851f5ace704",
+      "size": 116344,
+      "normalized_sha256": "e6198dc59cee3d1001133a093856ea3bebf2bf7ac3d6a6530196f851f5ace704"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -543,9 +543,9 @@
     },
     "desktop/app.js": {
       "role": "index",
-      "sha256": "ee5fd429bb1fad22b93d62cddd0a8b0640580d8cc88b5218b475afe9167495e9",
-      "size": 6484,
-      "normalized_sha256": "ee5fd429bb1fad22b93d62cddd0a8b0640580d8cc88b5218b475afe9167495e9"
+      "sha256": "471169939ef9033f58a5a66c126fced60d83327c33f1f7e11e2136394518e822",
+      "size": 9043,
+      "normalized_sha256": "471169939ef9033f58a5a66c126fced60d83327c33f1f7e11e2136394518e822"
     },
     "desktop/contracts.js": {
       "role": "index",
@@ -555,27 +555,33 @@
     },
     "desktop/daemon.js": {
       "role": "index",
-      "sha256": "8ebe76e41c0b6b2ff95eb363f3f5e36a4dabf8caa63ee683b789161d2bb5f055",
-      "size": 2251,
-      "normalized_sha256": "8ebe76e41c0b6b2ff95eb363f3f5e36a4dabf8caa63ee683b789161d2bb5f055"
+      "sha256": "87b1c7c46246480623ad072b0f394af88eae9870d3c29ff038d7c08e9c19d937",
+      "size": 2315,
+      "normalized_sha256": "87b1c7c46246480623ad072b0f394af88eae9870d3c29ff038d7c08e9c19d937"
     },
     "desktop/main.js": {
       "role": "index",
-      "sha256": "fcfebb35d6929222f1c2c3ac86d36f8fdf4c4caa02135585897cce8937e6ec54",
-      "size": 1712,
-      "normalized_sha256": "fcfebb35d6929222f1c2c3ac86d36f8fdf4c4caa02135585897cce8937e6ec54"
+      "sha256": "3dbcbac3205eb84951268cd8a41b692623c8d0a14bdc4ddd8a491d00d7213b3b",
+      "size": 1728,
+      "normalized_sha256": "3dbcbac3205eb84951268cd8a41b692623c8d0a14bdc4ddd8a491d00d7213b3b"
+    },
+    "desktop/preload-api.cjs": {
+      "role": "index",
+      "sha256": "b204547b891e6d4014b416702b1533c4f8183eae84531df50d2b0d726d5ce960",
+      "size": 1302,
+      "normalized_sha256": "b204547b891e6d4014b416702b1533c4f8183eae84531df50d2b0d726d5ce960"
     },
     "desktop/preload-api.js": {
       "role": "index",
-      "sha256": "4a0bba121e275800a942c164737eef6342417a1403675ed682e17af7816cb299",
-      "size": 917,
-      "normalized_sha256": "4a0bba121e275800a942c164737eef6342417a1403675ed682e17af7816cb299"
+      "sha256": "2e8d826289894da61152fe3f70af5630fd7d509efe2b38f7eca365747a3a924b",
+      "size": 88,
+      "normalized_sha256": "2e8d826289894da61152fe3f70af5630fd7d509efe2b38f7eca365747a3a924b"
     },
     "desktop/preload.js": {
       "role": "index",
-      "sha256": "bcf649250a13fa053bb1bbb262328c2af78e67158e76c1285eaa7f0ae70a3f27",
-      "size": 150,
-      "normalized_sha256": "bcf649250a13fa053bb1bbb262328c2af78e67158e76c1285eaa7f0ae70a3f27"
+      "sha256": "de77e18fa7a462dc4415157f486188fdfd61ed4e7a8eef2cf70d12c0fc14ee78",
+      "size": 161,
+      "normalized_sha256": "de77e18fa7a462dc4415157f486188fdfd61ed4e7a8eef2cf70d12c0fc14ee78"
     },
     "desktop/runtime.js": {
       "role": "index",
@@ -585,9 +591,9 @@
     },
     "desktop/updater-hook.js": {
       "role": "index",
-      "sha256": "194cf40d0a6a1a7603669d1e1645b742a2f43b07ce28bebe01ae282baaf704aa",
-      "size": 1346,
-      "normalized_sha256": "194cf40d0a6a1a7603669d1e1645b742a2f43b07ce28bebe01ae282baaf704aa"
+      "sha256": "0672d3a8f4a5a141b854a2ac881021500b1a942d5024ad2d147db261c84bd0ed",
+      "size": 1352,
+      "normalized_sha256": "0672d3a8f4a5a141b854a2ac881021500b1a942d5024ad2d147db261c84bd0ed"
     },
     "desktop/updater.js": {
       "role": "index",
@@ -657,9 +663,9 @@
     },
     "docs/desktop-release.md": {
       "role": "index",
-      "sha256": "8f65f7fa7c18d647941efb0e7b36b57574fe18eac7d2b776795fa464999e4808",
-      "size": 8761,
-      "normalized_sha256": "8f65f7fa7c18d647941efb0e7b36b57574fe18eac7d2b776795fa464999e4808"
+      "sha256": "4581a7d0cc4bb16ca9bdd4dd78a68b7d297e2ada3a2e0bbbc0f82c5154f50d51",
+      "size": 10734,
+      "normalized_sha256": "4581a7d0cc4bb16ca9bdd4dd78a68b7d297e2ada3a2e0bbbc0f82c5154f50d51"
     },
     "docs/images/NOTICE.md": {
       "role": "index",
@@ -825,9 +831,9 @@
     },
     "docs/product/acceptance.md": {
       "role": "index",
-      "sha256": "06c48414a8e3bfc1966312c1eabcfbac8b4e43322a348e2e5fd701ed2d31b9d6",
-      "size": 17620,
-      "normalized_sha256": "06c48414a8e3bfc1966312c1eabcfbac8b4e43322a348e2e5fd701ed2d31b9d6"
+      "sha256": "ee227a7fb579d0b0348935707e61eb25e547d5cacc1811678320792eebaacad5",
+      "size": 18277,
+      "normalized_sha256": "ee227a7fb579d0b0348935707e61eb25e547d5cacc1811678320792eebaacad5"
     },
     "docs/product/admin-frontend.md": {
       "role": "index",
@@ -937,11 +943,17 @@
       "size": 23389,
       "normalized_sha256": "5c8165ce26f26ff7e45db13e110f10dd06314749cf2dc3ca27ab1aa192f379db"
     },
+    "docs/windows-startup-diagnostics.md": {
+      "role": "index",
+      "sha256": "eb189909f3d736d384af0cca19a5ea43a2fbd0441ca9ea027cd3336ff686f8f2",
+      "size": 8004,
+      "normalized_sha256": "eb189909f3d736d384af0cca19a5ea43a2fbd0441ca9ea027cd3336ff686f8f2"
+    },
     "electron-builder.yml": {
       "role": "index",
-      "sha256": "beaf738888bf9cdb00edd353a916f62ed51287e9cc161afab93a2d29d251116f",
-      "size": 927,
-      "normalized_sha256": "beaf738888bf9cdb00edd353a916f62ed51287e9cc161afab93a2d29d251116f"
+      "sha256": "91c6809b2372c1d6b76c689870ea1948a71ac6655b7e55fb45bfa72b328ad925",
+      "size": 968,
+      "normalized_sha256": "91c6809b2372c1d6b76c689870ea1948a71ac6655b7e55fb45bfa72b328ad925"
     },
     "install/install.ps1": {
       "role": "index",
@@ -969,15 +981,15 @@
     },
     "package-lock.json": {
       "role": "observe",
-      "sha256": "334dc6027c5d4b33883b07cc3abd6c142b76103e949808cce89c5a526ec3f507",
+      "sha256": "3bc24bb4087dfc8cc0f6aff720533a2a51d643bde4ef19c54fdaa53211f99640",
       "size": 147071,
-      "normalized_sha256": "334dc6027c5d4b33883b07cc3abd6c142b76103e949808cce89c5a526ec3f507"
+      "normalized_sha256": "3bc24bb4087dfc8cc0f6aff720533a2a51d643bde4ef19c54fdaa53211f99640"
     },
     "package.json": {
       "role": "index",
-      "sha256": "7dc56dc7fc1c92c42dd082ec83c5de6c97cd13d0658cc116ab8e2419aaa8edab",
+      "sha256": "90b9af319c6092b540b2f305be3ec46249f2f7d82a43ccaf0354f63129d45e20",
       "size": 3942,
-      "normalized_sha256": "7dc56dc7fc1c92c42dd082ec83c5de6c97cd13d0658cc116ab8e2419aaa8edab"
+      "normalized_sha256": "90b9af319c6092b540b2f305be3ec46249f2f7d82a43ccaf0354f63129d45e20"
     },
     "prompts.json": {
       "role": "index",
@@ -1062,6 +1074,12 @@
       "sha256": "da705d434c451e15e1be1f3e13c88779dc38c943cb056abea670f9249a2a6cd6",
       "size": 1295,
       "normalized_sha256": "da705d434c451e15e1be1f3e13c88779dc38c943cb056abea670f9249a2a6cd6"
+    },
+    "scripts/macos-adhoc-sign.mjs": {
+      "role": "index",
+      "sha256": "edbfd7943ed6c406e4a6d9af3355da146748c6f23b692a3128650a89f5d40bb3",
+      "size": 1873,
+      "normalized_sha256": "edbfd7943ed6c406e4a6d9af3355da146748c6f23b692a3128650a89f5d40bb3"
     },
     "scripts/parity-pi-oar.mjs": {
       "role": "index",
@@ -2043,15 +2061,21 @@
     },
     "test/desktop/app.test.mjs": {
       "role": "index",
-      "sha256": "aea5953c2a72ac61df7306bdae20a6c14ea3c4e517808c59a86510dde74a3072",
-      "size": 9350,
-      "normalized_sha256": "aea5953c2a72ac61df7306bdae20a6c14ea3c4e517808c59a86510dde74a3072"
+      "sha256": "b17d1342314cc9b4542f0de68df7fc39408b4b7b16bf8a187af4a3081871b97a",
+      "size": 12368,
+      "normalized_sha256": "b17d1342314cc9b4542f0de68df7fc39408b4b7b16bf8a187af4a3081871b97a"
     },
     "test/desktop/daemon.test.mjs": {
       "role": "index",
-      "sha256": "40abd65b515549f7966aac677fa7e53a801d29ea0ebe760aed77ff080448d78a",
-      "size": 3104,
-      "normalized_sha256": "40abd65b515549f7966aac677fa7e53a801d29ea0ebe760aed77ff080448d78a"
+      "sha256": "6339bde09012e5e488067bc8bede44efecd12746fcff76a734aa7ef7080de7dd",
+      "size": 3506,
+      "normalized_sha256": "6339bde09012e5e488067bc8bede44efecd12746fcff76a734aa7ef7080de7dd"
+    },
+    "test/desktop/macos-signing.test.mjs": {
+      "role": "index",
+      "sha256": "2be9c1265664f0cdb1d18930a4821dc5b3dd78348ea3863dcd7e94738770d893",
+      "size": 3666,
+      "normalized_sha256": "2be9c1265664f0cdb1d18930a4821dc5b3dd78348ea3863dcd7e94738770d893"
     },
     "test/desktop/package.test.mjs": {
       "role": "index",
@@ -2061,9 +2085,9 @@
     },
     "test/desktop/preload.test.mjs": {
       "role": "index",
-      "sha256": "5ed4a39608b00d39de6adc7830c19c888a4fc9c60a842be449dfddd946744c92",
-      "size": 2449,
-      "normalized_sha256": "5ed4a39608b00d39de6adc7830c19c888a4fc9c60a842be449dfddd946744c92"
+      "sha256": "ce1f3be460f7288a2d8505cf35b43a424a72da96a2f94427bf2d103a6fdee0a3",
+      "size": 3889,
+      "normalized_sha256": "ce1f3be460f7288a2d8505cf35b43a424a72da96a2f94427bf2d103a6fdee0a3"
     },
     "test/desktop/runtime.test.mjs": {
       "role": "index",
@@ -2073,9 +2097,9 @@
     },
     "test/desktop/updater-hook.test.mjs": {
       "role": "index",
-      "sha256": "32fc20c0430843e3e4ae57145b25e1331ad91920e258a5f503d013f8a09e5e8c",
-      "size": 3575,
-      "normalized_sha256": "32fc20c0430843e3e4ae57145b25e1331ad91920e258a5f503d013f8a09e5e8c"
+      "sha256": "b4cd9cf2ed2059273dae88a1315f5016ebbf45dd2573d2a718ceae1e9ab89b02",
+      "size": 4323,
+      "normalized_sha256": "b4cd9cf2ed2059273dae88a1315f5016ebbf45dd2573d2a718ceae1e9ab89b02"
     },
     "test/desktop/updater.test.mjs": {
       "role": "index",
@@ -2199,9 +2223,9 @@
     },
     "test/product/desktop-release-workflow.test.mjs": {
       "role": "index",
-      "sha256": "5eb77dcbbb161f5c381a483d76ada30ffafb709d3d7b76991aa5a173be7311bb",
-      "size": 4723,
-      "normalized_sha256": "5eb77dcbbb161f5c381a483d76ada30ffafb709d3d7b76991aa5a173be7311bb"
+      "sha256": "91c1fed2522b97a4a1a19d38261f9c2675cfb6093f67e30d08c56312336793b3",
+      "size": 5444,
+      "normalized_sha256": "91c1fed2522b97a4a1a19d38261f9c2675cfb6093f67e30d08c56312336793b3"
     },
     "test/product/docs-refs.test.mjs": {
       "role": "index",
@@ -2355,9 +2379,9 @@
     },
     "test/product/pack-manifest.test.mjs": {
       "role": "index",
-      "sha256": "0d0d7afefaf003aad08c19623a3e146bba7ad93f5d065198dffde44586cb3939",
-      "size": 4603,
-      "normalized_sha256": "0d0d7afefaf003aad08c19623a3e146bba7ad93f5d065198dffde44586cb3939"
+      "sha256": "d32f97a02a463b8fcb1ad916579c3d0fd79d801728de4673398421de44f2a663",
+      "size": 4630,
+      "normalized_sha256": "d32f97a02a463b8fcb1ad916579c3d0fd79d801728de4673398421de44f2a663"
     },
     "test/product/permissions-kinds.test.mjs": {
       "role": "index",

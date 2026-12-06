@@ -8,7 +8,7 @@
 |---|---|---|
 | 守护进程、认证、成员生命周期、隔离、ACP 执行、飞书事件与卡片、管理页 | 通过（离线 mock 飞书与 GitHub、假 ACP 智能体） | 本机冒烟通过：令牌登录、扫描识别 kimi 与 pi-acp、空状态页截图 |
 | 真实飞书长连接与群里端到端 | 未验证 | 需用户手动（见「用户手动验收」） |
-| 真实 Windows | 未验证：只有平台层命令构造与脚本语法测试。CI 的 Windows 矩阵暂时移出必过集合：假 ACP 智能体那批用例在 Windows 上 32 项失败（目录分类、probe、prompt、权限、取消、忙时排队、成员连接飞书超时），失败后进程不退、任务挂到 30 分钟被取消，与界面无关 | 单独立项 |
+| 真实 Windows | 桌面启动缺陷已修复，Windows CI 增加打包后 EXE 的 RunAsNode 冒烟；完整产品矩阵仍未启用：假 ACP 智能体那批用例在 Windows 上有 32 项既有失败（目录分类、probe、prompt、权限、取消、忙时排队、成员连接飞书超时） | 安装后启动与三个 Agent 仍需真机验证 |
 | 真实 GitHub App 创建 | 未验证：只有 Manifest 流程的 mock 测试 | 需用户手动 |
 | 例行任务 | 自动验证通过：cron 与时区、错过时间点、触发令牌、运行护栏、三种去向、批准策略、管理页 | 本机真机通过：立即运行、本机令牌触发、每 5 分钟自动运行与代办人私聊送达；群聊话题、睡眠唤醒与两小时批准超时待手动验证 |
 
@@ -150,6 +150,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps
 5. 验证私聊发送明确拒绝时回落到配置群，网络超时时不回落。此项待验证。
 
 本次真机验证使用 `lil-o` 与代办人私聊：立即运行 `r_90550d`、本机令牌触发 `r_aa4dec`、每 5 分钟自动运行 `r_2af9eb` 均为 `delivered`，交付记录包含确认时间；错误令牌返回 401；显式 `maxTokens: null` 清除了原有上限。测试任务与令牌已删除。群聊话题、批准卡片、睡眠唤醒与私聊回落仍待验证。
+
+### E. 桌面安装包
+
+- `v0.2.1` 的 macOS 未签名构建在打包前执行 ad-hoc 签名，构建目录、ZIP 和 DMG 内应用均通过 `codesign --verify --deep --strict`。用户仍需移除 quarantine；该签名不能替代 Apple 公证。
+- Windows 启动失败现在会显示可见错误页面；第二实例不再停止首个实例的守护进程；preload 使用 CommonJS；自动更新等待异步工厂完成。
+- Windows CI 与发布工作流执行打包后 EXE 的 `ELECTRON_RUN_AS_NODE=1` 冒烟，验证 ASAR 内 CLI 版本。真实 Windows 安装后启动仍待验证，诊断提示词见 [windows-startup-diagnostics.md](../windows-startup-diagnostics.md)。
 
 ## 六、已知残留风险
 
