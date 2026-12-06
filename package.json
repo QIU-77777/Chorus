@@ -1,6 +1,6 @@
 {
   "name": "@qiu77777/chorus",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "把本地 coding agent 接入飞书群协作：一个常驻守护进程加一个浏览器管理页面",
   "keywords": [
     "feishu",
@@ -87,7 +87,8 @@
     "@agentclientprotocol/sdk": "~1.9.0",
     "@larksuiteoapi/node-sdk": "^1.76.0",
     "croner": "^11.0.0",
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "electron": "^45.6.1",

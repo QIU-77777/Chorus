@@ -4,7 +4,7 @@
 
 `.github/workflows/desktop-ci.yml` 在每个拉取请求上检查桌面构建入口。根目录 `package.json` 同时提供 `test:desktop` 与 `desktop:build` 时，工作流在 macOS 与 Windows 上运行桌面单元测试及无签名构建检查。任一脚本不存在时，工作流跳过桌面测试和构建并正常结束。拉取请求工作流不读取签名证书。
 
-Windows 构建完成后，CI 与发布工作流设置 `ELECTRON_RUN_AS_NODE=1`，调用打包后的 `Chorus.exe` 执行 `resources\app.asar\bin\chorus.js --version`，断言输出为 `0.2.1`。该检查覆盖 ASAR 路径和 Electron Node 运行时，不启动 GUI 或守护进程。
+Windows 构建完成后，CI 与发布工作流设置 `ELECTRON_RUN_AS_NODE=1`，调用打包后的 `Chorus.exe` 执行 `resources\app.asar\bin\chorus.js --version`，断言输出为 `0.2.2`；随后再用同一个 `Chorus.exe` 运行一次临时探针脚本，`import` `resources\app.asar/src/agent/acp-process.js` 并断言成功。前一步只加载 CLI 自身，不会加载 ACP SDK——v0.2.1 正是因为 SDK 的 peer 依赖 `zod` 没被打进 `app.asar` 而启动失败，`--version` 没能暴露。两步合起来覆盖 ASAR 路径、Electron Node 运行时和随包依赖的完整性，不启动 GUI 或守护进程。
 
 ## 桌面构建契约
 
@@ -85,14 +85,14 @@ GitHub Actions 需要仓库的 **Contents: read and write** 权限。工作流�
 
 1. 合并桌面应用、自动更新和本发布工作流。
 2. 更新根目录 `package.json` 的版本号与锁文件，并提交到 `main`。
-3. 确认 `package.json` 的版本号与待发布标签一致。例如版本 `0.2.1` 对应标签 `v0.2.1`。
+3. 确认 `package.json` 的版本号与待发布标签一致。例如版本 `0.2.2` 对应标签 `v0.2.2`。
 4. 在 `main` 的最新提交上创建并推送标签：
 
    ```sh
    git switch main
    git pull --ff-only
-   git tag -a v0.2.1 -m "Release v0.2.1"
-   git push origin v0.2.1
+   git tag -a v0.2.2 -m "Release v0.2.2"
+   git push origin v0.2.2
    ```
 
 5. 在 GitHub Actions 中观察 `Desktop Release` 工作流。macOS 和 Windows 作业必须全部成功。

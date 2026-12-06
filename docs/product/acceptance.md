@@ -30,7 +30,7 @@
 | 10 | 前端零构建，原生 ES 模块与 Web Components；仅中文且文案集中；信息架构；空、加载、错误态；实时更新 | `admin-e2e.test.mjs`（Playwright：令牌登录、欢迎页、成员墙与实时状态、向导、详情各区块、设置、深色模式）；`admin-copy.test.mjs`（代码引用的文案键都已定义）；`status-map.test.mjs`；截图在 `screenshots/` | 通过 | 仅在 Chromium 系浏览器上跑过；Safari、Firefox 未验证 |
 | 11 | 群与协作：加入群聊、成员间互相可见、白名单人员选择器（默认仅创建者） | `feishu-hub.test.mjs`（群列表、群成员标出机器人、不在群 404、邀请指引、闸门、同伴通讯录、`visibleToMembers`）；`e2e-integration.test.mjs`「链路」（默认仅创建者；非名单的人点按钮被拒）；管理页「成员详情各区块」（人员选择器、互相可见开关） | 通过（离线） | 真实群里多个成员互相 @ 协作 |
 | 13 | npm 全局包 `chorus`；两份安装脚本；检查并安装 Node ≥ 20；装完启动、注册自启、打开浏览器 | `install-scripts.test.mjs`、`install-cli.test.mjs`、`pack-manifest.test.mjs`；`npm run smoke:install`（`npm pack` → 临时目录全局安装 → `chorus start`、健康检查、`stop`；再用 `install.sh` 安装、重复执行、`uninstall.sh --dry-run`）；`npm pack` 清单含全部运行时 JSON（`prompts.json`、`src/agent/agent-hints.json`、`src/agent/registry-snapshot.json`、`src/identity/passthrough.json`），不含 `docs/` 与测试 | 通过 | `install.ps1` 的真实执行；从 GitHub release 包安装（冒烟用本地 tgz） |
-| 14 | 运行时依赖尽量少：@larksuiteoapi/node-sdk、@agentclientprotocol/sdk | `package.json` 另含桌面更新依赖 `electron-updater`；例行任务 cron 解析使用无传递依赖的 `croner` 11；`playwright-core` 在 `devDependencies` | 通过 | — |
+| 14 | 运行时依赖尽量少：@larksuiteoapi/node-sdk、@agentclientprotocol/sdk | `package.json` 另含桌面更新依赖 `electron-updater`；例行任务 cron 解析使用无传递依赖的 `croner` 11；`playwright-core` 在 `devDependencies`；`zod` 是 @agentclientprotocol/sdk 的非可选 peer 依赖，必须显式列入 `dependencies`，否则 electron-builder 不会把它收进 `app.asar`（v0.2.2 修复） | 通过 | — |
 
 ## 二、Q12 四条验收标准
 

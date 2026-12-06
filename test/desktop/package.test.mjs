@@ -25,3 +25,24 @@ test('桌面脚本与 Electron 开发依赖已配置', () => {
   assert.match(builder, /^productName: Chorus$/m)
 })
 
+// electron-builder 只按 package.json 的 dependencies 树收集 node_modules，
+// 由 npm 自动补装的 peer 依赖不会被收进 app.asar。0.2.1 的 Windows 安装包
+// 就是因为 @agentclientprotocol/sdk 的 peer 依赖 zod 没被收集，启动时
+// ERR_MODULE_NOT_FOUND 直接打不开管理页面。这里静态守住这条规则。
+test('运行时依赖所需 peer 依赖必须显式写入 dependencies', () => {
+  const lock = JSON.parse(readFileSync(`${root}/package-lock.json`, 'utf8'))
+  const declared = new Set(Object.keys(pkg.dependencies))
+  const missing = []
+  for (const [path, entry] of Object.entries(lock.packages)) {
+    if (!path.startsWith('node_modules/')) continue
+    if (entry.dev || entry.optional) continue
+    const peers = entry.peerDependencies || {}
+    const meta = entry.peerDependenciesMeta || {}
+    for (const name of Object.keys(peers)) {
+      if (meta[name]?.optional) continue
+      if (!declared.has(name)) missing.push(`${path} 需要 ${name}@${peers[name]}`)
+    }
+  }
+  assert.deepEqual(missing, [], `以下 peer 依赖不会被打包：\n${missing.join('\n')}`)
+})
+
