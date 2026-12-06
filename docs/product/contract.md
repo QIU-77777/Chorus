@@ -697,7 +697,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 | 智体 | 说明 |
 |---|---|
 | `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
-| `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult` |
+| `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult`。握手超时按启动方式区分：直接启动 25 秒；`npx` / `uvx` 120 秒（首次要联网下载适配器包，超时被提前杀掉会在 npx 缓存里留下半装好的目录） |
 | `login({methodId, signal, onInteraction})` | 走 ACP `authenticate`；`onInteraction({url?, code?, message?})` 回调给 flow 展示 |
 | `start(member, {env, redactions?, vars?})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd`（环境主目录）。启动时先把档案里 MCP 的 `{{env.KEY}}` 用 `vars` 解析一遍，缺变量抛 `mcp_env_missing` |
 | `stop()` | 终止子进程（经 `platform.process.terminate`） |
@@ -815,7 +815,7 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 | `secrets.set/get/has/delete(ref)` | `security -i`（值经 stdin、base64）/ `find-generic-password -w` / `delete-generic-password`；not found → `get` 返回 null | PowerShell DPAPI：`ConvertFrom-SecureString` 加密，密文文件落 §2 位置 |
 | `process.spawnDetached(cmd, args, {cwd, env, logFile})` → `{pid}` | 新进程组，输出追加到 logFile | `detached`，隐藏窗口 |
 | `process.isAlive(pid)` / `terminate(pid, {graceMs})` | SIGTERM 进程组 → 超时 SIGKILL | `taskkill /T`，超时 `/F` |
-| `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT |
+| `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT；**可执行扩展名优先，空扩展名最后兜底**——npm 全局目录里同时有无扩展名的 POSIX shim 与 `.cmd`，前者在 Windows 上 spawn 不了（`ENOENT`） |
 | `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.qiguang.chorus.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`powershell -EncodedCommand` 执行 `Register-ScheduledTask`（触发器 AtLogOn 限定当前用户、`RunLevel Limited` 无需提权、`ExecutionTimeLimit` 为 0 以免 72 小时后连带结束守护进程）；删除用 `schtasks /Delete /TN … /F`，状态用 `schtasks /Query` |
 | `openBrowser(url)` | `open` | `rundll32 url.dll,FileProtocolHandler` |
 

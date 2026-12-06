@@ -3,7 +3,7 @@
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { BRAND, envValue } from '../brand.js'
 import {
   defaultExec,
@@ -95,7 +95,23 @@ export function createWin32Platform(opts = {}) {
     ]
   }
 
-  const exts = () => ['', ...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean)]
+  // npm 全局目录里每个命令行都有三份：无扩展名的 POSIX shim、.cmd、.ps1。
+  // Windows 打不开无扩展名的那份（它只是 shell 脚本，不是可执行文件），所以
+  // 必须按 PATHEXT 先找可执行的，再用 '' 兜底；顺序反了会让 which 返回
+  // ...\npm\opencode 这种路径，spawn 直接 ENOENT。
+  const exts = () => [...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean), '']
+  /**
+   * Windows 上「可执行」只看文件本身，没有 POSIX 权限位。
+   * 这里显式传 isFile，而不是用 host 的 process.platform 判断——同一份 win32 实现
+   * 也会在 mac/Linux 上被测试跑，跟着 host 走就会把 .cmd 判成不可执行。
+   */
+  const isWindowsFile = (p) => {
+    try {
+      return statSync(p).isFile()
+    } catch {
+      return false
+    }
+  }
 
   const processApi = {
     // Windows 没有进程组信号；detached 让子进程脱离控制台，终止时用 taskkill /T 带上子树
@@ -114,7 +130,7 @@ export function createWin32Platform(opts = {}) {
       await sleep(200)
       return !isPidAlive(pid)
     },
-    which: (bin, o = {}) => findInPath(bin, { env: o.env || env, extraDirs: userBinDirs(), exts: exts() }),
+    which: (bin, o = {}) => findInPath(bin, { env: o.env || env, extraDirs: userBinDirs(), exts: exts(), isFile: isWindowsFile }),
   }
 
   /**

@@ -176,7 +176,9 @@ function loadRegistryAgents(layout) {
     if (agents) return agents
   }
   const snapshot = read(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'agent', 'registry-snapshot.json'))
-  return snapshot?.agents || []
+  // read() 已经把快照里的 agents 数组取出来了，不要再 .agents 一次，
+  // 否则离线（守护进程还没拉过注册表）时 agent list 永远说读不到注册表
+  return snapshot || []
 }
 
 async function agentCommand(args, ctx) {
