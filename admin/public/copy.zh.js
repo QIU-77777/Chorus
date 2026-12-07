@@ -135,6 +135,7 @@ const zh = {
     history: '运行历史', noHistory: '还没有运行记录', skipped: '跳过', failed: '失败', delivered: '已送达', pass: '静默通过',
     saved: '例行任务已保存', deleted: '例行任务已删除', started: '已开始运行', recovered: '已恢复，失败计数已清零',
     summaryDaily: '每天', summaryWeekdays: '每周工作日', summaryInterval: '每', minutesUnit: '分钟', hoursUnit: '小时',
+    requiredHint: '带 * 的字段为必填项',
   },
   workspace: {
     viewAll: '查看全部活动',

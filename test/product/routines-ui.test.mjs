@@ -13,6 +13,43 @@ test.before(async () => {
 })
 test.after(async () => { await browser?.close(); await h?.close() })
 
+test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await ctx.newPage()
+  await page.goto(`${h.daemon.origin}/?mock=routines&latency=0#/m/atlas/routines`)
+  await page.getByTestId('routines-panel').waitFor()
+  await page.getByTestId('routine-add').click()
+  const dialog = page.locator('dialog')
+  await dialog.waitFor()
+
+  for (const name of ['名称', 'ID', '指令', '时区', '时刻', '目标群']) {
+    const label = dialog.locator('label').filter({ hasText: new RegExp(`^${name}`) }).first()
+    assert.equal(await label.locator('.required-mark').count(), 1, `${name} 缺少必填标记`)
+    assert.equal(await label.locator('input, textarea, select').evaluate((field) => field.required), true, `${name} 缺少 required 属性`)
+  }
+  for (const name of ['批准策略', '单次运行 token 上限', '代办人']) {
+    const label = dialog.locator('label').filter({ hasText: new RegExp(`^${name}`) }).first()
+    assert.equal(await label.locator('.required-mark').count(), 0, `${name} 不应标为必填`)
+  }
+
+  const checkbox = page.getByRole('checkbox', { name: '错过时补跑一次' })
+  const alignment = await checkbox.evaluate((field) => {
+    const label = field.closest('label')
+    const style = getComputedStyle(label)
+    const inputRect = field.getBoundingClientRect()
+    const labelRect = label.getBoundingClientRect()
+    return {
+      display: style.display,
+      alignItems: style.alignItems,
+      centerDelta: Math.abs((inputRect.top + inputRect.height / 2) - (labelRect.top + labelRect.height / 2)),
+    }
+  })
+  assert.equal(alignment.display, 'flex')
+  assert.equal(alignment.alignItems, 'center')
+  assert.ok(alignment.centerDelta < 2, `勾选框与文字未水平对齐: ${alignment.centerDelta}px`)
+  await ctx.close()
+})
+
 test('例行任务列表、编辑、令牌一次性显示与历史', { skip: skip }, async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await ctx.newPage()

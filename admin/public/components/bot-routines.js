@@ -10,6 +10,7 @@ import { runHref } from '../core/router.js'
 
 const base = (id) => `/api/members/${encodeURIComponent(id)}/routines`
 const tr = t.routines
+const fieldLabel = (text, required = false) => html`<span class="field-label">${text}${required ? html`<span class="required-mark" aria-hidden="true">*</span>` : null}</span>`
 
 function summary(r) {
   const { cron, tz } = r.schedule
@@ -99,23 +100,24 @@ function RoutineForm({ memberId, routine, onSaved }) {
   const port = location.port ? `:${location.port}` : ''
   return html`<form class="routine-form" onSubmit=${submit}>
     ${error ? html`<div class="field-error">${error}</div>` : null}
+    <div class="muted routine-form-hint">${tr.requiredHint}</div>
     <fieldset><legend>${tr.when}</legend><div class="muted">${summary({ schedule: form.schedule })}</div>
       <div class="form-grid"><label>${tr.advanced}<select class="input" value=${form.schedule.mode || 'daily'} onChange=${(e) => mode(e.target.value)}>
         <option value="minutes">${tr.minutes}</option><option value="hours">${tr.hours}</option><option value="daily">${tr.daily}</option><option value="weekdays">${tr.weekdays}</option><option value="advanced">${tr.advanced}</option>
       </select></label>
-      ${['minutes', 'hours'].includes(form.schedule.mode) ? html`<label>${tr.interval}<input class="input" type="number" min="5" max="60" value=${form.schedule.interval || 5} onInput=${(e) => set(['schedule', 'interval'], e.target.value)} /></label>` : html`<label>${tr.time}<input class="input" type="time" value=${form.schedule.time || '09:00'} onInput=${(e) => set(['schedule', 'time'], e.target.value)} /></label>`}
-      <label>${tr.timezone}<input class="input" required value=${form.schedule.tz} onInput=${(e) => set(['schedule', 'tz'], e.target.value)} /></label>
-      ${form.schedule.mode === 'advanced' ? html`<label>cron<input class="input" required value=${form.schedule.cron} onInput=${(e) => set(['schedule', 'cron'], e.target.value)} /></label>` : null}
+      ${['minutes', 'hours'].includes(form.schedule.mode) ? html`<label>${fieldLabel(tr.interval, true)}<input class="input" type="number" required min="5" max="60" value=${form.schedule.interval || 5} onInput=${(e) => set(['schedule', 'interval'], e.target.value)} /></label>` : html`<label>${fieldLabel(tr.time, true)}<input class="input" type="time" required value=${form.schedule.time || '09:00'} onInput=${(e) => set(['schedule', 'time'], e.target.value)} /></label>`}
+      <label>${fieldLabel(tr.timezone, true)}<input class="input" required value=${form.schedule.tz} onInput=${(e) => set(['schedule', 'tz'], e.target.value)} /></label>
+      ${form.schedule.mode === 'advanced' ? html`<label>${fieldLabel('cron', true)}<input class="input" required value=${form.schedule.cron} onInput=${(e) => set(['schedule', 'cron'], e.target.value)} /></label>` : null}
       <label class="row"><input type="checkbox" checked=${form.schedule.catchUp === 'once'} onChange=${(e) => set(['schedule', 'catchUp'], e.target.checked ? 'once' : 'skip')} />${tr.catchUp}</label></div>
     </fieldset>
-    <fieldset><legend>${tr.what}</legend><label>${tr.name}<input class="input" required maxlength="80" value=${form.name} onInput=${(e) => set(['name'], e.target.value)} /></label>
-      ${!routine ? html`<label>ID<input class="input" required pattern="[a-z0-9][a-z0-9-]{0,31}" value=${form.id} onInput=${(e) => set(['id'], e.target.value)} /></label>` : null}
-      <label>${tr.instruction}<textarea class="input" required maxlength="4000" rows="6" value=${form.instruction} onInput=${(e) => set(['instruction'], e.target.value)} /></label>
+    <fieldset><legend>${tr.what}</legend><label>${fieldLabel(tr.name, true)}<input class="input" required maxlength="80" value=${form.name} onInput=${(e) => set(['name'], e.target.value)} /></label>
+      ${!routine ? html`<label>${fieldLabel('ID', true)}<input class="input" required pattern="[a-z0-9][a-z0-9-]{0,31}" value=${form.id} onInput=${(e) => set(['id'], e.target.value)} /></label>` : null}
+      <label>${fieldLabel(tr.instruction, true)}<textarea class="input" required maxlength="4000" rows="6" value=${form.instruction} onInput=${(e) => set(['instruction'], e.target.value)} /></label>
       <label>${tr.approval}<select class="input" value=${form.approval} onChange=${(e) => set(['approval'], e.target.value)}><option value="inherit">${tr.inherit}</option><option value="allow-all">${tr.allowAll}</option><option value="ask-all">${tr.askAll}</option></select></label>
       <label>${tr.maxTokens}<input class="input" type="number" min="1" value=${form.limits.maxTokens || ''} onInput=${(e) => set(['limits', 'maxTokens'], e.target.value)} /></label>
     </fieldset>
     <fieldset><legend>${tr.where}</legend><div class="form-grid"><label>${tr.where}<select class="input" value=${form.delivery.kind} onChange=${(e) => set(['delivery', 'kind'], e.target.value)}><option value="chat">${tr.chat}</option><option value="topic">${tr.topic}</option><option value="dm">${tr.dm}</option></select></label>
-      ${form.delivery.kind !== 'dm' ? html`<label>${tr.target}<select class="input" required value=${form.delivery.chatId || ''} onChange=${(e) => set(['delivery', 'chatId'], e.target.value)}><option value="">—</option>${chats.map((c) => html`<option value=${c.chat_id || c.chatId}>${c.name || c.chat_id || c.chatId}</option>`)}</select></label>` : html`<label>${tr.fallback}<select class="input" value=${form.delivery.fallbackChatId || ''} onChange=${(e) => set(['delivery', 'fallbackChatId'], e.target.value || null)}><option value="">—</option>${chats.map((c) => html`<option value=${c.chat_id || c.chatId}>${c.name || c.chat_id || c.chatId}</option>`)}</select></label>`}
+      ${form.delivery.kind !== 'dm' ? html`<label>${fieldLabel(tr.target, true)}<select class="input" required value=${form.delivery.chatId || ''} onChange=${(e) => set(['delivery', 'chatId'], e.target.value)}><option value="">—</option>${chats.map((c) => html`<option value=${c.chat_id || c.chatId}>${c.name || c.chat_id || c.chatId}</option>`)}</select></label>` : html`<label>${tr.fallback}<select class="input" value=${form.delivery.fallbackChatId || ''} onChange=${(e) => set(['delivery', 'fallbackChatId'], e.target.value || null)}><option value="">—</option>${chats.map((c) => html`<option value=${c.chat_id || c.chatId}>${c.name || c.chat_id || c.chatId}</option>`)}</select></label>`}
       <label>${tr.delegate}<input class="input" value=${form.delivery.delegate || ''} placeholder="ou_..." onInput=${(e) => set(['delivery', 'delegate'], e.target.value || null)} /></label></div>
       ${!form.delivery.delegate ? html`<div class="muted">${tr.delegateMissing} <a href=${`#/m/${memberId}/collaborate`}>${tr.bindDelegate}</a></div>` : null}
     </fieldset>
