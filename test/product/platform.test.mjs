@@ -281,6 +281,29 @@ test('Windows：which 使用 PATHEXT，userBinDirs 含 npm 全局目录', () => 
   } finally { t.cleanup() }
 })
 
+test('Windows：which 优先 PATHEXT 可执行文件，不返回同名的无扩展名脚本', () => {
+  const t = tempHome()
+  try {
+    const dir = join(t.dir, 'bin')
+    mkdirSync(dir, { recursive: true })
+    // npm 在 Windows 上给每个命令同时装 `npx`（给 Git Bash 用的 sh 脚本，无扩展名）与 `npx.cmd`。
+    // 空扩展名排在前面会先命中 sh 脚本，spawn 时直接 ENOENT，探测/启动全部失败。
+    for (const [name, body] of [['npx', '#!/bin/sh\n'], ['npx.cmd', '@echo off\r\n'], ['bare-tool', '']]) {
+      const file = join(dir, name)
+      writeFileSync(file, body)
+      chmodSync(file, 0o755)
+    }
+    const p = createPlatform({
+      platform: 'win32',
+      homeDir: t.dir,
+      env: { PATH: dir, PATHEXT: '.COM;.EXE;.BAT;.CMD', APPDATA: join(t.dir, 'AppData', 'Roaming') },
+    })
+    assert.equal(p.process.which('npx'), join(dir, 'npx.cmd'))
+    // 只发布无扩展名二进制的工具仍然要能找到
+    assert.equal(p.process.which('bare-tool'), join(dir, 'bare-tool'))
+  } finally { t.cleanup() }
+})
+
 test('atomicWriteJson：不留临时文件，权限 600', { skip: process.platform === 'win32' ? 'Windows 不使用 POSIX 权限位' : false }, () => {
   const t = tempHome()
   try {

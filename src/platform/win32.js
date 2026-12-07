@@ -95,7 +95,10 @@ export function createWin32Platform(opts = {}) {
     ]
   }
 
-  const exts = () => ['', ...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean)]
+  // 顺序要紧：npm 在 Windows 上同时装 `npx`（给 Git Bash 用的 sh 脚本，无扩展名）和 `npx.cmd`。
+  // 空扩展名排在前面会先命中那个 sh 脚本，spawn 直接 ENOENT。先试 PATHEXT 里的真实可执行文件，
+  // 末尾的 '' 保留为兜底：少数工具确实只发布无扩展名的本机二进制。
+  const exts = () => [...String(env.PATHEXT || '.COM;.EXE;.BAT;.CMD').toLowerCase().split(';').filter(Boolean), '']
 
   const processApi = {
     // Windows 没有进程组信号；detached 让子进程脱离控制台，终止时用 taskkill /T 带上子树
