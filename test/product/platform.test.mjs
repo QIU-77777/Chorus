@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { createPlatform } from '../../src/platform/index.js'
 import { POWERSHELL_SCRIPTS } from '../../src/platform/win32.js'
-import { makeSecretRef, parseSecretRef, isSecretRef, findInPath, atomicWriteJson, spawnSpec } from '../../src/platform/common.js'
+import { makeSecretRef, parseSecretRef, isSecretRef, findInPath, atomicWriteJson, defaultExec } from '../../src/platform/common.js'
 import { BRAND } from '../../src/brand.js'
 import { createLayout } from '../../src/layout.js'
 import { tempHome } from './helpers.mjs'
@@ -294,22 +294,29 @@ test('Windows：which 使用 PATHEXT，userBinDirs 含 npm 全局目录', () => 
   } finally { t.cleanup() }
 })
 
-test('spawnSpec：Windows 的 .cmd / .bat 交给 shell，其余原样', () => {
-  assert.deepEqual(spawnSpec('C:\\Program Files\\nodejs\\npx.cmd', ['-y', '@scope/pkg@1'], { platformId: 'win32' }), {
-    command: '"C:\\Program Files\\nodejs\\npx.cmd"',
-    args: ['-y', '@scope/pkg@1'],
-    shell: true,
-  })
-  assert.deepEqual(spawnSpec('C:\\tools\\agent.exe', ['acp'], { platformId: 'win32' }), {
-    command: 'C:\\tools\\agent.exe',
-    args: ['acp'],
-    shell: false,
-  })
-  assert.deepEqual(spawnSpec('/usr/local/bin/agent', ['acp'], { platformId: 'darwin' }), {
-    command: '/usr/local/bin/agent',
-    args: ['acp'],
-    shell: false,
-  })
+test('defaultExec：参数按字面传递，shell 元字符不会被执行', { skip: process.platform === 'win32' ? 'Windows 上使用 .cmd 专用用例' : false }, async () => {
+  const t = tempHome()
+  try {
+    const script = join(t.dir, 'echo-args')
+    writeFileSync(script, '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(2)))\n')
+    chmodSync(script, 0o755)
+    const args = ['a&b', 'x|y', '<in>', '^caret', '%PATH%', '!bang', '(paren)', 'quote"inside', 'two words']
+    const r = await defaultExec(script, args)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), args)
+  } finally { t.cleanup() }
+})
+
+test('defaultExec：Windows .cmd 的参数按字面传递', { skip: process.platform === 'win32' ? false : '仅在 Windows 上验证 cmd.exe 转义' }, async () => {
+  const t = tempHome()
+  try {
+    const script = join(t.dir, 'echo-args.cmd')
+    writeFileSync(script, '@echo off\r\nnode -e "process.stdout.write(JSON.stringify(process.argv.slice(1)))" %*\r\n')
+    const args = ['a&b', 'x|y', '<in>', '^caret', '%PATH%', '!bang', '(paren)', 'quote"inside', 'two words']
+    const r = await defaultExec(script, args)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), args)
+  } finally { t.cleanup() }
 })
 
 test('atomicWriteJson：不留临时文件，权限 600', { skip: process.platform === 'win32' ? 'Windows 不使用 POSIX 权限位' : false }, () => {

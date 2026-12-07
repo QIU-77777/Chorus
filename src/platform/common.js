@@ -2,11 +2,13 @@
  * Platform 各实现共用的小工具。只放与操作系统无关的逻辑；
  * 凡是命令行参数、路径分隔符、系统命令不同的地方留在各平台文件里。
  */
-import { spawn } from 'node:child_process'
+import spawn from 'cross-spawn'
 import { mkdirSync, writeFileSync, renameSync, openSync, closeSync, statSync, chmodSync } from 'node:fs'
 import { dirname, join, delimiter } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { MEMBER_ID_RE, SECRET_KEY_RE } from '../layout.js'
+
+export { spawn }
 
 /**
  * @typedef {{code:number, stdout:string, stderr:string, error?:Error}} ExecResult
@@ -14,38 +16,20 @@ import { MEMBER_ID_RE, SECRET_KEY_RE } from '../layout.js'
  */
 
 /**
- * Windows 上 .cmd / .bat 不是可执行文件，CreateProcess 打不开，必须交给 shell 解释，
- * 参数自行加引号（路径里常有空格）。npm 全局安装的命令行都是 .cmd（例如 npx.cmd）。
- * @param {string} command
- * @param {string[]} args
- * @param {{platformId?:string}} [o]
- * @returns {{command:string, args:string[], shell:boolean}}
- */
-export function spawnSpec(command, args, { platformId = process.platform } = {}) {
-  if (platformId === 'win32' && /\.(cmd|bat)$/i.test(command)) {
-    const q = (s) => (/[\s"]/.test(s) ? `"${String(s).replace(/"/g, '\\"')}"` : String(s))
-    return { command: q(command), args: args.map(q), shell: true }
-  }
-  return { command, args, shell: false }
-}
-
-/**
- * 默认命令执行器：不经过 shell，不因非零退出码 reject（调用方按 code 判断）。
+ * 默认命令执行器：不因非零退出码 reject（调用方按 code 判断）。
  * input 通过 stdin 写入——密钥只走 stdin，避免出现在进程列表里。
- * Windows 的 .cmd / .bat 需要 shell，交给 spawnSpec 处理。
+ * cross-spawn 在 Windows 上解析 .cmd / .bat 并安全转义参数，避免命令注入。
  * @type {Exec}
  */
 export function defaultExec(file, args, { input, env, cwd, timeoutMs = 30_000 } = {}) {
   return new Promise((resolve) => {
     let child
     try {
-      const spec = spawnSpec(file, args)
-      child = spawn(spec.command, spec.args, {
+      child = spawn(file, args, {
         env: env || process.env,
         cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
-        shell: spec.shell,
       })
     } catch (error) {
       resolve({ code: -1, stdout: '', stderr: String(error.message), error })

@@ -697,7 +697,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 | 智体 | 说明 |
 |---|---|
 | `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
-| `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult`。握手超时按启动方式区分：直接启动 25 秒；`npx` / `uvx` 120 秒（首次要联网下载适配器包，超时被提前杀掉会在 npx 缓存里留下半装好的目录） |
+| `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult` |
 | `login({methodId, signal, onInteraction})` | 走 ACP `authenticate`；`onInteraction({url?, code?, message?})` 回调给 flow 展示 |
 | `start(member, {env, redactions?, vars?})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd`（环境主目录）。启动时先把档案里 MCP 的 `{{env.KEY}}` 用 `vars` 解析一遍，缺变量抛 `mcp_env_missing` |
 | `stop()` | 终止子进程（经 `platform.process.terminate`） |

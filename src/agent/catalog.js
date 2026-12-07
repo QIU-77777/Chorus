@@ -14,13 +14,6 @@ import { launchCandidates } from './registry.js'
 
 export const PROBE_TTL_MS = 10 * 60_000
 const PROBE_CONCURRENCY = 3
-/**
- * 握手超时。直接启动本机已装的适配器很快；npx / uvx 第一次跑要先联网下载适配器包，
- * 25 秒经常不够——超时被掐掉还会在 npx 缓存里留下半装好的目录，之后就一直是
- * 「找不到文件」。首次扫描给足时间，第二次起走缓存。
- */
-const PROBE_TIMEOUT_MS = { direct: 25_000, npx: 120_000, uvx: 120_000 }
-const probeTimeoutOf = (launch) => PROBE_TIMEOUT_MS[launch?.via] ?? 25_000
 const LOGIN_CAPABILITY = { acp: 'acp', terminal: 'terminal', none: 'none' }
 
 function loginCapabilityOf(methods) {
@@ -179,7 +172,7 @@ export class AgentCatalog {
     if (!det.installed) {
       delete this.probes[registryId]
     } else {
-      const r = await probeLaunch({ launch: det.launch, env: this.baseEnv(), probeCwd: this.probeCwd, platform: this.platform, logger: this.logger, timeoutMs: probeTimeoutOf(det.launch) })
+      const r = await probeLaunch({ launch: det.launch, env: this.baseEnv(), probeCwd: this.probeCwd, platform: this.platform, logger: this.logger })
       // 适配器握手报的是适配器包版本；底层产品装了的话，产品版本才是用户认得的那个
       const productVersion = det.productBin
         ? await productVersionOf(det.productBin, { execFile: this.exec })
