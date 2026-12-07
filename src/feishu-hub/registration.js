@@ -13,7 +13,17 @@
  *     -> 400 {error:'authorization_pending'|'slow_down'|'access_denied'|'expired_token'}
  *        200 {client_id, client_secret, user_info:{open_id, tenant_brand}}
  */
+import { gzipSync } from 'node:zlib'
 import { FeishuApiError } from './api.js'
+
+/** 与飞书 Node SDK 一致：JSON → gzip → base64url，无填充。 */
+function encodeAddons(addons) {
+  return gzipSync(Buffer.from(JSON.stringify(addons), 'utf8'))
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '')
+}
 
 const sleep = (ms, signal) =>
   new Promise((resolve, reject) => {
@@ -29,7 +39,7 @@ const sleep = (ms, signal) =>
     signal?.addEventListener('abort', onAbort, { once: true })
   })
 
-export async function beginRegistration(api, domain, { signal } = {}) {
+export async function beginRegistration(api, domain, { signal, addons } = {}) {
   const { status, json } = await api.registration(
     domain,
     { action: 'begin', archetype: 'PersonalAgent', auth_method: 'client_secret', request_user_info: 'open_id' },
@@ -38,11 +48,12 @@ export async function beginRegistration(api, domain, { signal } = {}) {
   if (status >= 400 || !json?.device_code) {
     throw new FeishuApiError('registration_unavailable', '飞书暂时无法发起扫码创建，请稍后重试，或改用「已有应用」手动填写', { status })
   }
-  const verificationUrl = json.verification_uri_complete || `${json.verification_uri}?user_code=${encodeURIComponent(json.user_code || '')}`
+  const verificationUrl = new URL(json.verification_uri_complete || `${json.verification_uri}?user_code=${encodeURIComponent(json.user_code || '')}`)
+  if (addons) verificationUrl.searchParams.set('addons', encodeAddons(addons))
   return {
     deviceCode: json.device_code,
     userCode: json.user_code || null,
-    verificationUrl,
+    verificationUrl: verificationUrl.toString(),
     expiresInSec: Number(json.expires_in) || 600,
     intervalSec: Number(json.interval) > 0 ? Number(json.interval) : 5,
   }

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { startTestDaemon } from './helpers.mjs'
 import { startFeishuMock, fakeWs } from './feishu-mock.mjs'
+import { gunzipSync } from 'node:zlib'
 import { createFeishuHubModule } from '../../src/feishu-hub/index.js'
 import { SCOPES } from '../../src/feishu-hub/requirements.js'
 
@@ -52,7 +53,13 @@ test('扫码建应用：scan(awaiting_user，带链接与用户码) → permissi
     const id = r.json.id
 
     const scan = await e.until(id, (f) => f.step === 'scan' && f.state === 'awaiting_user')
-    assert.equal(scan.data.verificationUrl, 'https://open.feishu.cn/page/launcher?user_code=ABCD-1234')
+    const scanUrl = new URL(scan.data.verificationUrl)
+    assert.equal(scanUrl.searchParams.get('user_code'), 'ABCD-1234')
+    const addons = JSON.parse(gunzipSync(Buffer.from(scanUrl.searchParams.get('addons'), 'base64url')).toString())
+    assert.deepEqual(addons.scopes.tenant, ALL)
+    assert.deepEqual(addons.events.items.tenant, ['im.message.receive_v1'])
+    assert.deepEqual(addons.callbacks.items, ['card.action.trigger'])
+    for (const scope of ['im:message.reactions:read', 'im:message.reactions:write_only', 'im:message.pins:read']) assert.ok(ALL.includes(scope), `权限清单缺少 ${scope}`)
     assert.equal(scan.data.userCode, 'ABCD-1234')
     assert.equal(scan.data.qrText, scan.data.verificationUrl)
     assert.ok(Date.parse(scan.data.expiresAt) > Date.now())

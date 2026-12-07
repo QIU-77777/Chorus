@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T10:26:25Z",
-  "updated_at": "2026-12-07T11:45:11Z",
+  "updated_at": "2026-12-07T14:57:44Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -59,9 +59,9 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "59066a23ac6c515d011d56f4126588b416d433459d523fe2980230e73c486ef1",
-      "size": 33166,
-      "normalized_sha256": "59066a23ac6c515d011d56f4126588b416d433459d523fe2980230e73c486ef1"
+      "sha256": "e2ce00b091c356d3cdd63b0871b13954ec56fc367528e85a83c287245e3b3ef3",
+      "size": 34228,
+      "normalized_sha256": "e2ce00b091c356d3cdd63b0871b13954ec56fc367528e85a83c287245e3b3ef3"
     },
     "admin/backends.js": {
       "role": "index",
@@ -513,9 +513,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "f8f7c24378f33d0eb4591a467e73d9b63d6761e27974943d45b1ca4db455089e",
-      "size": 118459,
-      "normalized_sha256": "f8f7c24378f33d0eb4591a467e73d9b63d6761e27974943d45b1ca4db455089e"
+      "sha256": "87ee30347d03b43be8b187415a8c85e5101de985e7287ed760d677ecbbc06900",
+      "size": 118829,
+      "normalized_sha256": "87ee30347d03b43be8b187415a8c85e5101de985e7287ed760d677ecbbc06900"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1701,15 +1701,15 @@
     },
     "src/feishu-hub/registration.js": {
       "role": "index",
-      "sha256": "75169c0f5af3204160b88c64a019b44cb92eae0853bd0539df54654e51d35f60",
-      "size": 3985,
-      "normalized_sha256": "75169c0f5af3204160b88c64a019b44cb92eae0853bd0539df54654e51d35f60"
+      "sha256": "61498813c4b5d5a6ba200a3210e161b399b9384d74c3262f142d55b10c9640a8",
+      "size": 4420,
+      "normalized_sha256": "61498813c4b5d5a6ba200a3210e161b399b9384d74c3262f142d55b10c9640a8"
     },
     "src/feishu-hub/requirements.js": {
       "role": "index",
-      "sha256": "8a4bec3c4922f4082947ceaccbeb1e53aeabf38deb2ebd99ed74c4863e3ee1e6",
-      "size": 3874,
-      "normalized_sha256": "8a4bec3c4922f4082947ceaccbeb1e53aeabf38deb2ebd99ed74c4863e3ee1e6"
+      "sha256": "c169860321074f7f797b186890f7ccea561943b59ae0ee694659d4f763a5b158",
+      "size": 4510,
+      "normalized_sha256": "c169860321074f7f797b186890f7ccea561943b59ae0ee694659d4f763a5b158"
     },
     "src/feishu-hub/routes.js": {
       "role": "index",
@@ -1719,9 +1719,9 @@
     },
     "src/feishu-hub/setup-flows.js": {
       "role": "index",
-      "sha256": "83e881a4699dc0a85c3f2f832bbeaaf7ebb5631ae9216ab593e3800f10918969",
-      "size": 11019,
-      "normalized_sha256": "83e881a4699dc0a85c3f2f832bbeaaf7ebb5631ae9216ab593e3800f10918969"
+      "sha256": "37361dba7eb0fffde4fd0806d8dd42510c1a564026049ed39e0f3054e17445b6",
+      "size": 11069,
+      "normalized_sha256": "37361dba7eb0fffde4fd0806d8dd42510c1a564026049ed39e0f3054e17445b6"
     },
     "src/feishu-hub/workspace.js": {
       "role": "index",
@@ -2277,9 +2277,9 @@
     },
     "test/product/feishu-wizard.test.mjs": {
       "role": "index",
-      "sha256": "92a0ef66cd333e1a90dae8d6d7057cb15faafb799de1174fc35e4e4757d16f35",
-      "size": 19647,
-      "normalized_sha256": "92a0ef66cd333e1a90dae8d6d7057cb15faafb799de1174fc35e4e4757d16f35"
+      "sha256": "8cf3d8e67c84034f2ab37d9a2a38cab93ca1c1752ac523815ab2433d2a371d1c",
+      "size": 20191,
+      "normalized_sha256": "8cf3d8e67c84034f2ab37d9a2a38cab93ca1c1752ac523815ab2433d2a371d1c"
     },
     "test/product/flows-events.test.mjs": {
       "role": "index",

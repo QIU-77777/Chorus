@@ -9,7 +9,7 @@ import { ApiError } from '../daemon/api-error.js'
 import { parseSecretRef, isInternalScope } from '../platform/common.js'
 import { createFeishuApi } from './api.js'
 import { beginRegistration, pollRegistration } from './registration.js'
-import { buildCopyText, consoleUrls, normDomain, SCOPES } from './requirements.js'
+import { buildCopyText, consoleUrls, normDomain, registrationAddons, SCOPES } from './requirements.js'
 import { createLarkCli } from './lark-cli.js'
 
 const sleepWake = (ms, signal, wake) =>
@@ -173,7 +173,7 @@ export function createSetupFlows(ctx, deps = {}) {
         params: { domain: dom },
         prepare: async (h, ctl) => {
           h.update({ state: 'running', step: 'scan' })
-          const session = await beginRegistration(api, dom, { signal: h.signal })
+          const session = await beginRegistration(api, dom, { signal: h.signal, addons: registrationAddons() })
           h.update({
             state: 'awaiting_user',
             step: 'scan',

@@ -104,7 +104,7 @@ node --version
 ### 2. 克隆项目并安装依赖
 
 ```sh
-git clone https://github.com/QIU-77777/Chorus.git
+git clone --depth 1 --single-branch https://github.com/QIU-77777/Chorus.git
 cd Chorus
 npm ci
 ```
@@ -159,9 +159,34 @@ node bin/chorus.js open --no-open
 
 1. 进入 Bot 的「账号」页，点「配置飞书」。
 2. 选择扫码创建应用，或填写已有飞书应用的 App ID 和 App Secret。
-3. 按页面清单开启机器人能力、开通权限，并将事件订阅方式设置为「使用长连接接收事件」。
+3. 扫码创建会把 Chorus 所需的权限、事件和回调预填到飞书确认页，用户确认后生效；如果选择已有应用，或平台没有自动开通，仍需按页面清单补充并发布新版本。
 4. 等待页面显示飞书已连接。
 5. 在「协作」页选择「邀请到新的群聊」，按指引把 Bot 加入飞书群。
+
+扫码创建使用飞书默认智能体模板，并额外申请 Chorus 所需权限。默认模板权限较多，包含文档、云空间等 Chorus 当前不使用的权限；飞书只支持在默认模板上增量添加，不能在扫码流程中删减这些默认权限。
+
+如果使用已有应用或需要手动补齐，Chorus 必需的应用身份权限是：
+
+```text
+im:message
+im:message:send_as_bot
+im:message.p2p_msg:readonly
+im:message.group_at_msg:readonly
+im:chat:readonly
+im:chat.members:read
+im:message.reactions:read
+im:message.reactions:write_only
+```
+
+可选权限：
+
+```text
+im:message.group_msg      话题近况、未 @ 接手
+im:message:readonly       拉取话题历史消息
+im:message.pins:read      通过 Pin 指定默认接手人
+```
+
+事件订阅使用长连接，添加 `im.message.receive_v1`；回调添加 `card.action.trigger`。补充权限后需要发布应用新版本，必要时等待管理员审批。
 
 然后在群里 @ 这个 Bot。Bot 接受任务后会在消息上添加 `Get`，完成后发送答复并添加 `DONE`。启动、Agent 或飞书配置有问题时，查看下面的「常见问题」。
 

@@ -11,8 +11,11 @@ export const SCOPES = [
   { scope: 'im:message.group_at_msg:readonly', reason: '读取群里 @ 机器人的消息', required: true },
   { scope: 'im:chat:readonly', reason: '读取机器人所在的群与群名', required: true },
   { scope: 'im:chat.members:read', reason: '读取群成员，用于选择谁能使唤成员', required: true },
+  { scope: 'im:message.reactions:read', reason: '恢复和清理任务表情', required: true },
+  { scope: 'im:message.reactions:write_only', reason: '添加和删除任务表情', required: true },
   { scope: 'im:message.group_msg', reason: '补充话题近况、未 @ 时接手', required: false },
   { scope: 'im:message:readonly', reason: '拉取话题历史消息', required: false },
+  { scope: 'im:message.pins:read', reason: '读取 Pin 指定的默认接手人', required: false },
 ]
 
 export const EVENTS = [
@@ -70,6 +73,15 @@ export function buildCopyText(only = {}) {
     )
   }
   return lines.join('\n').trim()
+}
+
+/** 扫码创建时预填到飞书确认页的增量权限、事件与回调。 */
+export function registrationAddons() {
+  return {
+    scopes: { tenant: SCOPES.map((s) => s.scope), user: [] },
+    events: { items: { tenant: EVENTS.map((e) => e.event), user: [] } },
+    callbacks: { items: CALLBACKS.map((c) => c.callback) },
+  }
 }
 
 /** GET /api/feishu/requirements 的响应体 */
