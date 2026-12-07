@@ -9,7 +9,32 @@ Chorus 在你的电脑上运行一个常驻守护进程，并提供一个只在�
 
 ---
 
-## 安装
+## 安装方式一：发送提示词给 Agent（推荐）
+
+> 三种安装方式任选其一，不要同时执行。本方式适合已经在自己电脑上使用 Claude Code、Codex、Cursor、OpenCode 等 Agent 的用户：把下面整段提示词发给 Agent，由它完成安装、启动和基础说明。
+
+把下面这段提示词完整发送给你的 Agent：
+
+```text
+你是我的本机安装助手。请帮我安装并启动 Chorus，然后用中文说明它是什么、怎么用。
+
+要求：
+1. 先判断系统是 macOS 还是 Windows，并检查 Node、Git 和 Chorus 是否已经安装。已经存在的工具不要重复安装。
+2. 只使用 Chorus 官方安装脚本，不要从第三方网站复制命令：
+   - macOS：curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.sh | sh
+   - Windows：iwr -useb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.ps1 -OutFile "$env:TEMP\chorus-install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps1"
+3. 如果 Chorus 已经安装并在运行，不要重复安装，直接继续第 4 步。
+4. 安装完成后执行 chorus status 和 chorus open --no-open，把一次性管理链接给我。不要公开这个链接。
+5. 用 3–5 句话说明：Chorus 是本地守护进程加网页 Admin；一个 Bot 等于一个本地 coding Agent 加可选飞书应用；Bot 配置、会话和运行记录都保存在本机。
+6. 告诉我接下来怎么操作：打开 Admin → 新建 Bot → 选择本地 Agent → 选择项目目录 → 先在管理工作台测试 → 需要时再绑定飞书并拉进群。
+7. 使用网页版 Admin，不要安装 Electron 桌面版。
+8. 如果安装失败，保留完整错误输出并停止，不要关闭系统安全功能，不要删除现有数据。
+9. 除了安装 Chorus 所需的文件和数据目录，不要修改其他项目，不要发布代码。
+```
+
+## 安装方式二：一键安装脚本
+
+> 三种安装方式任选其一，不要同时执行。本方式适合大多数新用户：自动准备 Node、启动守护进程并打开网页版 Admin，不需要安装 Git。
 
 **macOS**（在终端里执行）：
 
@@ -41,13 +66,28 @@ npm install -g https://github.com/QIU-77777/Chorus/releases/latest/download/chor
 chorus start
 ```
 
-卸载：`sh install/uninstall.sh`（Windows 为 `install\uninstall.ps1`）。脚本会停止守护进程、移除开机自启，并询问是否保留数据目录。
+卸载：运行官方卸载脚本。脚本会停止守护进程、移除开机自启，并询问是否保留数据目录。
+
+**macOS**：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/uninstall.sh | sh
+```
+
+**Windows**：
+
+```powershell
+iwr -usb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/uninstall.ps1 -OutFile "$env:TEMP\chorus-uninstall.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-uninstall.ps1"
+```
 
 ---
 
-## 从源码创建第一个 Bot
+## 安装方式三：从源码创建第一个 Bot
 
-适合想直接使用仓库代码的新用户。完成后，你会在本机运行 Chorus，创建一个绑定本地 Agent 的 Bot，并把它接入飞书群。
+> 三种安装方式任选其一，不要同时执行。本方式适合需要修改 Chorus 代码或使用仓库版本的开发者：需要先安装 Git 和 Node.js 22 LTS。
+
+从源码安装后，按下面步骤创建第一个绑定本地 Agent 的 Bot，并把它接入飞书群。
 
 ### 1. 准备环境
 
@@ -125,11 +165,40 @@ node bin/chorus.js open --no-open
 
 然后在群里 @ 这个 Bot。Bot 接受任务后会在消息上添加 `Get`，完成后发送答复并添加 `DONE`。启动、Agent 或飞书配置有问题时，查看下面的「常见问题」。
 
+### 8. 卸载源码安装
+
+卸载前先备份需要保留的 Bot 配置、会话、日志和项目文件。下面的操作会删除 Chorus 数据目录。
+
+**macOS**，在项目目录中执行：
+
+```sh
+node bin/chorus.js stop
+node bin/chorus.js autostart disable
+cd ..
+rm -rf Chorus ~/.chorus
+```
+
+**Windows**，在项目目录的 PowerShell 中执行：
+
+```powershell
+node bin\chorus.js stop
+node bin\chorus.js autostart disable
+cd ..
+Remove-Item -Recurse -Force .\Chorus
+Remove-Item -Recurse -Force "$env:APPDATA\chorus"
+```
+
+如果项目目录不叫 `Chorus`，把删除命令中的目录名改成实际名称。如果设置过 `CHORUS_HOME`，删除那个自定义目录，不要只删除默认目录。
+
+macOS 还需要打开「钥匙串访问」，搜索服务 `chorus`，删除所有 Chorus 条目。Windows 的 DPAPI 密钥文件位于数据目录中，会随数据目录一起删除。
+
+本地 Agent 和飞书应用独立于 Chorus。需要彻底清理时，请另外卸载不再使用的 Agent，并在飞书开发者后台删除对应应用。
+
 ---
 
-## 管理页展示
+## 产品页面展示
 
-页面跟随系统深浅色。下面全部是浅色主题的截图，按一个 Bot 从创建到干完活的顺序排列。
+页面跟随系统深浅色。下面全部是浅色主题的截图，按一个 Bot 从创建、配置到运行与协作的顺序排列。
 
 ### 1. 欢迎页：认出本机已有的智能体
 
@@ -176,7 +245,7 @@ node bin/chorus.js open --no-open
 
 ### 4. 工作台：左边对话，右边活动
 
-进 Bot 页默认落在档案，工作台在最后一个标签页。工作台左侧是本地对话，不需要飞书也能派活；右侧是正在运行的任务与会话列表。点「查看全部活动」展开完整会话列表，未发送的草稿会保留。点会话进入详情：顶部是会话基本信息，下部是按时间展开的消息与工具调用。
+进 Bot 页默认落在档案，工作台位于例行任务之前。工作台左侧是本地对话，不需要飞书也能派活；右侧是正在运行的任务与会话列表。点「查看全部活动」展开完整会话列表，未发送的草稿会保留。点会话进入详情：顶部是会话基本信息，下部是按时间展开的消息与工具调用。
 
 <img src="docs/product/screenshots/20-bot-workspace.png" alt="Bot 工作台">
 
@@ -188,19 +257,31 @@ node bin/chorus.js open --no-open
 
 <img src="docs/product/screenshots/24-bot-profile.png" alt="Bot 档案">
 
-### 6. 运行详情：一次任务到底做了什么
+### 6. 账号：飞书与 GitHub 身份
+
+「账号」页管理 Bot 的外部身份。飞书应用用于接收群消息和发送答复；GitHub App 或 PAT 用于以 Bot 自己的身份访问仓库。更换身份需要重新授权，不会修改 Bot 的档案。
+
+<img src="docs/product/screenshots/36-bot-account.png" alt="Bot 账号">
+
+### 7. 例行任务：让 Bot 按时间自己运行
+
+「例行任务」页支持每 N 分钟、每 N 小时、每天、每周工作日和高级 cron。任务可以把结果发到群主聊天流、群里新开话题或代办人的私聊，也可以生成本机触发令牌由脚本调用。页面提供立即运行、暂停、恢复、编辑和运行历史。
+
+<img src="docs/product/screenshots/37-bot-routines.png" alt="Bot 例行任务">
+
+### 8. 运行详情：一次任务到底做了什么
 
 每条运行记录保留触发者、档案哈希、耗时、步数、token 与交付结果。从「正在运行」或「待处理」点进来，看完整的步骤时间线。
 
 <img src="docs/product/screenshots/21-run-detail.png" alt="运行详情">
 
-### 7. 待处理：需要你介入的事集中在这里
+### 9. 待处理：需要你介入的事集中在这里
 
 权限申请、登录失效、配置缺失都汇总到待处理页，左栏的计数会实时更新。处理完自动从列表里消失。
 
 <img src="docs/product/screenshots/40-inbox.png" alt="待处理">
 
-### 8. 环境与设置
+### 10. 环境与设置
 
 <table>
   <tr>
@@ -230,7 +311,7 @@ node bin/chorus.js open --no-open
 | 身份 | 名称与头像，以及可选的飞书应用、GitHub App / PAT。换绑要重新授权，不修改档案 |
 | 工作台 | 本地对话与活动摘要。正在运行的任务、会话与用量可在工作台展开查看；会话详情用顶部基本信息加下部时间线展示消息与工具调用。运行记录保留触发者、档案哈希、耗时、步数、token 与交付结果 |
 
-Bot 详情页分为：档案、环境、协作、账号、工作台（最后一项）。左栏常驻 Bot 列表与待处理入口。
+Bot 详情页分为：档案、环境、协作、账号、工作台、例行任务。左栏常驻 Bot 列表与待处理入口。
 
 - **谁能派活给这个 Bot**：用户四选一——仅创建者（默认）、自定义名单（群内勾选）、群内所有人、所有人。群内 Bot mention 始终允许，私聊拒绝；可以设置同一话题内连续 Bot 接力的上限。
 - **身份**：用户按 open_id 识别；飞书应用在每个应用视角下的 open_id 都不同，所以 Bot 一律按 `app_id` 识别。同一个飞书应用只能绑定一个 Bot，重复绑定会返回冲突。

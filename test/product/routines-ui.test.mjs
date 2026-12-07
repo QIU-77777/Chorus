@@ -18,6 +18,7 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: ski
   const page = await ctx.newPage()
   await page.goto(`${h.daemon.origin}/?mock=routines&latency=0#/m/atlas/routines`)
   await page.getByTestId('routines-panel').waitFor()
+  await page.screenshot({ path: join(ROOT, 'docs/product/screenshots/37-bot-routines.png'), fullPage: true })
   await page.getByTestId('routine-add').click()
   const dialog = page.locator('dialog')
   await dialog.waitFor()
