@@ -188,7 +188,9 @@ test('隔离：两个成员并行运行，环境变量、HOME、gh 配置、git 
   try {
     const { api, ctx } = await s.boot()
     const fs = await import('node:fs')
-    const mk = (n) => { const d = `${s.t.dir}/work-${n}`; fs.mkdirSync(d, { recursive: true }); return d }
+    // 用 join 拼：Windows 上 compare 的 cwd 与 join(...) 必须同一个分隔符，
+    // 否则断言会拿 `…/work-a` 去比 `…\\work-a`
+    const mk = (n) => { const d = join(s.t.dir, `work-${n}`); fs.mkdirSync(d, { recursive: true }); return d }
     await createMember(api, s, { id: 'alice', name: 'Alice', appId: 'cli_a1', secret: 'secret-a1', cwd: mk('a'), pat: 'ghp_goodtoken', gitName: 'alice-git', tools: { E2E_TOOL_TOKEN: 'tool-alice-1111', FAKE_STATE_DIR: `${s.t.dir}/fake-a` } })
     await createMember(api, s, { id: 'bob', name: 'Bob', appId: 'cli_b2', secret: 'secret-b2', cwd: mk('b'), tools: { E2E_TOOL_TOKEN: 'tool-bob-2222', FAKE_STATE_DIR: `${s.t.dir}/fake-b` } })
 
@@ -258,7 +260,7 @@ test('删除成员：先 teardownSandbox 再删除目录与密钥；状态与会
   try {
     const { api, ctx } = await s.boot()
     const fs = await import('node:fs')
-    const cwd = `${s.t.dir}/work-d`
+    const cwd = join(s.t.dir, 'work-d')
     fs.mkdirSync(cwd, { recursive: true })
     await createMember(api, s, { id: 'alice', name: 'Alice', appId: 'cli_a1', secret: 'secret-a1', cwd, tools: { E2E_TOOL_TOKEN: 'tool-alice-1111', FAKE_STATE_DIR: `${s.t.dir}/fake-a` } })
     await s.say('alice', 'cli_a1', 'om_d1', 'whoami')
@@ -294,7 +296,7 @@ test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续
   try {
     let { api, d } = await s.boot()
     const fs = await import('node:fs')
-    const cwd = `${s.t.dir}/work-r`
+    const cwd = join(s.t.dir, 'work-r')
     fs.mkdirSync(cwd, { recursive: true })
     await createMember(api, s, { id: 'alice', name: 'Alice', appId: 'cli_a1', secret: 'secret-a1', cwd, tools: { E2E_TOOL_TOKEN: 'tool-alice-1111', FAKE_STATE_DIR: `${s.t.dir}/fake-a` } })
     await s.say('alice', 'cli_a1', 'om_r0', 'whoami')
