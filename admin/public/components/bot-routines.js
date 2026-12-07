@@ -5,6 +5,7 @@ import { request } from '../core/api.js'
 import { toast } from '../ui/toast.js'
 import { confirmDialog, showDialog, useDialogClose } from '../ui/dialog.js'
 import { StateBlock } from '../ui/blocks.js'
+import { Hint } from '../ui/hint.js'
 import { copyText } from '../core/util.js'
 import { runHref } from '../core/router.js'
 
@@ -45,7 +46,7 @@ export function RoutinesPanel({ memberId }) {
   if (!loaded) return html`<${StateBlock} kind="loading" />`
   if (error) return html`<${StateBlock} kind="error" title=${error} />`
   return html`<section class="panel" data-testid="routines-panel">
-    <div class="row panel-heading"><div><h2>${tr.title}</h2></div><button class="btn btn-primary" data-testid="routine-add" onClick=${() => edit(null)}>${tr.add}</button></div>
+    <div class="row panel-heading routine-panel-heading"><div><h2>${tr.title}</h2></div><button class="btn btn-primary" data-testid="routine-add" onClick=${() => edit(null)}>${tr.add}</button></div>
     ${routines.length === 0 ? html`<${StateBlock} kind="empty" title=${tr.empty} />` : html`<div class="routine-list">
       ${routines.map((r) => html`<article class="routine-row" key=${r.id} data-testid=${`routine-${r.id}`}>
         <div class="grow"><div class="row"><strong>${r.name}</strong><span class="tag">${r.pausedBy === 'failures' ? tr.failuresPaused : r.enabled ? tr.enabled : tr.paused}</span></div>
@@ -86,7 +87,24 @@ function RoutineForm({ memberId, routine, onSaved }) {
     setForm((f) => ({ ...f, schedule: { ...f.schedule, mode: value, cron } }))
   }
   const submit = async (e) => {
-    e.preventDefault(); setBusy(true); setError('')
+    e.preventDefault()
+    const fields = [...e.currentTarget.querySelectorAll('[required]')]
+    const invalid = fields.filter((field) => !field.checkValidity())
+    if (invalid.length) {
+      for (const field of invalid) {
+        field.classList.remove('field-invalid')
+        void field.offsetWidth
+        field.classList.add('field-invalid')
+        field.setAttribute('aria-invalid', 'true')
+      }
+      invalid[0].focus()
+      return
+    }
+    for (const field of fields) {
+      field.classList.remove('field-invalid')
+      field.removeAttribute('aria-invalid')
+    }
+    setBusy(true); setError('')
     const payload = { ...form, schedule: { type: 'cron', cron: form.schedule.cron, tz: form.schedule.tz, catchUp: form.schedule.catchUp }, limits: { maxTokens: form.limits.maxTokens ? Number(form.limits.maxTokens) : null } }
     try {
       if (routine) await request('PATCH', `${base(memberId)}/${routine.id}`, payload)
@@ -98,9 +116,12 @@ function RoutineForm({ memberId, routine, onSaved }) {
     try { setToken(await request('POST', `${base(memberId)}/${routine.id}/token`, {})); await onSaved(); toast(tr.tokenOnce) } catch (err) { setError(err.message) }
   }
   const port = location.port ? `:${location.port}` : ''
-  return html`<form class="routine-form" onSubmit=${submit}>
+  return html`<form class="routine-form" noValidate onSubmit=${submit} onInput=${(e) => {
+    if (!e.target.matches?.('[required]')) return
+    e.target.classList.remove('field-invalid')
+    e.target.removeAttribute('aria-invalid')
+  }}>
     ${error ? html`<div class="field-error">${error}</div>` : null}
-    <div class="muted routine-form-hint">${tr.requiredHint}</div>
     <fieldset><legend>${tr.when}</legend><div class="muted">${summary({ schedule: form.schedule })}</div>
       <div class="form-grid"><label>${tr.advanced}<select class="input" value=${form.schedule.mode || 'daily'} onChange=${(e) => mode(e.target.value)}>
         <option value="minutes">${tr.minutes}</option><option value="hours">${tr.hours}</option><option value="daily">${tr.daily}</option><option value="weekdays">${tr.weekdays}</option><option value="advanced">${tr.advanced}</option>
@@ -110,9 +131,12 @@ function RoutineForm({ memberId, routine, onSaved }) {
       ${form.schedule.mode === 'advanced' ? html`<label>${fieldLabel('cron', true)}<input class="input" required value=${form.schedule.cron} onInput=${(e) => set(['schedule', 'cron'], e.target.value)} /></label>` : null}
       <label class="row"><input type="checkbox" checked=${form.schedule.catchUp === 'once'} onChange=${(e) => set(['schedule', 'catchUp'], e.target.checked ? 'once' : 'skip')} />${tr.catchUp}</label></div>
     </fieldset>
-    <fieldset><legend>${tr.what}</legend><label>${fieldLabel(tr.name, true)}<input class="input" required maxlength="80" value=${form.name} onInput=${(e) => set(['name'], e.target.value)} /></label>
-      ${!routine ? html`<label>${fieldLabel('ID', true)}<input class="input" required pattern="[a-z0-9][a-z0-9-]{0,31}" value=${form.id} onInput=${(e) => set(['id'], e.target.value)} /></label>` : null}
-      <label>${fieldLabel(tr.instruction, true)}<textarea class="input" required maxlength="4000" rows="6" value=${form.instruction} onInput=${(e) => set(['instruction'], e.target.value)} /></label>
+    <fieldset><legend>${tr.what}</legend><div class="field-label-row"><label for="routine-name">${fieldLabel(tr.name, true)}</label><${Hint} text=${tr.nameHint} /></div>
+      <input id="routine-name" class="input" required maxlength="80" value=${form.name} onInput=${(e) => set(['name'], e.target.value)} />
+      ${!routine ? html`<div class="field-label-row"><label for="routine-id">${fieldLabel('ID', true)}</label><${Hint} text=${tr.idHint} /></div>
+      <input id="routine-id" class="input" required pattern="[a-z0-9][a-z0-9-]{0,31}" value=${form.id} onInput=${(e) => set(['id'], e.target.value)} />` : null}
+      <div class="field-label-row"><label for="routine-instruction">${fieldLabel(tr.instruction, true)}</label><${Hint} text=${tr.instructionHint} /></div>
+      <textarea id="routine-instruction" class="input" required maxlength="4000" rows="6" value=${form.instruction} onInput=${(e) => set(['instruction'], e.target.value)}></textarea>
       <label>${tr.approval}<select class="input" value=${form.approval} onChange=${(e) => set(['approval'], e.target.value)}><option value="inherit">${tr.inherit}</option><option value="allow-all">${tr.allowAll}</option><option value="ask-all">${tr.askAll}</option></select></label>
       <label>${tr.maxTokens}<input class="input" type="number" min="1" value=${form.limits.maxTokens || ''} onInput=${(e) => set(['limits', 'maxTokens'], e.target.value)} /></label>
     </fieldset>

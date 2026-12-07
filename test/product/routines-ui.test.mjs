@@ -18,6 +18,25 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: ski
   const page = await ctx.newPage()
   await page.goto(`${h.daemon.origin}/?mock=routines&latency=0#/m/atlas/routines`)
   await page.getByTestId('routines-panel').waitFor()
+  const headerMetrics = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="routines-panel"]')
+    const add = document.querySelector('[data-testid="routine-add"]')
+    const restart = document.querySelector('[data-testid="member-restart"]')
+    const panelRect = panel.getBoundingClientRect()
+    const addRect = add.getBoundingClientRect()
+    const restartRect = restart.getBoundingClientRect()
+    const headerRect = panel.querySelector('.routine-panel-heading').getBoundingClientRect()
+    const listRect = panel.querySelector('.routine-list').getBoundingClientRect()
+    return {
+      rightDelta: panelRect.right - parseFloat(getComputedStyle(panel).paddingRight) - addRect.right,
+      addHeight: addRect.height,
+      restartHeight: restartRect.height,
+      headerGap: listRect.top - headerRect.bottom,
+    }
+  })
+  assert.ok(Math.abs(headerMetrics.rightDelta) < 2, `新建按钮未靠右: ${headerMetrics.rightDelta}px`)
+  assert.equal(headerMetrics.addHeight, headerMetrics.restartHeight, '新建按钮与重启按钮高度不一致')
+  assert.ok(headerMetrics.headerGap >= 16, `标题栏与任务列表间距过小: ${headerMetrics.headerGap}px`)
   await page.addStyleTag({ content: '.side-brand .tag { display: none !important; }' })
   await page.screenshot({ path: join(ROOT, 'docs/product/screenshots/37-bot-routines.png'), fullPage: true })
   await page.getByTestId('routine-add').click()
@@ -27,11 +46,21 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: ski
   for (const name of ['名称', 'ID', '指令', '时区', '时刻', '目标群']) {
     const label = dialog.locator('label').filter({ hasText: new RegExp(`^${name}`) }).first()
     assert.equal(await label.locator('.required-mark').count(), 1, `${name} 缺少必填标记`)
-    assert.equal(await label.locator('input, textarea, select').evaluate((field) => field.required), true, `${name} 缺少 required 属性`)
+    const fieldId = await label.getAttribute('for')
+    const field = fieldId ? dialog.locator(`#${fieldId}`) : label.locator('input, textarea, select')
+    assert.equal(await field.evaluate((element) => element.required), true, `${name} 缺少 required 属性`)
   }
   for (const name of ['批准策略', '单次运行 token 上限', '代办人']) {
     const label = dialog.locator('label').filter({ hasText: new RegExp(`^${name}`) }).first()
     assert.equal(await label.locator('.required-mark').count(), 0, `${name} 不应标为必填`)
+  }
+
+  for (const [name, hint] of [['名称', '显示在例行任务列表中'], ['ID', '任务的唯一标识'], ['指令', '每次运行交给 Bot']]) {
+    const row = dialog.locator('.field-label-row').filter({ hasText: new RegExp(`^${name}`) }).first()
+    await row.getByRole('button', { name: '查看说明' }).click()
+    const tooltip = page.getByRole('tooltip').filter({ hasText: hint })
+    await tooltip.waitFor({ state: 'visible' })
+    await page.keyboard.press('Escape')
   }
 
   const checkbox = page.getByRole('checkbox', { name: '错过时补跑一次' })
@@ -49,6 +78,42 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: ski
   assert.equal(alignment.display, 'flex')
   assert.equal(alignment.alignItems, 'center')
   assert.ok(alignment.centerDelta < 2, `勾选框与文字未水平对齐: ${alignment.centerDelta}px`)
+  await ctx.close()
+})
+
+test('必填项留空时显示红色描边和抖动并且不弹出原生校验提示', { skip: skip }, async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
+  const page = await ctx.newPage()
+  await page.goto(`${h.daemon.origin}/?mock=routines&latency=0#/m/atlas/routines`)
+  await page.getByTestId('routines-panel').waitFor()
+  await page.getByTestId('routine-add').click()
+  const dialog = page.locator('dialog')
+  await dialog.waitFor()
+  assert.equal(await dialog.getByText('带 * 的字段为必填项').count(), 0)
+  assert.equal(await dialog.locator('form').evaluate((form) => form.hasAttribute('novalidate')), true)
+
+  await dialog.getByLabel('名称').fill('测试任务')
+  await dialog.getByLabel('ID').fill('test-task')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  const instruction = dialog.getByLabel('指令')
+  assert.equal(await instruction.getAttribute('aria-invalid'), 'true')
+  assert.equal(await instruction.evaluate((field) => field.classList.contains('field-invalid')), true)
+  await page.waitForTimeout(200)
+  const colors = await instruction.evaluate((field) => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--danger)'
+    document.body.append(probe)
+    const expected = getComputedStyle(probe).color
+    probe.remove()
+    return { actual: getComputedStyle(field).borderTopColor, expected }
+  })
+  assert.equal(colors.actual, colors.expected, '必填项未显示红色描边')
+  assert.equal(await instruction.evaluate((field) => getComputedStyle(field).animationName), 'routine-field-shake')
+  assert.equal(await dialog.isVisible(), true)
+
+  await instruction.fill('执行测试任务')
+  assert.equal(await instruction.evaluate((field) => field.classList.contains('field-invalid')), false)
+  assert.equal(await instruction.getAttribute('aria-invalid'), null)
   await ctx.close()
 })
 

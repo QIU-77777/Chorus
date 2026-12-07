@@ -59,9 +59,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       mcp: { http: true },
     },
     'kimi-code': { models: [{ id: 'deepseek-v4.1', name: 'DeepSeek V4.1' }], thoughtLevel: null, mcp: { http: true } },
-    'opencode': { models: [{ id: 'stepgo/step-5-working', name: 'Step 5 Working' }], thoughtLevel: null, mcp: { http: true } },
-    'antigravity-acp': { models: [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }], thoughtLevel: { configId: 'thought_level', options: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], current: 'high' }, mcp: { http: true } },
-    'pi-acp': { models: [{ id: 'pi-small', name: 'pi small' }], thoughtLevel: null, mcp: { http: false } },
+    'opencode': { models: [{ id: 'glm-5.4', name: 'GLM 5.4' }], thoughtLevel: null, mcp: { http: true } },
+    'antigravity-acp': { models: [{ id: 'gemini-4-neon', name: 'Gemini 4 Neon' }], thoughtLevel: { configId: 'thought_level', options: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], current: 'high' }, mcp: { http: true } },
+    'pi-acp': { models: [{ id: 'step-5', name: 'Step 5' }], thoughtLevel: null, mcp: { http: false } },
     'codex-acp': { models: [{ id: 'gpt-5', name: 'GPT-5' }], thoughtLevel: null, mcp: { http: true } },
   }
 
@@ -292,7 +292,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         github: GH_OFF,
         agent: { registryId: 'opencode', role: '文档整理' },
       },
-      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'opencode', model: 'stepgo/step-5-working', role: '文档整理', instructions: '' } } },
+      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'opencode', model: 'glm-5.4', role: '文档整理', instructions: '' } } },
     )
     addMember(
       {
@@ -304,7 +304,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         github: GH_OFF,
         agent: { registryId: 'pi-acp', role: '数据分析' },
       },
-      { state: 'stopped', profile: { agent: { registryId: 'pi-acp', model: 'pi-small', role: '数据分析', instructions: '整理数据并生成简明报告。' } } },
+      { state: 'stopped', profile: { agent: { registryId: 'pi-acp', model: 'step-5', role: '数据分析', instructions: '整理数据并生成简明报告。' } } },
     )
     addMember(
       {
@@ -316,7 +316,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         github: GH_OFF,
         agent: { registryId: 'antigravity-acp', role: '架构评审' },
       },
-      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'antigravity-acp', model: 'gemini-3-pro', thoughtLevel: 'high', role: '架构评审', instructions: '检查架构风险，给出可执行建议。' } } },
+      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'antigravity-acp', model: 'gemini-4-neon', thoughtLevel: 'high', role: '架构评审', instructions: '检查架构风险，给出可执行建议。' } } },
     )
   }
   if (!empty && (busy || params.get('legacy') === '1')) {

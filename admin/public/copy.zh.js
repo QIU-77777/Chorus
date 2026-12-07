@@ -135,7 +135,9 @@ const zh = {
     history: '运行历史', noHistory: '还没有运行记录', skipped: '跳过', failed: '失败', delivered: '已送达', pass: '静默通过',
     saved: '例行任务已保存', deleted: '例行任务已删除', started: '已开始运行', recovered: '已恢复，失败计数已清零',
     summaryDaily: '每天', summaryWeekdays: '每周工作日', summaryInterval: '每', minutesUnit: '分钟', hoursUnit: '小时',
-    requiredHint: '带 * 的字段为必填项',
+    nameHint: '显示在例行任务列表中的名称，可以填写中文，例如“每晚审计”。',
+    idHint: '任务的唯一标识，用于接口、运行历史和触发令牌。只能使用小写字母、数字和连字符，最长 32 位，创建后不能修改。',
+    instructionHint: '填写每次运行交给 Bot 的具体任务。支持 {{date}}、{{time}}、{{routine}}、{{lastRun}} 和 {{input}} 变量。',
   },
   workspace: {
     viewAll: '查看全部活动',
