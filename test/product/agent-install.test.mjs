@@ -65,6 +65,18 @@ test('安装执行：npx 走 npm install -g，参数原样传给执行器', asyn
   }
 })
 
+test('安装执行：Windows 先把裸 npm 解析为 npm.cmd', async () => {
+  const platform = fakePlatform('win32')
+  platform.process = { which: (cmd) => (cmd === 'npm' ? 'C:\\Program Files\\nodejs\\npm.cmd' : null) }
+  const calls = []
+  try {
+    await installAgent(NPX_ENTRY, { platform, exec: async (cmd, args) => (calls.push([cmd, args]), { code: 0, stdout: '', stderr: '' }) })
+    assert.deepEqual(calls, [['C:\\Program Files\\nodejs\\npm.cmd', ['install', '-g', 'fake-acp-agent@1.0.0']]])
+  } finally {
+    platform.cleanup()
+  }
+})
+
 test('安装执行：命令失败时把 stderr 带出来，缺运行器时给出提示', async () => {
   const platform = fakePlatform()
   try {

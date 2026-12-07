@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { createPlatform } from '../../src/platform/index.js'
 import { POWERSHELL_SCRIPTS } from '../../src/platform/win32.js'
-import { makeSecretRef, parseSecretRef, isSecretRef, findInPath, atomicWriteJson } from '../../src/platform/common.js'
+import { makeSecretRef, parseSecretRef, isSecretRef, findInPath, atomicWriteJson, defaultExec } from '../../src/platform/common.js'
 import { BRAND } from '../../src/brand.js'
 import { createLayout } from '../../src/layout.js'
 import { tempHome } from './helpers.mjs'
@@ -278,6 +278,44 @@ test('Windows：which 使用 PATHEXT，userBinDirs 含 npm 全局目录', () => 
   try {
     const { p } = winPlatform(t)
     assert.ok(p.userBinDirs().some((d) => d.includes(join('AppData', 'Roaming', 'npm'))))
+
+    // npm 全局安装的每个命令行都有三份：无扩展名的 POSIX shim、.cmd、.ps1。
+    // Windows 启动不了无扩展名那份（它只是 shell 脚本），which 必须返回 .cmd，
+    // 否则 spawn 直接 ENOENT —— 页面上看起来就是「本机一个 agent 都没有」。
+    const binDir = join(t.dir, 'AppData', 'Roaming', 'npm')
+    mkdirSync(binDir, { recursive: true })
+    writeFileSync(join(binDir, 'fake-agent'), '#!/bin/sh\n')
+    writeFileSync(join(binDir, 'fake-agent.cmd'), '@echo off\r\n')
+    assert.equal(p.process.which('fake-agent'), join(binDir, 'fake-agent.cmd'))
+
+    // 只装了无扩展名的 POSIX shim 时仍然能命中（'' 兜底，不丢原有能力）
+    writeFileSync(join(binDir, 'only-shim'), '#!/bin/sh\n')
+    assert.equal(p.process.which('only-shim'), join(binDir, 'only-shim'))
+  } finally { t.cleanup() }
+})
+
+test('defaultExec：参数按字面传递，shell 元字符不会被执行', { skip: process.platform === 'win32' ? 'Windows 上使用 .cmd 专用用例' : false }, async () => {
+  const t = tempHome()
+  try {
+    const script = join(t.dir, 'echo-args')
+    writeFileSync(script, '#!/usr/bin/env node\nprocess.stdout.write(JSON.stringify(process.argv.slice(2)))\n')
+    chmodSync(script, 0o755)
+    const args = ['a&b', 'x|y', '<in>', '^caret', '%PATH%', '!bang', '(paren)', 'quote"inside', 'two words']
+    const r = await defaultExec(script, args)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), args)
+  } finally { t.cleanup() }
+})
+
+test('defaultExec：Windows .cmd 的参数按字面传递', { skip: process.platform === 'win32' ? false : '仅在 Windows 上验证 cmd.exe 转义' }, async () => {
+  const t = tempHome()
+  try {
+    const script = join(t.dir, 'echo-args.cmd')
+    writeFileSync(script, '@echo off\r\nnode -e "process.stdout.write(JSON.stringify(process.argv.slice(1)))" %*\r\n')
+    const args = ['a&b', 'x|y', '<in>', '^caret', '%PATH%', '!bang', '(paren)', 'quote"inside', 'two words']
+    const r = await defaultExec(script, args)
+    assert.equal(r.code, 0, r.stderr)
+    assert.deepEqual(JSON.parse(r.stdout), args)
   } finally { t.cleanup() }
 })
 

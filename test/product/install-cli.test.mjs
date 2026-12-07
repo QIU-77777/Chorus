@@ -291,3 +291,18 @@ test('start：settings.openBrowserOnStart=false 时只打印链接', () => {
     t.cleanup()
   }
 })
+
+test('agent list：没有注册表缓存时用内置快照（离线可用）', () => {
+  const t = tempHome()
+  const home = join(t.dir, 'h')
+  try {
+    // 不启动守护进程，所以 registry/registry.json 不存在；以前这里会把快照数组再取一次 .agents，
+    // 得到 undefined，于是永远打印「读不到智能体注册表」
+    const r = run(['agent', 'list'], { CHORUS_HOME: home })
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+    assert.doesNotMatch(r.stdout + r.stderr, /读不到智能体注册表/)
+    assert.match(r.stdout, /claude-acp|opencode/, '快照里的条目应该被列出来')
+  } finally {
+    t.cleanup()
+  }
+})

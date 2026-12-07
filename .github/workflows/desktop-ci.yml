@@ -48,6 +48,10 @@ jobs:
         if: steps.preflight.outputs.enabled == 'true'
         run: npm run test:desktop
 
+      - name: Windows 命令执行回归测试
+        if: runner.os == 'Windows' && steps.preflight.outputs.enabled == 'true'
+        run: node --test test/product/platform.test.mjs
+
       - name: 无签名桌面构建检查
         if: steps.preflight.outputs.enabled == 'true'
         env:

@@ -131,8 +131,9 @@ export async function installAgent(entry, { platform, exec, log = () => {}, dryR
     return { kind: plan.kind, installed: true, target, binDir: binDir(platform), note: plan.note }
   }
   const argv = plan.steps[plan.steps.length - 1]
-  log(`运行 ${argv[0]} ${argv[1].join(' ')}`)
-  const r = await exec(argv[0], argv[1])
+  const command = platform.process?.which?.(argv[0]) || argv[0]
+  log(`运行 ${command} ${argv[1].join(' ')}`)
+  const r = await exec(command, argv[1])
   if (r.code !== 0) {
     const hint = r.code === -1 || /ENOENT/.test(r.stderr || '') ? `\n没有找到 ${argv[0]}，请先安装 Node.js 或 uv` : ''
     throw new Error(`安装失败（退出码 ${r.code}）：${(r.stderr || r.stdout || '').trim()}${hint}`)

@@ -2,11 +2,13 @@
  * Platform 各实现共用的小工具。只放与操作系统无关的逻辑；
  * 凡是命令行参数、路径分隔符、系统命令不同的地方留在各平台文件里。
  */
-import { spawn } from 'node:child_process'
+import spawn from 'cross-spawn'
 import { mkdirSync, writeFileSync, renameSync, openSync, closeSync, statSync, chmodSync } from 'node:fs'
 import { dirname, join, delimiter } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { MEMBER_ID_RE, SECRET_KEY_RE } from '../layout.js'
+
+export { spawn }
 
 /**
  * @typedef {{code:number, stdout:string, stderr:string, error?:Error}} ExecResult
@@ -14,8 +16,9 @@ import { MEMBER_ID_RE, SECRET_KEY_RE } from '../layout.js'
  */
 
 /**
- * 默认命令执行器：不经过 shell，不因非零退出码 reject（调用方按 code 判断）。
+ * 默认命令执行器：不因非零退出码 reject（调用方按 code 判断）。
  * input 通过 stdin 写入——密钥只走 stdin，避免出现在进程列表里。
+ * cross-spawn 在 Windows 上解析 .cmd / .bat 并安全转义参数，避免命令注入。
  * @type {Exec}
  */
 export function defaultExec(file, args, { input, env, cwd, timeoutMs = 30_000 } = {}) {

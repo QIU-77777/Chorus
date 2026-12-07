@@ -817,7 +817,7 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 | `secrets.set/get/has/delete(ref)` | `security -i`（值经 stdin、base64）/ `find-generic-password -w` / `delete-generic-password`；not found → `get` 返回 null | PowerShell DPAPI：`ConvertFrom-SecureString` 加密，密文文件落 §2 位置 |
 | `process.spawnDetached(cmd, args, {cwd, env, logFile})` → `{pid}` | 新进程组，输出追加到 logFile | `detached`，隐藏窗口 |
 | `process.isAlive(pid)` / `terminate(pid, {graceMs})` | SIGTERM 进程组 → 超时 SIGKILL | `taskkill /T`，超时 `/F` |
-| `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT |
+| `process.which(bin)` | 在 PATH 与常见安装目录（`userBinDirs()`）查找 | 同，使用 PATHEXT；**可执行扩展名优先，空扩展名最后兜底**——npm 全局目录里同时有无扩展名的 POSIX shim 与 `.cmd`，前者在 Windows 上 spawn 不了（`ENOENT`） |
 | `autostart.plan/install/uninstall/status` | launchd LaunchAgent：`~/Library/LaunchAgents/ai.qiguang.chorus.plist`，`launchctl bootstrap/bootout gui/<uid>` | 任务计划程序：`powershell -EncodedCommand` 执行 `Register-ScheduledTask`（触发器 AtLogOn 限定当前用户、`RunLevel Limited` 无需提权、`ExecutionTimeLimit` 为 0 以免 72 小时后连带结束守护进程）；删除用 `schtasks /Delete /TN … /F`，状态用 `schtasks /Query` |
 | `openBrowser(url)` | `open` | `rundll32 url.dll,FileProtocolHandler` |
 

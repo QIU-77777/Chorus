@@ -5,11 +5,11 @@
  * 客户端能力：不声明 fs 与 terminal（智能体用自己的工具读写文件、执行命令），
  * 声明 auth.terminal 以便智能体给出终端登录方式。
  */
-import { spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { Readable, Transform, Writable } from 'node:stream'
 import * as acp from '@agentclientprotocol/sdk'
 import { BRAND } from '../brand.js'
+import { spawn } from '../platform/common.js'
 
 export const AUTH_REQUIRED = -32000
 const MAX_STDERR_LINES = 60
@@ -34,15 +34,6 @@ function jsonLineFilter(onNoise) {
       cb()
     },
   })
-}
-
-/** Windows 上 .cmd / .bat 不能被 spawn 直接执行，需要经过 shell，并自行给含空格的参数加引号 */
-function spawnArgs(command, args) {
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(command)) {
-    const q = (s) => (/[\s"]/.test(s) ? `"${s.replace(/"/g, '\\"')}"` : s)
-    return { command: q(command), args: args.map(q), shell: true }
-  }
-  return { command, args, shell: false }
 }
 
 export function isAuthRequired(err) {
@@ -90,13 +81,11 @@ export class AcpProcess extends EventEmitter {
 
   /** 启动子进程并完成 initialize。失败时进程已被清理 */
   async start({ timeoutMs = 30_000 } = {}) {
-    const sp = spawnArgs(this.command, this.args)
-    const child = spawn(sp.command, sp.args, {
+    const child = spawn(this.command, this.args, {
       cwd: this.cwd,
       env: this.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-      shell: sp.shell,
       // 新进程组：停止时可以连同 npx 拉起的孙进程一起结束
       detached: process.platform !== 'win32',
     })
