@@ -180,10 +180,12 @@ test('模拟层：左栏与 Bot 列表——状态字形、一行活动摘要、
 
   // 创建顺序，状态字形与一行摘要
   const ids = await page.locator('[data-testid="bot-list"] .side-bot').evaluateAll((els) => els.map((e) => e.getAttribute('data-id')))
-  assert.deepEqual(ids, ['atlas', 'nova', 'pixel', 'orbit'])
+  assert.deepEqual(ids, ['atlas', 'nova', 'pixel', 'pico', 'anti', 'orbit'])
   assert.equal(await page.locator('.side-bot[data-id="atlas"]').getAttribute('data-status'), 'working')
   assert.equal(await page.locator('.side-bot[data-id="nova"]').getAttribute('data-status'), 'pending')
   assert.equal(await page.locator('.side-bot[data-id="pixel"]').getAttribute('data-status'), 'idle')
+  assert.equal(await page.locator('.side-bot[data-id="pico"]').getAttribute('data-status'), 'stopped')
+  assert.equal(await page.locator('.side-bot[data-id="anti"]').getAttribute('data-status'), 'idle')
   assert.equal(await page.locator('.side-bot[data-id="orbit"]').getAttribute('data-status'), 'needsConfig')
   assert.match(await page.locator('.side-bot[data-id="atlas"] .side-bot-sub').innerText(), /支付回调报错/)
 
@@ -242,7 +244,7 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
 
   // 第一步：名称与预设头像
   await page.getByTestId('wizard-name').fill('Echo')
-  await page.getByTestId('avatar-fox-orange').click()
+  await page.getByTestId('avatar-default').click()
   await shotForDocs(page, '10-wizard-identity')
   await page.getByTestId('wizard-next').click()
 
@@ -325,12 +327,12 @@ test('模拟层：新建向导五步——Bot 身份、大脑、环境、连接�
   await page.getByTestId('wizard-create').click()
   await page.waitForURL(/#\/m\/echo\/?$/)
   await page.locator('.bot-head h1', { hasText: 'Echo' }).waitFor()
-  // 默认落在第一个标签页（档案）；工作台在最后
+  // 默认落在第一个标签页（档案）；工作台在例行任务之前
   await page.getByTestId('profile-save-state').waitFor()
   await page.locator('nav.tabs a[data-tab="workspace"]').click()
   await page.getByTestId('activity-status').waitFor()
   const made = await page.evaluate(() => window.__chorusMock.members.get('echo'))
-  assert.deepEqual(made.avatar, { preset: 'fox-orange', background: '#FFE3CC' })
+  assert.deepEqual(made.avatar, { preset: 'default', background: '#EEF1F5' })
   assert.equal(made.feishu.appId, 'cli_new123')
   assert.equal(made.channels.feishu, true)
   assert.equal(await page.evaluate(() => window.__chorusMock.profiles.get('echo').profile.agent.role), '前端审查员')
@@ -502,7 +504,7 @@ test('模拟层：运行轨迹显示紧凑三泳道，可查看上下文详情�
   const context = trace.locator('.trace-event-context')
   await context.click()
   const inspector = trace.getByTestId('trace-inspector')
-  await inspector.getByText(/你是小K/).waitFor()
+  await inspector.getByText(/你是小C/).waitFor()
   await inspector.getByRole('button', { name: '关闭详情' }).click()
 
   const search = trace.getByTestId('trace-search')
@@ -665,6 +667,7 @@ test('模拟层：档案——只显示当前保存状态与更新时间，保�
   assert.equal(saved.permissions.kinds.execute, 'deny')
   assert.notEqual(await page.evaluate(() => window.__chorusMock.profiles.get('atlas').updatedAt), before)
   assert.equal(await page.evaluate(() => 'profileVersion' in window.__chorusMock.members.get('atlas')), false)
+  await page.locator('.member-panel').evaluate((element) => { element.scrollTop = 0 })
   await shotForDocs(page, '24-bot-profile')
 
   assert.equal(await page.getByTestId('mcp-row').count(), 2)
@@ -700,7 +703,7 @@ test('模拟层：环境——改动目录后提示受影响的 Bot，删除被�
   // 共享环境等于共享密钥：引用的 Bot 派活范围不同时先提示
   await page.getByTestId('env-audience').waitFor()
   await assertLocalScroll(page, '.form-page > .card', '.page-head')
-  await page.getByTestId('env-used-by').getByText('小K').waitFor()
+  await page.getByTestId('env-used-by').getByText('小C').waitFor()
   await shotForDocs(page, '30-env-edit')
 
   // 改目录 → 保存 → 列出需要重启的 Bot，并可「全部重启」
@@ -713,7 +716,7 @@ test('模拟层：环境——改动目录后提示受影响的 Bot，删除被�
   await page.getByTestId('dir-row').filter({ hasText: 'docs-site' }).waitFor()
   await page.getByTestId('env-save').click()
   await page.getByTestId('env-restart').waitFor()
-  assert.match(await page.getByTestId('env-restart').innerText(), /小K/)
+  assert.match(await page.getByTestId('env-restart').innerText(), /小C/)
   await shot(page, '31-env-restart')
   await page.getByTestId('env-restart-all').click()
   await page.waitForFunction(() => !document.querySelector('[data-testid="env-restart"]'))
@@ -722,7 +725,7 @@ test('模拟层：环境——改动目录后提示受影响的 Bot，删除被�
   await page.getByTestId('env-delete').click()
   await page.locator('dialog').getByRole('button', { name: '删除环境' }).click()
   await page.locator('dialog').getByText('这些 Bot 还在用它').waitFor()
-  await page.locator('dialog').getByText('小K').waitFor()
+  await page.locator('dialog').getByText('小C').waitFor()
   await shot(page, '32-env-in-use')
   await page.locator('dialog .dlg-actions').getByRole('button', { name: '关闭' }).click()
   await assertClean(page)
@@ -734,7 +737,7 @@ test('模拟层：协作——默认接手只读、接力上限、群规则、�
   await page.goto(mockUrl('busy', '#/m/atlas/collaborate'))
   await page.getByTestId('chat-list').getByText('工程群').waitFor()
   // 每个群的行上有该群当前的默认接手人
-  assert.match(await page.getByTestId('chat-list').innerText(), /默认接手：小K（本机）/)
+  assert.match(await page.getByTestId('chat-list').innerText(), /默认接手：小C（本机）/)
   assert.match(await page.getByTestId('chat-list').innerText(), /默认接手：未指定/)
 
   // 群规则
@@ -789,7 +792,7 @@ test('模拟层：账号页只有外部身份，环境变量不在这一页', sk
   assert.equal(await page.getByTestId('env-add').count(), 0, '环境变量应当只在「环境」页')
   await page.getByTestId('replace-feishu').waitFor()
   await page.getByTestId('replace-github').waitFor()
-  await shot(page, '36-bot-account')
+  await shotForDocs(page, '36-bot-account')
 
   // 日志标签页已经取消：会话与运行都在工作台里
   assert.equal(await page.locator('nav.tabs a[data-tab="logs"]').count(), 0)

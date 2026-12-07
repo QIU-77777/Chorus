@@ -43,6 +43,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
 
   const agents = [
     { registryId: 'claude-acp', name: 'Claude Code', description: 'Anthropic 的编程智能体', icon: null, state: 'ready', installed: true, loggedIn: true, version: '1.4.2', binPath: '/usr/local/bin/claude', authMethods: [], loginCapability: 'acp', distribution: ['npx'], installGuide: { command: null, url: null }, group: 'available' },
+    { registryId: 'kimi-code', name: 'Kimi Code', description: '月之暗面的编程智能体', icon: null, state: 'ready', installed: true, loggedIn: true, version: '2.6.3', binPath: '/usr/local/bin/kimi-code', authMethods: [], loginCapability: 'acp', distribution: ['npx'], installGuide: { command: null, url: null }, group: 'available' },
+    { registryId: 'opencode', name: 'OpenCode', description: '开源终端编程智能体', icon: null, state: 'ready', installed: true, loggedIn: true, version: '1.0.0', binPath: '/usr/local/bin/opencode', authMethods: [], loginCapability: 'acp', distribution: ['npx'], installGuide: { command: null, url: null }, group: 'available' },
+    { registryId: 'antigravity-acp', name: 'Antigravity', description: 'Google 的编程智能体', icon: null, state: 'ready', installed: true, loggedIn: true, version: '1.0.0', binPath: '/usr/local/bin/antigravity', authMethods: [], loginCapability: 'acp', distribution: ['npx'], installGuide: { command: null, url: null }, group: 'available' },
     { registryId: 'pi-acp', name: 'pi', description: '轻量的终端编程智能体', icon: null, state: 'ready', installed: true, loggedIn: true, version: '0.9.0', binPath: '/usr/local/bin/pi', authMethods: [], loginCapability: 'none', distribution: ['npx'], installGuide: { command: null, url: null }, group: 'available' },
     { registryId: 'codex-acp', name: 'Codex', description: 'OpenAI 的编程智能体', icon: null, state: 'needs_login', installed: true, loggedIn: false, version: '0.40.0', binPath: '/usr/local/bin/codex', authMethods: [{ id: 'chatgpt', name: '使用 ChatGPT 账号登录', type: 'agent' }], loginCapability: 'acp', distribution: ['npx'], installGuide: { command: null, url: null }, group: 'login' },
     { registryId: 'gemini', name: 'Gemini CLI', description: 'Google 的命令行智能体', icon: null, state: 'not_installed', installed: false, loggedIn: null, version: null, binPath: null, authMethods: [], loginCapability: 'none', distribution: ['npx'], installGuide: { command: 'npm i -g @google/gemini-cli', url: 'https://github.com/google-gemini/gemini-cli' }, group: 'more' },
@@ -55,6 +58,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       thoughtLevel: { configId: 'thought_level', options: [{ id: 'low', name: '低' }, { id: 'medium', name: '中' }, { id: 'high', name: '高' }], current: 'high' },
       mcp: { http: true },
     },
+    'kimi-code': { models: [{ id: 'deepseek-v4.1', name: 'DeepSeek V4.1' }], thoughtLevel: null, mcp: { http: true } },
+    'opencode': { models: [{ id: 'stepgo/step-5-working', name: 'Step 5 Working' }], thoughtLevel: null, mcp: { http: true } },
+    'antigravity-acp': { models: [{ id: 'gemini-3-pro', name: 'Gemini 3 Pro' }], thoughtLevel: { configId: 'thought_level', options: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], current: 'high' }, mcp: { http: true } },
     'pi-acp': { models: [{ id: 'pi-small', name: 'pi small' }], thoughtLevel: null, mcp: { http: false } },
     'codex-acp': { models: [{ id: 'gpt-5', name: 'GPT-5' }], thoughtLevel: null, mcp: { http: true } },
   }
@@ -244,10 +250,10 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     addMember(
       {
         id: 'atlas',
-        name: '小K',
-        avatar: { preset: 'cat-blue', background: '#DCEBFF' },
+        name: '小C',
+        avatar: null,
         environmentId: 'pay',
-        feishu: feishuOf('atlas', '小K', { access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] } }),
+        feishu: feishuOf('atlas', '小C', { access: { mode: 'custom', allowFrom: ['ou_me', 'ou_lin'] } }),
         github: { mode: 'app', gitName: 'atlas', gitEmail: null, app: { appId: '98123', slug: 'atlas-bot', botLogin: 'atlas-bot[bot]', installationId: '5512', privateKeyRef: 'secret://atlas/github.privateKey', clientSecretRef: null, webhookSecretRef: null }, pat: null },
         env: [{ key: 'PYPI_TOKEN' }],
         agent: { registryId: 'claude-acp', role: '前端审查员' },
@@ -267,35 +273,59 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     addMember(
       {
         id: 'nova',
-        name: '小L',
-        avatar: { preset: 'fox-orange', background: '#FFE3CC' },
+        name: '小K',
+        avatar: null,
         environmentId: 'pay',
-        feishu: feishuOf('nova', '小L'),
+        feishu: feishuOf('nova', '小K'),
         github: { mode: 'pat', gitName: null, gitEmail: null, app: null, pat: { tokenRef: 'secret://nova/github.pat', login: 'demo-user' } },
-        agent: { registryId: 'codex-acp', role: '发布值班' },
+        agent: { registryId: 'kimi-code', role: '发布值班' },
       },
-      busy ? { state: 'running', profile: { agent: { registryId: 'codex-acp', model: 'gpt-5', role: '发布值班', instructions: '' } } } : { state: 'error', error: { code: 'auth_required', message: '本地智能体尚未登录，请先完成登录' }, profile: { agent: { registryId: 'codex-acp', model: null, role: '发布值班' } } },
+      busy ? { state: 'running', profile: { agent: { registryId: 'kimi-code', model: 'deepseek-v4.1', role: '发布值班', instructions: '' } } } : { state: 'error', error: { code: 'auth_required', message: '本地智能体尚未登录，请先完成登录' }, profile: { agent: { registryId: 'kimi-code', model: null, role: '发布值班' } } },
     )
     addMember(
       {
         id: 'pixel',
-        name: '小P',
-        avatar: { preset: 'panda-green', background: '#DDF3E4' },
+        name: '小O',
+        avatar: null,
         environmentId: 'design',
-        feishu: feishuOf('pixel', '小P'),
+        feishu: feishuOf('pixel', '小O'),
         github: GH_OFF,
-        agent: { registryId: 'pi-acp', role: '文档整理' },
+        agent: { registryId: 'opencode', role: '文档整理' },
       },
-      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'pi-acp', model: null, role: '文档整理', instructions: '' } } },
+      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'opencode', model: 'stepgo/step-5-working', role: '文档整理', instructions: '' } } },
+    )
+    addMember(
+      {
+        id: 'pico',
+        name: '小P',
+        avatar: null,
+        environmentId: 'design',
+        feishu: feishuOf('pico', '小P'),
+        github: GH_OFF,
+        agent: { registryId: 'pi-acp', role: '数据分析' },
+      },
+      { state: 'stopped', profile: { agent: { registryId: 'pi-acp', model: 'pi-small', role: '数据分析', instructions: '整理数据并生成简明报告。' } } },
+    )
+    addMember(
+      {
+        id: 'anti',
+        name: '小A',
+        avatar: null,
+        environmentId: 'pay',
+        feishu: feishuOf('anti', '小A'),
+        github: GH_OFF,
+        agent: { registryId: 'antigravity-acp', role: '架构评审' },
+      },
+      { state: busy ? 'running' : 'stopped', profile: { agent: { registryId: 'antigravity-acp', model: 'gemini-3-pro', thoughtLevel: 'high', role: '架构评审', instructions: '检查架构风险，给出可执行建议。' } } },
     )
   }
   if (!empty && (busy || params.get('legacy') === '1')) {
     addMember(
       {
         id: 'orbit',
-        name: '小O',
+        name: '小U',
         environmentId: null,
-        feishu: feishuOf('orbit', '小O'),
+        feishu: feishuOf('orbit', '小U'),
         github: GH_OFF,
         agent: { registryId: 'unmapped', role: '' },
       },
@@ -308,7 +338,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       {
         id: 'echo',
         name: '小E',
-        avatar: { preset: 'rabbit-purple', background: '#EDE3FF' },
+        avatar: null,
         environmentId: 'pay',
         feishu: null,
         github: GH_OFF,
@@ -483,7 +513,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatId: 'oc_2',
       chatName: '发布协调',
       threadRootId: 'om_release',
-      trigger: { type: 'bot', name: '小K', openId: 'ou_bot_atlas', appId: 'cli_atlas' },
+      trigger: { type: 'bot', name: '小C', openId: 'ou_bot_atlas', appId: 'cli_atlas' },
       model: 'gpt-5',
       startedAt: iso(-4 * 3600e3),
       endedAt: iso(-4 * 3600e3 + 1200),
@@ -500,7 +530,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       chatId: 'oc_2',
       chatName: '工程群',
       threadRootId: 'om_pay',
-      trigger: { type: 'bot', name: '小L', openId: 'ou_bot_nova', appId: 'cli_nova' },
+      trigger: { type: 'bot', name: '小K', openId: 'ou_bot_nova', appId: 'cli_nova' },
       model: 'claude-opus-5-5',
       thoughtLevel: 'high',
       startedAt: iso(-26 * 3600e3),
@@ -685,9 +715,9 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
 
   // 群与人员
   const chatsOf = (memberId) => [
-    { chatId: 'oc_1', name: '工程群', avatar: null, memberCount: 8, joinedAt: iso(-86400e3 * 2), defaultHandoff: memberId === 'atlas' ? { appId: 'cli_atlas', name: '小K', local: true } : { appId: 'cli_ext_ops', name: '小M', local: false } },
+    { chatId: 'oc_1', name: '工程群', avatar: null, memberCount: 8, joinedAt: iso(-86400e3 * 2), defaultHandoff: memberId === 'atlas' ? { appId: 'cli_atlas', name: '小C', local: true } : { appId: 'cli_ext_ops', name: '小M', local: false } },
     { chatId: 'oc_2', name: '发布协调', avatar: null, memberCount: 14, joinedAt: iso(-86400e3 * 6), defaultHandoff: null },
-    { chatId: 'oc_3', name: '产品评审', avatar: null, memberCount: 5, joinedAt: iso(-86400e3), defaultHandoff: { appId: 'cli_nova', name: '小L', local: true } },
+    { chatId: 'oc_3', name: '产品评审', avatar: null, memberCount: 5, joinedAt: iso(-86400e3), defaultHandoff: { appId: 'cli_nova', name: '小K', local: true } },
   ]
   const people = [
     { openId: 'ou_me', name: '林夕', avatar: null },
@@ -695,7 +725,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     { openId: 'ou_wang', name: '王越', avatar: null },
     { openId: 'ou_zhou', name: '周宁', avatar: null },
   ]
-  const chatBots = [{ openId: 'ou_bot_nova', name: '小L', avatar: null, appId: null }]
+  const chatBots = [{ openId: 'ou_bot_nova', name: '小K', avatar: null, appId: null }]
   const externalBots = [{ appId: 'cli_ext_ops', name: '值班助手', at: iso(-3600e3) }]
   const groupRules = new Map()
   const sessions = [

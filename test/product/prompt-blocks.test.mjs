@@ -583,7 +583,7 @@ test('管理页：身份页分工保存热生效，群规则对话框写进接�
   try {
     // 分工在档案页；保存走 PUT /profile，生成新版本
     await page.goto(`${uiDaemon.daemon.origin}/?mock=1&delay=0&latency=0#/m/atlas/profile`)
-    await page.locator('.bot-head h1', { hasText: '小K' }).waitFor()
+    await page.locator('.bot-head h1', { hasText: '小C' }).waitFor()
     await page.getByTestId('persona-role').fill('审查员')
     await page.getByTestId('persona-instructions').fill('只评审，不改代码')
     await page.getByTestId('profile-save').click()
