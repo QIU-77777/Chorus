@@ -294,6 +294,28 @@ test('Windows：which 使用 PATHEXT，userBinDirs 含 npm 全局目录', () => 
   } finally { t.cleanup() }
 })
 
+test('Windows：volumes 列出存在的盘符根；macOS 返回空数组', () => {
+  const t = tempHome()
+  try {
+    // 探测逻辑：只用 stat 看 A:..Z: 里哪些是目录，不启 PowerShell、不查卷标
+    const probed = createPlatform({
+      platform: 'win32',
+      homeDir: t.dir,
+      env: { APPDATA: join(t.dir, 'AppData', 'Roaming') },
+      isDir: (p) => p === 'C:\\' || p === 'D:\\' || p === 'Z:\\',
+    })
+    assert.deepEqual(probed.volumes(), ['C:\\', 'D:\\', 'Z:\\'])
+
+    // 注入固定结果，方便上层测试与手动验证
+    const injected = createPlatform({ platform: 'win32', homeDir: t.dir, env: {}, volumes: ['Q:\\'] })
+    assert.deepEqual(injected.volumes(), ['Q:\\'])
+
+    // macOS 所有卷都在 / 下面（外接盘在 /Volumes），不需要盘符列表
+    const mac = createPlatform({ platform: 'darwin', homeDir: t.dir })
+    assert.deepEqual(mac.volumes(), [])
+  } finally { t.cleanup() }
+})
+
 test('defaultExec：参数按字面传递，shell 元字符不会被执行', { skip: process.platform === 'win32' ? 'Windows 上使用 .cmd 专用用例' : false }, async () => {
   const t = tempHome()
   try {

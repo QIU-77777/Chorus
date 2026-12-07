@@ -23,17 +23,25 @@ export function DirPicker({ start }) {
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
   const [hidden, setHidden] = useState(false)
+  const [typed, setTyped] = useState(null)
 
   const go = async (path, showHidden = hidden) => {
     setLoading(true)
     setError(null)
     try {
       setData(await api.dirs(path, showHidden))
+      setTyped(null)
       setLoading(false)
     } catch (err) {
       setError(err)
       setLoading(false)
     }
+  }
+
+  /** 手动输入路径：盘符、UNC、粘贴的长路径都走这里。失败的提示留在对话框里 */
+  const goTyped = () => {
+    const next = (typed ?? data.path).trim()
+    if (next) go(next)
   }
 
   useEffect(() => {
@@ -47,9 +55,37 @@ export function DirPicker({ start }) {
     <div class="crumb">
       <button class="btn btn-sm" onClick=${() => go(data.parent)} disabled=${data.parent == null}>${t.dirs.up}</button>
       <button class="btn btn-sm" onClick=${() => go(data.home)}>${t.dirs.home}</button>
-      <span class="path" data-testid="dir-path">${data.path}</span>
+      <input
+        class="input mono grow"
+        data-testid="dir-path"
+        value=${typed ?? data.path}
+        spellcheck=${false}
+        aria-label=${t.dirs.pathInput}
+        onInput=${(e) => setTyped(e.target.value)}
+        onKeyDown=${(e) => {
+          if (e.key === 'Enter') goTyped()
+        }}
+      />
       ${loading ? html`<${Spinner} />` : null}
     </div>
+    ${(data.drives || []).length > 0
+      ? html`<div class="dirs-drives" data-testid="dir-drives">
+          <span class="muted">${t.dirs.drives}</span>
+          ${data.drives.map((d) => {
+            const current = d === data.path
+            return html`<button
+              key=${d}
+              type="button"
+              class="drive-chip"
+              aria-current=${String(current)}
+              onClick=${() => go(d)}
+              data-testid="dir-drive"
+            >
+              ${d.replace(/\\$/, '')}
+            </button>`
+          })}
+        </div>`
+      : null}
     ${error ? html`<div class="banner banner-error">${error.message}</div>` : null}
     ${data.entries.length
       ? html`<div class="dirs-list">

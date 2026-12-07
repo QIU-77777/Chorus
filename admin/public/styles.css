@@ -159,7 +159,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .muted { color: var(--body-mid); }
 .grow { flex: 1; min-width: 0; }
 /* 数值用等宽数字：计数、耗时、token 变化时不左右抖 */
-.side-count, .badge, .tl-time, .big-code, .crumb .path { font-variant-numeric: tabular-nums; }
+.side-count, .badge, .tl-time, .big-code { font-variant-numeric: tabular-nums; }
 
 /* 图标：细线 SVG，跟随文字颜色与字号 */
 .icon { flex: none; display: block; }
@@ -573,7 +573,14 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .dirs-list button:last-child { border-bottom: 0; }
 .dirs-list button:hover { background: var(--canvas-soft); color: var(--ink); }
 .crumb { display: flex; align-items: center; gap: var(--sp-sm); margin-bottom: 10px; }
-.crumb .path { flex: 1; font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; color: var(--body-mid); }
+/* 位置栏是可编辑输入框：盘符、UNC 与粘贴的长路径都能直接跳转 */
+.crumb .input { font-size: 12.5px; padding: 4px 8px; }
+
+/* 盘符切换：Windows 的盘根没有上一级，需要显式一排盘符；macOS 不渲染 */
+.dirs-drives { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; font-size: 12.5px; }
+.drive-chip { border: 1px solid var(--hairline); border-radius: var(--pill); background: var(--canvas-soft); color: var(--body); font: inherit; font-size: 12.5px; padding: 3px 12px; cursor: pointer; }
+.drive-chip:hover { border-color: var(--outline-hover); color: var(--ink); }
+.drive-chip[aria-current='true'] { border-color: var(--ink); color: var(--ink); font-weight: 600; cursor: default; }
 
 /* ── Bot 列表 ── */
 .bot-rows { gap: 0; }

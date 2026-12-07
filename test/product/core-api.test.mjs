@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, readFileSync } from 'node:fs'
+import { writeFileSync, readFileSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { startTestDaemon } from './helpers.mjs'
 import { SettingsStore } from '../../src/daemon/settings.js'
@@ -82,11 +82,28 @@ test('目录选择器：列出子目录、隐藏目录默认不显示、拒绝�
     const r = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(root)}`)
     assert.deepEqual(r.json.entries.map((e) => e.name), ['a', 'b'])
     assert.equal(r.json.parent, h.home)
+    // drives 总是数组：Windows 有盘符可切，macOS 为空
+    assert.ok(Array.isArray(r.json.drives))
     const hid = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(root)}&hidden=1`)
     assert.deepEqual(hid.json.entries.map((e) => e.name), ['.hidden', 'a', 'b'])
     assert.equal((await h.api('GET', '/api/fs/dirs?path=relative')).json.error, 'invalid_path')
     assert.equal((await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(join(root, 'file.txt'))}`)).status, 400)
     assert.equal((await h.api('GET', '/api/fs/dirs')).status, 200)
+  } finally { await h.close() }
+})
+
+test('目录选择器：指向别处的目录链接（Windows junction / 目录符号链接）也能进', async () => {
+  const h = await startTestDaemon()
+  try {
+    // 用户常把大目录用 junction 链到别的盘；readdir 的 Dirent 对它 isDirectory() 为 false，
+    // 只看 isDirectory() 会把这种目录整片藏掉。
+    const root = h.mkdir('picker-link')
+    const outside = h.mkdir('outside')
+    symlinkSync(outside, join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir')
+    const r = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(root)}`)
+    assert.deepEqual(r.json.entries.map((e) => e.name), ['linked'])
+    const inside = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(join(root, 'linked'))}`)
+    assert.equal(inside.status, 200)
   } finally { await h.close() }
 })
 

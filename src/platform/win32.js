@@ -113,6 +113,29 @@ export function createWin32Platform(opts = {}) {
     }
   }
 
+  /**
+   * 盘符根目录。Windows 没有统一的根：`dirname('C:\\')` 还是 `C:\\`，目录浏览器
+   * 的「上一级」到盘根就没了出口，所以必须单独给出可切换的盘符。
+   * 只用 stat 探测 A:..Z:，不启 PowerShell、不查卷标。
+   *
+   * @param {(p:string) => boolean} [isDir] 测试注入
+   * @returns {string[]}
+   */
+  const volumes = (isDir = (p) => {
+    try {
+      return statSync(p).isDirectory()
+    } catch {
+      return false
+    }
+  }) => {
+    const out = []
+    for (let c = 65; c <= 90; c++) {
+      const root = `${String.fromCharCode(c)}:\\`
+      if (isDir(root)) out.push(root)
+    }
+    return out
+  }
+
   const processApi = {
     // Windows 没有进程组信号；detached 让子进程脱离控制台，终止时用 taskkill /T 带上子树
     spawnDetached: (command, args, o) => spawnDetachedProcess(command, args, o),
@@ -196,6 +219,8 @@ export function createWin32Platform(opts = {}) {
     homeDir: userHome,
     chorusHome,
     userBinDirs,
+    // 注入 opts.volumes 便于测试固定结果；否则探测真实盘符
+    volumes: () => (Array.isArray(opts.volumes) ? [...opts.volumes] : volumes(opts.isDir)),
     secrets,
     process: processApi,
     autostart,

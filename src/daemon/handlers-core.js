@@ -51,6 +51,21 @@ function linesParam(q) {
 }
 
 /**
+ * 目录项是不是可进入的目录。Windows 上 junction 与目录符号链接在 readdir 的 Dirent
+ * 里是 isSymbolicLink()，isDirectory() 为 false；只用 isDirectory() 会把用户链到
+ * 别的盘的目录整片藏掉，所以链接再 stat 复核一次。
+ */
+function isDirectoryEntry(fullPath, dirent) {
+  if (dirent.isDirectory()) return true
+  if (!dirent.isSymbolicLink()) return false
+  try {
+    return statSync(fullPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
  * 成员对外视图：member.json 的 v3 内容 + 运行状态 + 频道、档案与环境的摘要。
  *
  * 变量只回变量名与「已配置」，不回引用：值只写不读，引用属于实现细节。
@@ -470,7 +485,7 @@ export const coreHandlers = {
       need(statSync(path).isDirectory(), 'not_a_directory', `不是目录：${path}`)
       const showHidden = req.query.get('hidden') === '1'
       entries = readdirSync(path, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && (showHidden || !d.name.startsWith('.')))
+        .filter((d) => (showHidden || !d.name.startsWith('.')) && isDirectoryEntry(join(path, d.name), d))
         .map((d) => ({ name: d.name, path: join(path, d.name) }))
         .sort((a, b) => a.name.localeCompare(b.name))
     } catch (err) {
@@ -478,7 +493,9 @@ export const coreHandlers = {
       throw badRequest('cannot_read_directory', `无法读取目录：${path}`)
     }
     const parent = dirname(path)
-    return { path, parent: parent === path ? null : parent, home: ctx.platform.homeDir, entries }
+    // Windows 的盘根没有上一级（dirname('C:\\') 还是 'C:\\'），必须另外给出可切换的盘符，
+    // 否则一到盘根就出不去；macOS 返回空数组，前端不渲染这一排。
+    return { path, parent: parent === path ? null : parent, home: ctx.platform.homeDir, drives: ctx.platform.volumes(), entries }
   },
 
   'POST /api/secrets/stage': async (req, ctx) => {

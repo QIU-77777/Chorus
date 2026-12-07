@@ -511,6 +511,8 @@ const zh = {
     title: '选择目录',
     up: '上一级',
     home: '主目录',
+    drives: '磁盘',
+    pathInput: '目录路径（回车跳转）',
     hidden: '显示隐藏目录',
     empty: '这个目录下没有子目录',
     choose: '选择此目录',
