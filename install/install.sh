@@ -264,9 +264,9 @@ shell_quote() {
 }
 
 ensure_cli_shim() {
-  step "创建稳定的 $CHORUS_COMMAND 命令入口（$CHORUS_SHIM）"
+  step "创建稳定的 $CHORUS_COMMAND 命令入口（${CHORUS_SHIM}）"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  [dry-run] 写入 $CHORUS_SHIM，指向 $CHORUS_BIN"
+    say "  [dry-run] 写入 ${CHORUS_SHIM}，指向 $CHORUS_BIN"
     return 0
   fi
   mkdir -p "$CHORUS_SHIM_DIR"

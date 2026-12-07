@@ -52,6 +52,22 @@ test('POSIX 脚本：sh -n 语法检查；有 shellcheck 时再跑 shellcheck', 
   }
 })
 
+test('POSIX 脚本：$VAR 后紧跟非 ASCII 字符时必须写成 ${VAR}', () => {
+  // macOS 自带的 bash 3.2 在非 UTF-8 locale 下会把紧跟变量的多字节字符当成变量名的
+  // 一部分，`set -u` 于是报 `CHORUS_SHIM<乱码>: unbound variable`。Linux 与 UTF-8 locale
+  // 不触发，所以只有 macOS 运行器会红。写成 ${VAR} 则任何 bash 与 locale 都安全。
+  for (const f of ['install.sh', 'uninstall.sh']) {
+    const bad = []
+    read(f).split('\n').forEach((line, i) => {
+      for (const m of line.matchAll(/\$[A-Za-z_][A-Za-z0-9_]*/g)) {
+        const after = line[m.index + m[0].length]
+        if (after && after.charCodeAt(0) > 127) bad.push(`${f}:${i + 1}: ${m[0]} 后紧跟 ${JSON.stringify(after)} → 写成 \${${m[0].slice(1)}}`)
+      }
+    })
+    assert.deepEqual(bad, [], bad.join('\n'))
+  }
+})
+
 test('install.sh --dry-run：列出全部步骤，不修改 HOME', { skip: skipSh }, () => {
   const t = tempHome()
   try {
