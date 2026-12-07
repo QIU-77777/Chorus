@@ -1,7 +1,7 @@
 /**
  * 运行表（规格 docs/product/bot-admin.md §9.4）：members/<id>/runs/<yyyy-mm-dd>.jsonl。
  *
- * 一行一次运行，只追加。同一次运行的终态与「已知悉」另起一行，
+ * 一行一次运行，只追加。同一次运行的终态与「已读」另起一行，
  * 同一 runId 以最后一行为准：进程被杀时最坏丢掉最后一行，前面的记录仍然完整。
  * 第一次读这个目录时，把没有终态的运行补成 interrupted。
  *
@@ -394,7 +394,7 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
       return out
     },
 
-    /** 「已知悉」：只加一个确认时间，不新建存储；重复确认保留第一次的时间 */
+    /** 「已读」：只加一个确认时间，不新建存储；重复确认保留第一次的时间 */
     ack(runId) {
       const cur = find(runId)
       if (!cur) return null

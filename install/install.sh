@@ -255,6 +255,31 @@ install_package() {
   say "已安装 $CHORUS_DISPLAY_NAME $("$CHORUS_BIN" --version)"
 }
 
+# ---- 稳定的用户级命令入口 ----
+CHORUS_SHIM_DIR="$HOME_DIR/bin"
+CHORUS_SHIM="$CHORUS_SHIM_DIR/$CHORUS_COMMAND"
+
+shell_quote() {
+  printf "%s" "$1" | sed "s/'/'\\\\''/g"
+}
+
+ensure_cli_shim() {
+  step "创建稳定的 $CHORUS_COMMAND 命令入口（$CHORUS_SHIM）"
+  if [ "$DRY_RUN" = 1 ]; then
+    say "  [dry-run] 写入 $CHORUS_SHIM，指向 $CHORUS_BIN"
+    return 0
+  fi
+  mkdir -p "$CHORUS_SHIM_DIR"
+  tmp="$CHORUS_SHIM.chorus-tmp.$$"
+  {
+    echo '#!/bin/sh'
+    echo "exec $(shell_quote "$NODE_BIN_DIR/node") $(shell_quote "$CHORUS_BIN") \"\$@\""
+  } >"$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$CHORUS_SHIM"
+  "$CHORUS_SHIM" --version >/dev/null || die "命令入口创建失败：$CHORUS_SHIM"
+}
+
 # ---- PATH ----
 path_has() {
   case ":$ORIGINAL_PATH:" in
@@ -273,10 +298,7 @@ profile_file() {
 
 ensure_path() {
   dirs=""
-  path_has "$CHORUS_BIN_DIR" || dirs="$CHORUS_BIN_DIR"
-  if [ "$NODE_FROM_RUNTIME" = 1 ] && ! path_has "$NODE_BIN_DIR"; then
-    dirs="${dirs:+$dirs:}$NODE_BIN_DIR"
-  fi
+  path_has "$CHORUS_SHIM_DIR" || dirs="$CHORUS_SHIM_DIR"
   [ -n "$dirs" ] || return 0
   if [ "${CHORUS_NO_MODIFY_PATH:-0}" = 1 ]; then
     warn "$CHORUS_COMMAND 所在目录不在 PATH 中。请自行把 $dirs 加入 PATH。"
@@ -343,7 +365,10 @@ main() {
   [ "$DRY_RUN" = 1 ] && say "dry-run 模式：只显示步骤，不修改系统"
   ensure_node
   install_package
+  ensure_cli_shim
   ensure_path
+  say "命令入口：$CHORUS_SHIM"
+  say "如果当前终端仍找不到命令，zsh 请执行 rehash，或重新打开终端。"
   start_daemon
   enable_autostart
   open_page

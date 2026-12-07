@@ -32,6 +32,8 @@ export function createLayout(home) {
     /** 用户覆盖的提示词块（内置默认在仓库根的 prompts.json） */
     promptsJson: join(home, 'prompts.json'),
     settingsJson: join(home, 'settings.json'),
+    /** 管理页「已读」的待办记录：{version:1, items:{<itemId>:{at,fingerprint}}} */
+    inboxAcksJson: join(home, 'inbox-acks.json'),
     logsDir: join(home, 'logs'),
     daemonLog: join(home, 'logs', 'daemon.log'),
     authDir: join(home, 'auth'),

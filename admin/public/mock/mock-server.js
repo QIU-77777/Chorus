@@ -771,7 +771,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   function inboxItems() {
     const items = []
     for (const a of approvals) {
-      if (a.handled) continue
+      if (a.handled || acked.has(`approval:${a.requestId}`)) continue
       items.push({
         id: `approval:${a.requestId}`,
         type: 'approval',
@@ -792,6 +792,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const st = statuses.get(id)
       const code = st.error?.code || (key === 'needsLogin' ? 'auth_required' : key === 'needsConfig' ? 'agent_unmapped' : 'start_failed')
       const LABEL = { needsLogin: '需登录', needsConfig: '需配置', error: '出错' }
+      if (acked.has(`attention:${id}:${code}`)) continue
       items.push({
         id: `attention:${id}:${code}`,
         type: 'attention',

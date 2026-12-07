@@ -170,6 +170,8 @@ function Ensure-Node {
 # ---- 安装本包 ----
 $script:OcbBinDir = $null
 $script:OcbCmd = $null
+$script:ShimDir = Join-Path $HomeDir 'bin'
+$script:ShimCmd = Join-Path $script:ShimDir "$ChorusCommand.cmd"
 
 function Install-Package {
     Step "安装 $ChorusDisplayName（来源：$Package）"
@@ -210,12 +212,24 @@ function Install-Package {
     Say "已安装 $ChorusDisplayName $($v.Output.Trim())"
 }
 
+function Install-CliShim {
+    Step "创建稳定的 $ChorusCommand 命令入口（$script:ShimCmd）"
+    if ($DryRun) {
+        Say "  [dry-run] 写入 $script:ShimCmd，指向 $script:OcbCmd"
+        return
+    }
+    New-Item -ItemType Directory -Force -Path $script:ShimDir | Out-Null
+    $content = "@echo off`r`ncall `"$($script:OcbCmd)`" %*`r`n"
+    Set-Content -LiteralPath $script:ShimCmd -Value $content -Encoding ASCII
+    $v = Invoke-Native $script:ShimCmd @('--version') -Capture
+    if ($v.Code -ne 0) { throw "命令入口创建失败：$script:ShimCmd" }
+}
+
 # ---- 用户 PATH（不需要管理员权限）----
 function Ensure-UserPath {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $entries = @(if ($userPath) { $userPath -split ';' | Where-Object { $_ } })
-    $candidates = @($script:OcbBinDir)
-    if ($script:NodeFromRuntime) { $candidates += $script:NodeDir }
+    $candidates = @($script:ShimDir)
     # 已经在用户 PATH 或安装前的会话 PATH 里的目录不重复添加
     $dirs = @($candidates | Select-Object -Unique | Where-Object { ($entries -notcontains $_) -and ($script:OriginalPathEntries -notcontains $_) })
     if ($dirs.Count -eq 0) { return }
@@ -272,7 +286,10 @@ try {
     if ($DryRun) { Say 'dry-run 模式：只显示步骤，不修改系统' }
     Ensure-Node
     Install-Package
+    Install-CliShim
     Ensure-UserPath
+    Say "命令入口：$script:ShimCmd"
+    Say "如果当前终端仍找不到命令，请重新打开终端。"
     Start-Daemon
     Enable-Autostart
     Open-Page

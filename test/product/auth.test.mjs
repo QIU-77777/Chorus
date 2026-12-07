@@ -17,6 +17,22 @@ test('无令牌/无 Cookie 访问 API 返回 401，/healthz 公开', async () =>
   } finally { await h.close() }
 })
 
+test('未登录页面可通过本机接口获取新的完整登录链接', async () => {
+  const h = await startTestDaemon()
+  try {
+    const r = await h.raw('/auth/request', { method: 'POST' })
+    assert.equal(r.status, 200)
+    const body = await r.json()
+    const url = new URL(body.url)
+    assert.equal(url.origin, h.daemon.origin)
+    assert.equal(url.pathname, '/auth/exchange')
+    assert.match(url.searchParams.get('token'), /^[A-Za-z0-9_-]{32,128}$/)
+    const exchange = await fetch(url, { redirect: 'manual' })
+    assert.equal(exchange.status, 302)
+    assert.match(exchange.headers.get('set-cookie'), new RegExp(`^${BRAND.cookieName}=`))
+  } finally { await h.close() }
+})
+
 test('错误令牌与格式不合法的令牌返回 403，且不下发 Cookie', async () => {
   const h = await startTestDaemon()
   try {
@@ -106,8 +122,11 @@ test('Host 头不是 127.0.0.1/localhost 时拒绝（防 DNS rebinding）', asyn
 test('跨站 Origin 的写请求被拒绝', async () => {
   const h = await startTestDaemon()
   try {
-    const r = await fetch(h.url('/api/auth/logout'), { method: 'POST', headers: { cookie: await h.login(), origin: 'http://evil.example' } })
-    assert.equal(r.status, 403)
+    const cookie = await h.login()
+    for (const path of ['/api/auth/logout', '/auth/request']) {
+      const r = await fetch(h.url(path), { method: 'POST', headers: { cookie, origin: 'http://evil.example' } })
+      assert.equal(r.status, 403, path)
+    }
   } finally { await h.close() }
 })
 

@@ -184,7 +184,7 @@ test('批准：管理页作答一次，卡片改成「已在管理页处理」�
   }
 })
 
-test('待办：送达不明与接力上限两类「已知悉」后清空，批准与需要处理不能用它清', async () => {
+test('待办：送达不明与接力上限两类「已读」后清空', async () => {
   const s = await setup()
   try {
     const live = s.live()
@@ -233,8 +233,6 @@ test('待办：送达不明与接力上限两类「已知悉」后清空，批�
     const after = await s.inbox((j) => j.counts.uncertain === 0 && j.counts.chain === 0)
     assert.deepEqual(after.counts, { approval: 0, attention: 0, uncertain: 0, chain: 0 })
 
-    assert.equal((await s.d.api('POST', '/api/inbox/ack', { itemId: 'attention:fakebot' })).status, 400)
-    assert.equal((await s.d.api('POST', '/api/inbox/ack', { itemId: 'approval:x' })).status, 400)
     assert.equal((await s.d.api('POST', '/api/inbox/ack', { itemId: 'uncertain:nobody:task' })).status, 404)
     assert.equal((await s.d.api('POST', '/api/inbox/ack', {})).status, 400)
   } finally {
@@ -266,6 +264,51 @@ test('需要处理：成员状态落在需配置时进待办，并给出修复�
   } finally {
     await s.d.close()
   }
+})
+
+test('批准与需要处理都可以「已读」，已读不会代替批准或拒绝', async () => {
+  const s = await setup()
+  try {
+    const idle = await s.d.api('POST', '/api/members', {
+      name: '闲置 Bot', id: 'idlebot',
+      environment: { name: '闲置环境', dirs: [{ path: s.cwd, primary: true }] },
+      profile: { agent: { registryId: 'unmapped', model: null, thoughtLevel: null, role: '', instructions: '' }, permissions: { kinds: {} }, mcpServers: [] },
+      feishu: { appId: 'cli_y', appSecretRef: 'secret://idlebot/feishu.appSecret', ownerOpenId: 'ou_1' }, start: false,
+    })
+    assert.equal(idle.status, 201, idle.text)
+    const profile = (await s.d.api('GET', '/api/members/fakebot/profile')).json
+    const saved = await s.d.api('PUT', '/api/members/fakebot/profile', { profile: { ...profile.profile, permissions: { kinds: { edit: 'ask' } } } })
+    assert.equal(saved.status, 200, saved.text)
+    await s.say('perm 请求')
+    await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('需要授权')))
+    const inbox = await s.inbox((j) => j.counts.approval === 1 && j.counts.attention === 1)
+    const approval = inbox.items.find((i) => i.type === 'approval')
+    const attention = inbox.items.find((i) => i.type === 'attention')
+    const approvalAck = await s.d.api('POST', '/api/inbox/ack', { itemId: approval.id })
+    assert.equal(approvalAck.status, 200, approvalAck.text)
+    const attentionAck = await s.d.api('POST', '/api/inbox/ack', { itemId: attention.id })
+    assert.equal(attentionAck.status, 200, attentionAck.text)
+    const after = await s.inbox((j) => j.counts.approval === 0 && j.counts.attention === 0)
+    assert.deepEqual(after.counts, { approval: 0, attention: 0, uncertain: 0, chain: 0 })
+    assert.ok(!s.replies().some((r) => /已授权|被拒绝/.test(r.text)), '已读不能代替权限决定')
+  } finally { await s.d.close() }
+})
+
+test('例行任务已删除时，跳过记录仍可已读，但不提供无效的去处理入口', async () => {
+  const s = await setup()
+  try {
+    const service = s.d.service()
+    await service.routines.save('fakebot', { id: 'audit', name: '上线验证', enabled: false, schedule: { cron: '0 21 * * *', tz: 'Asia/Shanghai' }, instruction: '检查', delivery: { kind: 'dm' } })
+    service.runsOf('fakebot').append({ routineId: 'audit', routineName: '上线验证', outcome: 'skipped', skippedReason: '错过时间点', trigger: { type: 'schedule', name: '例行任务' }, startedAt: new Date().toISOString(), endedAt: new Date().toISOString() })
+    await service.routines.remove('fakebot', 'audit')
+    const inbox = await s.inbox((j) => j.counts.attention === 1)
+    const item = inbox.items.find((i) => i.type === 'attention')
+    assert.equal(item.fix, null)
+    assert.match(item.detail, /例行任务已删除/)
+    assert.equal((await s.d.api('POST', '/api/inbox/ack', { itemId: item.id })).status, 200)
+    const after = await s.inbox((j) => j.counts.attention === 0)
+    assert.equal(after.counts.attention, 0)
+  } finally { await s.d.close() }
 })
 
 test('待办页：批准排在需要处理、送达不明、接力上限之前', async () => {

@@ -4,7 +4,7 @@
  *
  * auth：
  *   'session'  需要有效的会话 Cookie（默认）
- *   'public'   无需认证（只有 /healthz 与令牌换取入口）
+ *   'public'   无需认证（/healthz、本机登录链接申请与令牌换取入口）
  *   'state'    浏览器从第三方（GitHub）重定向回来时 SameSite=Strict 的 Cookie 不会带上，
  *              改由处理函数用 flow 的一次性 state 校验
  *
@@ -16,6 +16,7 @@ export const ROUTES = Object.freeze(
     // —— 会话与系统 ——
     ['GET', '/healthz', 'T0', 'public'],
     ['GET', '/auth/exchange', 'T0', 'public'],
+    ['POST', '/auth/request', 'T0', 'public'],
     ['POST', '/api/auth/logout', 'T0'],
     ['GET', '/api/session', 'T0'],
     ['GET', '/api/events', 'T0'],

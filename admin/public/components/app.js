@@ -111,6 +111,28 @@ export function App() {
 function Login({ offline }) {
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
+  const [requesting, setRequesting] = useState(false)
+  const [requestError, setRequestError] = useState('')
+
+  const requestLogin = async () => {
+    setRequesting(true)
+    setRequestError('')
+    try {
+      const response = await fetch('/auth/request', { method: 'POST' })
+      if (response.status === 404) {
+        setRequestError(t.login.restartRequired)
+        setRequesting(false)
+        return
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const body = await response.json()
+      if (!body.url) throw new Error('missing url')
+      location.assign(body.url)
+    } catch {
+      setRequestError(t.login.requestFailed)
+      setRequesting(false)
+    }
+  }
 
   const submit = (e) => {
     e.preventDefault()
@@ -136,23 +158,34 @@ function Login({ offline }) {
     <div class="card card-pad stack" style="margin-top:12vh">
       <div class="row"><img src="/logo.png" alt="" width="28" height="28" /><h1>${offline ? t.login.offline : t.login.title}</h1></div>
       ${offline ? null : html`<p class="muted">${t.login.text}</p>`}
-      <form class="stack-sm" onSubmit=${submit}>
-        <div class="field">
-          <label for="login-token">${t.login.pasteLabel}</label>
-          <input
-            id="login-token"
-            class="input"
-            value=${value}
-            onInput=${(e) => setValue(e.target.value)}
-            placeholder=${t.login.pastePlaceholder}
-            autocomplete="off"
-            spellcheck="false"
-            aria-invalid=${error ? 'true' : undefined}
-          />
-          ${error ? html`<span class="field-error">${error}</span>` : null}
+      ${offline ? null : html`<div class="stack-sm">
+        <button class="btn btn-primary" type="button" disabled=${requesting} onClick=${requestLogin}>
+          ${requesting ? t.login.requesting : t.login.requestButton}
+        </button>
+        ${requestError ? html`<span class="field-error" role="alert">${requestError}</span>` : null}
+      </div>`}
+      <details class="fold">
+        <summary>${t.login.advancedLabel}</summary>
+        <div class="fold-body">
+          <form class="stack-sm" onSubmit=${submit}>
+            <div class="field">
+              <label for="login-token">${t.login.pasteLabel}</label>
+              <input
+                id="login-token"
+                class="input"
+                value=${value}
+                onInput=${(e) => setValue(e.target.value)}
+                placeholder=${t.login.pastePlaceholder}
+                autocomplete="off"
+                spellcheck="false"
+                aria-invalid=${error ? 'true' : undefined}
+              />
+              ${error ? html`<span class="field-error">${error}</span>` : null}
+            </div>
+            <div><button class="btn btn-primary" type="submit">${t.login.submit}</button></div>
+          </form>
         </div>
-        <div><button class="btn btn-primary" type="submit">${t.login.submit}</button></div>
-      </form>
+      </details>
     </div>
   </div>`
 }

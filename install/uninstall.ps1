@@ -57,12 +57,12 @@ function Invoke-Native([string]$Exe, [string[]]$Arguments, [switch]$Capture) {
 }
 
 function Find-Chorus {
-    $c = Get-Command "$ChorusCommand.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c) { return $c.Source }
     foreach ($d in @((Join-Path $HomeDir 'runtime\node'), (Join-Path $HomeDir 'npm'), (Join-Path $AppData 'npm'))) {
         $p = Join-Path $d "$ChorusCommand.cmd"
         if (Test-Path -LiteralPath $p) { return $p }
     }
+    $c = Get-Command "$ChorusCommand.cmd" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($c -and $c.Source -ne (Join-Path $HomeDir "bin\$ChorusCommand.cmd")) { return $c.Source }
     return $null
 }
 
@@ -111,12 +111,22 @@ function Remove-UserPathEntries {
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     if (-not $userPath) { return }
     $entries = @($userPath -split ';' | Where-Object { $_ })
-    $ours = @((Join-Path $HomeDir 'runtime\node'), (Join-Path $HomeDir 'npm'))
+    $ours = @((Join-Path $HomeDir 'runtime\node'), (Join-Path $HomeDir 'npm'), (Join-Path $HomeDir 'bin'))
     $keep = @($entries | Where-Object { $ours -notcontains $_ })
     if ($keep.Count -eq $entries.Count) { return }
     Step '清理用户 PATH 里安装脚本加入的目录'
     if ($DryRun) { Say '  [dry-run] 修改用户环境变量 Path'; return }
     [Environment]::SetEnvironmentVariable('Path', ($keep -join ';'), 'User')
+}
+
+function Remove-CliShim {
+    $shim = Join-Path $HomeDir "bin\$ChorusCommand.cmd"
+    if (-not (Test-Path -LiteralPath $shim)) { return }
+    Step '移除用户级命令入口'
+    if ($DryRun) { Say "  [dry-run] 删除 $shim"; return }
+    Remove-Item -LiteralPath $shim -Force
+    $dir = Split-Path -Parent $shim
+    if (@(Get-ChildItem -LiteralPath $dir -Force).Count -eq 0) { Remove-Item -LiteralPath $dir -Force }
 }
 
 function Choose-Data {
@@ -157,6 +167,7 @@ try {
     Remove-Autostart
     Remove-Package
     Remove-UserPathEntries
+    Remove-CliShim
     Handle-Data
     Write-Host ''
     Write-Host "$ChorusDisplayName 已卸载。"

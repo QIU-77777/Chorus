@@ -32,6 +32,7 @@
 <CHORUS_HOME>/
 ├── daemon.json                 { pid, port, version, startedAt }；守护进程启动时写入，正常退出时删除
 ├── settings.json               §4 设置
+├── inbox-acks.json            {version:1, items:{<itemId>:{at,fingerprint}}} 管理页「已读」记录
 ├── prompts.json                用户覆盖的提示词块（内置默认在仓库根的 prompts.json，见 docs/product/prompts.md）
 ├── logs/daemon.log             守护进程日志；超过 5MB 轮转为 daemon.log.1
 ├── auth/
@@ -253,6 +254,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 |---|---|---|---|---|
 | GET | `/healthz` | T0 | public | 存活检查：`{ok:true, name, version}` |
 | GET | `/auth/exchange` | T0 | public | 一次性令牌换 Cookie |
+| POST | `/auth/request` | T0 | public | 为本机登录页申请新的完整登录链接 |
 | POST | `/api/auth/logout` | T0 | session | 注销当前会话 |
 | GET | `/api/session` | T0 | session | 会话信息 |
 | GET | `/api/events` | T0 | session | SSE 事件通道 |
@@ -337,7 +339,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 | GET | `/api/members/:id/invite` | T3 | session | 把智体拉进新群的指引 |
 | GET | `/api/inbox` | T0 | session | 四类待办：批准、需要处理、答复送达不明、被接力上限拦下 |
 | POST | `/api/inbox/approvals/:requestId` | T1 | session | 管理页作答一条授权申请，`{decision:'allow'\|'deny'}` |
-| POST | `/api/inbox/ack` | T0 | session | 「已知悉」，`{itemId}`：送达不明与接力上限两类用它清掉 |
+| POST | `/api/inbox/ack` | T0 | session | 「已读」，`{itemId}`：四类待办都可以用它关闭 |
 <!-- ENDPOINTS:END -->
 
 **静态资源**（不经路由表，由 HTTP 服务直接处理）：
@@ -372,8 +374,8 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 
 **待处理**（规格见 `docs/product/bot-admin.md` §8）：
 
-- `GET /api/inbox` → `{counts:{approval, attention, uncertain, chain}, items:[{id, type, memberId, memberName, chatId?, chatName?, at, title, detail?, requestId?, toolKind?, runId?, taskId?, fix?}]}`。四类全部现算，按批准、需要处理、送达不明、被接力上限拦下的顺序排列，同类内最新在前。`id` 形如 `approval:<requestId>`、`attention:<memberId>`、`uncertain:<memberId>:<taskId>`、`chain:<memberId>:<runId>`；需要处理一类用本节的错误码表归类，`fix` 是表里的去处。
-- `POST /api/inbox/ack` 请求 `{itemId}` → `{ok:true}`。只接受 `uncertain:` 与 `chain:` 两类：前者写交付记录的 `acknowledgedAt`，后者写运行记录的 `acknowledgedAt`；重复确认保留第一次的时间。其他类别 400 `invalid_request`，找不到 404 `not_found`。
+- `GET /api/inbox` → `{counts:{approval, attention, uncertain, chain}, items:[{id, type, memberId, memberName, chatId?, chatName?, at, title, detail?, requestId?, toolKind?, runId?, taskId?, fix?}]}`。四类全部现算，按批准、需要处理、送达不明、被接力上限拦下的顺序排列，同类内最新在前。`id` 形如 `approval:<requestId>`、`attention:<memberId>`、`routine:<memberId>:<routineId>`、`uncertain:<memberId>:<taskId>`、`chain:<memberId>:<runId>`；需要处理一类用本节的错误码表归类，`fix` 是表里的去处。例行任务已删除时，对应跳过记录的 `fix` 为 `null`，详情会注明任务已删除。
+- `POST /api/inbox/ack` 请求 `{itemId}` → `{ok:true}`。四类待办都可以「已读」：`uncertain:` 写交付记录的 `acknowledgedAt`，`chain:` 写运行记录的 `acknowledgedAt`；`approval:`、`attention:` 与 `routine:` 写入 `inbox-acks.json`。已读只关闭待办，不代替权限决定，也不修改成员状态。重复确认保留第一次的时间；条件指纹变化后，同一成员的新待办会重新出现。其他类别 400 `invalid_request`，找不到 404 `not_found`。
 
 **`GET /api/fs/dirs?path=<绝对路径>&hidden=0|1`** → `{path, parent:string|null, home, entries:[{name, path}]}`。只列目录，默认不含以点开头的目录。路径缺省为用户主目录。
 
@@ -728,7 +730,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 }
 ```
 
-`deliveries.phase` 为 `queued`、`running`、`pending` 或 `cleanup`。`acknowledgedAt` 是管理页对「答复送达不明」点「已知悉」的时间，只用于把这条记录移出待处理，不改变交付与恢复。`ownerId` 是协作空间的应用身份（飞书为 `app_id`），`memberId` 是本地智体 ID。换绑后不使用新身份操作旧记录。每个 `pieces` 条目含 `{text, uuid, attemptedAt?, messageId?, unknown?, blocked?, error?}`。终态正文、结束时间与片段先原子写入 `state.json`，再执行外部请求；首次 `attemptedAt` 在请求之前保存，后续重试不刷新起点。
+`deliveries.phase` 为 `queued`、`running`、`pending` 或 `cleanup`。`acknowledgedAt` 是管理页对「答复送达不明」点「已读」的时间，只用于把这条记录移出待处理，不改变交付与恢复。`ownerId` 是协作空间的应用身份（飞书为 `app_id`），`memberId` 是本地智体 ID。换绑后不使用新身份操作旧记录。每个 `pieces` 条目含 `{text, uuid, attemptedAt?, messageId?, unknown?, blocked?, error?}`。终态正文、结束时间与片段先原子写入 `state.json`，再执行外部请求；首次 `attemptedAt` 在请求之前保存，后续重试不刷新起点。
 
 全部片段取得非空消息 ID 后进入 `cleanup`，清除本智体的 Get 后才添加终态表情。交付失败或表情清理失败的记录独立保留，运行清理与后续队列继续执行。添加 Get 的结果不明且无法查询到自己的表情时，保留清理记录，不叠加终态表情。单个完整 mention 超出消息大小限制时，保留完整正文并停止该答复的自动交付，后续任务继续执行。表情权限不足等永久错误停止自动重试；源消息撤回后停止表情请求。回复目标明确不可用且此前没有结果不明请求时，可以回到同一群聊。
 

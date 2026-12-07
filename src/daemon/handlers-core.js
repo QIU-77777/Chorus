@@ -181,6 +181,7 @@ function approvalItem(m, a) {
     detail: a.detail || null,
     requestId: a.requestId,
     toolKind: a.toolKind || null,
+    fingerprint: a.requestId,
   }
 }
 
@@ -194,11 +195,12 @@ function attentionItem(m, status, derived) {
     title: ATTENTION_TITLE[derived.key] || '需要处理',
     detail: derived.error?.message || null,
     fix: derived.fix || null,
+    fingerprint: `${derived.key}:${status?.since || ''}:${derived.error?.message || ''}`,
   }
 }
 
 /**
- * 答复送达不明：有片段被标成结果不明，这条交付眼下没有在重发，并且还没有被「已知悉」。
+ * 答复送达不明：有片段被标成结果不明，这条交付眼下没有在重发，并且还没有被「已读」。
  * 正在发送的片段也先标成不明（请求发出前就落盘），所以要排除交付进行中的记录，
  * 否则每条正常答复都会在待处理里闪一下。
  */
@@ -239,20 +241,49 @@ function chainItem(m, run) {
   }
 }
 
+function readInboxAcks(ctx) {
+  try {
+    const raw = JSON.parse(readFileSync(ctx.layout.inboxAcksJson, 'utf8'))
+    if (raw?.version === 1 && raw.items && typeof raw.items === 'object') return raw
+  } catch { /* 首次启动或文件损坏：按没有已读记录处理 */ }
+  return { version: 1, items: {} }
+}
+
+function inboxItemAcked(acks, id, fingerprint) {
+  const record = acks.items[id]
+  return Boolean(record && (!fingerprint || record.fingerprint === fingerprint))
+}
+
+function writeInboxAck(ctx, itemId, fingerprint) {
+  const acks = readInboxAcks(ctx)
+  const prior = acks.items[itemId]
+  if (prior && (!fingerprint || prior.fingerprint === fingerprint)) return false
+  acks.items[itemId] = { at: new Date().toISOString(), fingerprint: fingerprint || null }
+  atomicWriteJson(ctx.layout.inboxAcksJson, acks, { mode: 0o600 })
+  return true
+}
+
 /**
- * 四类待办与各类计数。全部现算：批准来自本进程内的登记，需要处理来自成员状态，
- * 送达不明来自交付记录，被接力上限拦下来自运行记录。
+ * 四类待办与各类计数。批准来自本进程内的登记，需要处理来自成员状态，
+ * 送达不明来自交付记录，被接力上限拦下来自运行记录；管理页已读记录单独持久化。
  */
 export function inboxSnapshot(ctx) {
   const groups = { approval: [], attention: [], uncertain: [], chain: [] }
+  const acks = readInboxAcks(ctx)
   const now = Date.now()
   for (const m of ctx.members.list()) {
     const bridge = liveBridge(ctx, m.id)
-    for (const a of bridge?.approvals?.values() || []) groups.approval.push(approvalItem(m, a))
+    for (const a of bridge?.approvals?.values() || []) {
+      const item = approvalItem(m, a)
+      if (!inboxItemAcked(acks, item.id, item.fingerprint)) groups.approval.push(item)
+    }
     const status = ctx.supervisor.status(m.id)
     const runtime = ctx.members.runtime?.(m.id, { strict: false }) || m
     const derived = deriveStatus(runtime, status, agentEntryOf(ctx, runtime))
-    if (ATTENTION_STATES.has(derived.key)) groups.attention.push(attentionItem(m, status, derived))
+    if (ATTENTION_STATES.has(derived.key)) {
+      const item = attentionItem(m, status, derived)
+      if (!inboxItemAcked(acks, item.id, item.fingerprint)) groups.attention.push(item)
+    }
     const state = stateOf(ctx, m.id)
     for (const record of Object.values(state.deliveries || {})) {
       const item = uncertainItem(m, record, state, now, Boolean(bridge?.delivery?.active?.has(record.taskId)))
@@ -266,8 +297,23 @@ export function inboxSnapshot(ctx) {
     for (const run of runs ? runs.list({ limit: 200, outcome: 'skipped' }).runs : []) {
       if (run.routineId && !skippedRoutine.has(run.routineId)) skippedRoutine.set(run.routineId, run)
     }
+    const routineIds = new Set(ctx.modules?.agent?.service?.routines?.list?.(m.id).map((r) => r.id) || [])
     for (const run of skippedRoutine.values()) {
-      groups.attention.push({ id: `routine:${m.id}:${run.routineId}`, type: 'attention', memberId: m.id, memberName: m.name, chatId: null, chatName: null, at: run.endedAt || run.startedAt, title: `例行任务「${run.routineName || run.routineId}」已跳过`, detail: run.skippedReason, fix: 'routines' })
+      const exists = routineIds.has(run.routineId)
+      const item = {
+        id: `routine:${m.id}:${run.routineId}`,
+        type: 'attention',
+        memberId: m.id,
+        memberName: m.name,
+        chatId: null,
+        chatName: null,
+        at: run.endedAt || run.startedAt,
+        title: `例行任务「${run.routineName || run.routineId}」已跳过`,
+        detail: exists ? run.skippedReason : `例行任务已删除；${run.skippedReason || '原因未知'}`,
+        fix: exists ? 'routines' : null,
+        fingerprint: run.runId,
+      }
+      if (!inboxItemAcked(acks, item.id, item.fingerprint)) groups.attention.push(item)
     }
   }
   const newest = (a, b) => String(b.at || '').localeCompare(String(a.at || ''))
@@ -283,7 +329,7 @@ export function inboxSnapshot(ctx) {
 }
 
 /**
- * 写入交付记录的 acknowledgedAt（规格 §8「已知悉」）。成员在跑时改内存并落盘；
+ * 写入交付记录的 acknowledgedAt（规格 §8「已读」）。成员在跑时改内存并落盘；
  * 已经停止时只改盘上那一条，不整份重写别人的运行态。
  */
 function ackDelivery(ctx, id, taskId) {
@@ -343,6 +389,11 @@ export const coreHandlers = {
     return agentService(ctx).routines.remove(id, req.params.routineId)
   },
   'GET /healthz': (_req, ctx) => ({ ok: true, name: BRAND.npmName, version: ctx.version }),
+
+  'POST /auth/request': (_req, ctx) => {
+    const { token } = ctx.auth.mintToken()
+    return { url: `${ctx.origin()}/auth/exchange?token=${token}` }
+  },
 
   'GET /auth/exchange': (req, ctx) => {
     const ok = ctx.auth.consumeToken(req.query.get('token'))
@@ -569,16 +620,20 @@ export const coreHandlers = {
     const itemId = isObj(req.body) ? req.body.itemId : null
     need(typeof itemId === 'string' && itemId.length <= 200, 'invalid_request', '需要 itemId')
     const [kind, memberId, ...rest] = itemId.split(':')
-    // 批准有专门的处理端点（要带决定），需要处理靠修状态清掉，都不用「已知悉」
-    need(kind === 'uncertain' || kind === 'chain', 'invalid_request', '这类待办不能用「已知悉」清掉')
-    ctx.members.require(memberId)
+    need(['uncertain', 'chain', 'approval', 'attention', 'routine'].includes(kind), 'invalid_request', '这类待办不能用「已读」清掉')
     if (kind === 'chain') {
+      ctx.members.require(memberId)
       const runId = rest.join(':')
       const runs = runStoreOf(ctx, memberId)
       need(Boolean(runs?.ack(runId)), 'not_found', `没有这次运行：${runId}`)
-    } else {
+    } else if (kind === 'uncertain') {
+      ctx.members.require(memberId)
       const taskId = rest.join(':')
       need(ackDelivery(ctx, memberId, taskId), 'not_found', `没有这条交付记录：${taskId}`)
+    } else {
+      const item = inboxSnapshot(ctx).items.find((entry) => entry.id === itemId)
+      if (item) writeInboxAck(ctx, itemId, item.fingerprint)
+      else need(Boolean(readInboxAcks(ctx).items[itemId]), 'not_found', '没有这条待办')
     }
     ctx.events.emit('inbox.updated', { counts: inboxSnapshot(ctx).counts })
     return { ok: true }

@@ -1,6 +1,6 @@
 /**
  * 待处理（docs/product/bot-admin.md §6.8）：四类待办按严重程度排，每类可折叠。
- * 批准项在页面里直接作答；答复送达不明与被接力上限拦下写「已知悉」；需要处理直达修复位置。
+ * 批准项在页面里直接作答；所有待办都可以「已读」关闭；需要处理保留修复入口。
  */
 import { useEffect, useState } from '../vendor/preact-hooks.module.mjs'
 import { html } from '../ui/html.js'
@@ -96,8 +96,8 @@ export function InboxPage() {
                       <button class="btn btn-sm" onClick=${() => answer(item, 'deny')} disabled=${busy.includes(item.id)} data-testid="approval-deny">${t.inbox.deny}</button>
                       ${item.chatId ? html`<a class="btn btn-sm btn-ghost" href=${chatAppLink(item.chatId, getMember(item.memberId)?.feishu?.domain)} target="_blank" rel="noopener noreferrer">${t.inbox.openFeishu}</a>` : null}`
                   : null}
-                ${item.type === 'attention'
-                  ? html`<a class="btn btn-sm" href=${botHref(item.memberId, item.fix || 'profile')} data-testid="inbox-fix">${t.inbox.fix}</a>`
+                ${item.type === 'attention' && item.fix
+                  ? html`<a class="btn btn-sm" href=${botHref(item.memberId, item.fix)} data-testid="inbox-fix">${t.inbox.fix}</a>`
                   : null}
                 ${item.type === 'uncertain' && item.detail
                   ? html`<button class="btn btn-sm" onClick=${async () => (await copyText(item.detail)) && toast(t.common.copied)} data-testid="inbox-copy">${t.inbox.copyText}</button>`
@@ -105,9 +105,9 @@ export function InboxPage() {
                 ${item.type === 'uncertain' || item.type === 'chain'
                   ? html`${item.chatId ? html`<a class="btn btn-sm" href=${chatAppLink(item.chatId, getMember(item.memberId)?.feishu?.domain)} target="_blank" rel="noopener noreferrer">${t.inbox.openFeishu}</a>` : null}
                       ${item.runId ? html`<a class="btn btn-sm" href=${runHref(item.memberId, item.runId)} data-testid="inbox-run">${t.activity.open}</a>` : null}
-                      ${item.type === 'chain' ? html`<a class="btn btn-sm btn-ghost" href=${botHref(item.memberId, 'collaborate')}>${t.inbox.raiseChain}</a>` : null}
-                      <button class="btn btn-sm" onClick=${() => ack(item)} disabled=${busy.includes(item.id)} data-testid="inbox-ack">${t.inbox.ack}</button>`
+                      ${item.type === 'chain' ? html`<a class="btn btn-sm btn-ghost" href=${botHref(item.memberId, 'collaborate')}>${t.inbox.raiseChain}</a>` : null}`
                   : null}
+                <button class="btn btn-sm" onClick=${() => ack(item)} disabled=${busy.includes(item.id)} data-testid="inbox-ack">${t.inbox.ack}</button>
               </div>`,
             )}
             ${items.length ? null : html`<div class="muted">${t.inbox.emptyGroup}</div>`}

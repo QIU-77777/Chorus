@@ -456,6 +456,9 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 
 ## 常见问题
 
+**终端提示 `chorus: command not found`。**
+安装脚本会在 `~/.chorus/bin/chorus` 创建稳定的用户级入口，并把这个目录加入 shell PATH。先重新打开终端；zsh 也可以执行 `rehash`。仍然找不到时，重新执行安装脚本即可修复。管理页面可以直接点击登录，不依赖命令行。
+
 **提示端口被占用。**
 默认端口 18733 被占用时，守护进程会自动换一个空闲端口，实际端口见 `chorus status`。用 `--port` 指定端口时，端口被占用会直接报错，换一个端口重试。
 

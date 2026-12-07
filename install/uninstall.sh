@@ -70,11 +70,6 @@ run() {
 
 # 找到 chorus 命令：PATH、npm 全局目录、安装脚本使用的 ~/.local/bin
 find_chorus() {
-  c="$(command -v "$CHORUS_COMMAND" 2>/dev/null || true)"
-  if [ -n "$c" ]; then
-    echo "$c"
-    return 0
-  fi
   npm_bin=""
   if command -v npm >/dev/null 2>&1; then npm_bin="$(npm config get prefix 2>/dev/null || true)/bin"; fi
   for d in "$npm_bin" "$HOME/.local/bin" "$HOME_DIR/runtime/node/bin" /opt/homebrew/bin /usr/local/bin; do
@@ -84,6 +79,11 @@ find_chorus() {
       return 0
     fi
   done
+  c="$(command -v "$CHORUS_COMMAND" 2>/dev/null || true)"
+  if [ -n "$c" ] && [ "$c" != "$HOME_DIR/bin/$CHORUS_COMMAND" ]; then
+    echo "$c"
+    return 0
+  fi
   return 1
 }
 
@@ -152,6 +152,14 @@ remove_path_block() {
   done
 }
 
+remove_cli_shim() {
+  shim="$HOME_DIR/bin/$CHORUS_COMMAND"
+  [ -e "$shim" ] || return 0
+  step "移除用户级命令入口"
+  run rm -f "$shim"
+  rmdir "$HOME_DIR/bin" 2>/dev/null || true
+}
+
 choose_data() {
   [ -d "$HOME_DIR" ] || {
     DATA_CHOICE=none
@@ -210,6 +218,7 @@ main() {
   remove_autostart
   remove_package
   remove_path_block
+  remove_cli_shim
   handle_data
   printf '\n%s 已卸载。\n' "$CHORUS_DISPLAY_NAME"
 }

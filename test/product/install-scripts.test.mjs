@@ -65,6 +65,53 @@ test('install.sh --dry-run：列出全部步骤，不修改 HOME', { skip: skipS
   } finally { t.cleanup() }
 })
 
+test('install.sh：创建稳定的用户级 chorus 命令入口，不依赖 npm 全局 bin 在 PATH 中', { skip: skipSh }, () => {
+  const t = tempHome()
+  try {
+    const bin = join(t.dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nif [ "$1" = "-v" ]; then echo v22.0.0; exit 0; fi\nif [ "$1" = "-p" ]; then echo 22; exit 0; fi\ncase "$1" in\n  */chorus) shift; case "$1" in --version) echo 0.0.0 ;; status) exit 3 ;; *) exit 0 ;; esac ;;\n  *) exit 1 ;;\nesac\n')
+    chmodSync(join(bin, 'node'), 0o755)
+    writeFileSync(join(bin, 'npm'), `#!/bin/sh
+if [ "$1" = "config" ] && [ "$2" = "get" ] && [ "$3" = "prefix" ]; then
+  echo "$HOME/npm-prefix"
+  exit 0
+fi
+if [ "$1" = "install" ]; then
+  prefix="$HOME/npm-prefix"
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--prefix" ]; then prefix="$2"; shift 2; else shift; fi
+  done
+  mkdir -p "$prefix/bin"
+  cat > "$prefix/bin/chorus" <<'EOF'
+#!/bin/sh
+case "$1" in
+  --version) echo 0.0.0 ;;
+  status) exit 3 ;;
+  start|autostart|open) exit 0 ;;
+esac
+EOF
+  chmod +x "$prefix/bin/chorus"
+  exit 0
+fi
+exit 1
+`)
+    chmodSync(join(bin, 'npm'), 0o755)
+    const r = sh('install.sh', ['--no-open', '--no-autostart', '--package', '/tmp/fake.tgz'], {
+      home: t.dir,
+      path: `${bin}:/usr/bin:/bin`,
+      extra: { CHORUS_INSTALL_UNAME: 'Darwin' },
+    })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    const shim = join(t.dir, '.chorus', 'bin', 'chorus')
+    assert.ok(readFileSync(shim, 'utf8').includes(join(t.dir, 'npm-prefix', 'bin', 'chorus')), 'shim 应指向真实安装位置')
+    const version = spawnSync(shim, ['--version'], { encoding: 'utf8' })
+    assert.equal(version.status, 0, version.stderr)
+    assert.match(version.stdout, /0\.0\.0/)
+    assert.match(readFileSync(join(t.dir, '.zprofile'), 'utf8'), /\.chorus\/bin/)
+  } finally { t.cleanup() }
+})
+
 test('install.sh：Node 版本过低时选择下载内置 Node（dry-run，不联网）', { skip: skipSh }, () => {
   const t = tempHome()
   try {
@@ -98,11 +145,14 @@ test('install.sh：不支持的系统与错误选项给出中文提示并以 1 �
 test('uninstall.sh --dry-run：保留或删除数据目录都只显示步骤', { skip: skipSh }, () => {
   const t = tempHome()
   try {
-    mkdirSync(join(t.dir, '.chorus'))
+    mkdirSync(join(t.dir, '.chorus', 'bin'), { recursive: true })
+    writeFileSync(join(t.dir, '.chorus', 'bin', 'chorus'), '#!/bin/sh\nexit 0\n')
+    chmodSync(join(t.dir, '.chorus', 'bin', 'chorus'), 0o755)
     const keep = sh('uninstall.sh', ['--dry-run', '--yes'], { home: t.dir, extra: { CHORUS_INSTALL_UNAME: 'Darwin' } })
     if (process.platform === 'darwin') {
       assert.equal(keep.status, 0, keep.stdout + keep.stderr)
       assert.match(keep.stdout, /已保留数据目录/)
+      assert.match(keep.stdout, /\[dry-run\] rm -f .*\/\.chorus\/bin\/chorus/)
       const rm = sh('uninstall.sh', ['--dry-run', '--remove-data'], { home: t.dir })
       assert.match(rm.stdout, /\[dry-run\] 清除钥匙串里 service=chorus/)
       assert.match(rm.stdout, /\[dry-run\] rm -rf .*\/\.chorus/)
@@ -145,12 +195,17 @@ test('PowerShell 脚本：--dry-run 不修改系统（有 pwsh 时运行）', { 
     const r = spawnSync(pwsh, ['-NoProfile', '-File', join(INSTALL_DIR, 'install.ps1'), '--dry-run', '--no-open'], { env, encoding: 'utf8', timeout: 60_000 })
     assert.equal(r.status, 0, r.stdout + r.stderr)
     assert.match(r.stdout, /\[dry-run\] npm install -g/)
+    assert.match(r.stdout, /创建稳定的 chorus 命令入口/)
     assert.match(r.stdout, /\[dry-run\] chorus start --no-open/)
     assert.deepEqual(readdirSync(t.dir), [], 'dry-run 不创建任何文件')
     const bad = spawnSync(pwsh, ['-NoProfile', '-File', join(INSTALL_DIR, 'install.ps1'), '--bogus'], { env, encoding: 'utf8', timeout: 60_000 })
     assert.notEqual(bad.status, 0)
+    const shimDir = join(env.CHORUS_HOME, 'bin')
+    mkdirSync(shimDir, { recursive: true })
+    writeFileSync(join(shimDir, 'chorus.cmd'), '@echo off\r\n')
     const un = spawnSync(pwsh, ['-NoProfile', '-File', join(INSTALL_DIR, 'uninstall.ps1'), '--dry-run', '--yes'], { env, encoding: 'utf8', timeout: 60_000 })
     assert.equal(un.status, 0, un.stdout + un.stderr)
+    assert.match(un.stdout, /移除用户级命令入口/)
   } finally { t.cleanup() }
 })
 

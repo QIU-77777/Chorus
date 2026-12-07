@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T10:26:25Z",
-  "updated_at": "2026-12-07T08:21:25Z",
+  "updated_at": "2026-12-07T11:45:11Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -51,11 +51,17 @@
       "size": 21781,
       "normalized_sha256": "9c9ef45d8c0c3b9a7622833cdff8bd125ed6bf296a82cc7274215276706e52eb"
     },
+    "LICENSE": {
+      "role": "index",
+      "sha256": "3223961600c69c1e17b57ddd3ef154de667490dffddd2991221632a993672eb4",
+      "size": 1066,
+      "normalized_sha256": "3223961600c69c1e17b57ddd3ef154de667490dffddd2991221632a993672eb4"
+    },
     "README.md": {
       "role": "index",
-      "sha256": "cdc887a2260191ee63f4cce49d0ea705237d447bc3a3586a67909ed2208ef7af",
-      "size": 32828,
-      "normalized_sha256": "cdc887a2260191ee63f4cce49d0ea705237d447bc3a3586a67909ed2208ef7af"
+      "sha256": "59066a23ac6c515d011d56f4126588b416d433459d523fe2980230e73c486ef1",
+      "size": 33166,
+      "normalized_sha256": "59066a23ac6c515d011d56f4126588b416d433459d523fe2980230e73c486ef1"
     },
     "admin/backends.js": {
       "role": "index",
@@ -113,9 +119,9 @@
     },
     "admin/public/components/app.js": {
       "role": "index",
-      "sha256": "e897a92ec150b739a39d579a4e10c11ef079bbff77085c6ae554e9d93f406948",
-      "size": 6237,
-      "normalized_sha256": "e897a92ec150b739a39d579a4e10c11ef079bbff77085c6ae554e9d93f406948"
+      "sha256": "4668cd59891b54f145435dd81ed0e2e2f6a4fe41159c6e28be3ba698d201a0d7",
+      "size": 7511,
+      "normalized_sha256": "4668cd59891b54f145435dd81ed0e2e2f6a4fe41159c6e28be3ba698d201a0d7"
     },
     "admin/public/components/bot-account.js": {
       "role": "index",
@@ -203,9 +209,9 @@
     },
     "admin/public/components/inbox.js": {
       "role": "index",
-      "sha256": "c91de18d906845d06287f1cf5fe2018c17dd2de96fd1d4315d7f5651ace6c472",
-      "size": 5944,
-      "normalized_sha256": "c91de18d906845d06287f1cf5fe2018c17dd2de96fd1d4315d7f5651ace6c472"
+      "sha256": "3cefabfb0d0fcfc8c0960c70072a5b1386f11da7b3293f4680e3f910db7a2a35",
+      "size": 5916,
+      "normalized_sha256": "3cefabfb0d0fcfc8c0960c70072a5b1386f11da7b3293f4680e3f910db7a2a35"
     },
     "admin/public/components/member-panels.js": {
       "role": "index",
@@ -275,9 +281,9 @@
     },
     "admin/public/copy.zh.js": {
       "role": "index",
-      "sha256": "f0af5444789582f29eebc17bf58a2573fc69262b6e63cbcc4ef5101409e93f81",
-      "size": 28347,
-      "normalized_sha256": "f0af5444789582f29eebc17bf58a2573fc69262b6e63cbcc4ef5101409e93f81"
+      "sha256": "16af904bccdf0e00ee05ac2878b44bea812ad979cd498ad601de765dfde7e830",
+      "size": 28660,
+      "normalized_sha256": "16af904bccdf0e00ee05ac2878b44bea812ad979cd498ad601de765dfde7e830"
     },
     "admin/public/core/activity.js": {
       "role": "index",
@@ -411,9 +417,9 @@
     },
     "admin/public/mock/mock-server.js": {
       "role": "index",
-      "sha256": "edc4c99c53ea51be2783c56629613806c6226722f41a0e5c541e95e70ffe1bec",
-      "size": 79893,
-      "normalized_sha256": "edc4c99c53ea51be2783c56629613806c6226722f41a0e5c541e95e70ffe1bec"
+      "sha256": "9109ae0acafde06bd9dc0b2902c027bca6ebbc97a7558ac81c61e29a54d29e9f",
+      "size": 79990,
+      "normalized_sha256": "9109ae0acafde06bd9dc0b2902c027bca6ebbc97a7558ac81c61e29a54d29e9f"
     },
     "admin/public/styles.css": {
       "role": "index",
@@ -507,9 +513,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "89c2a07562a10b85ce09129005eb5ac0820dc5053a0c358a44c4bf929ff14f37",
-      "size": 116772,
-      "normalized_sha256": "89c2a07562a10b85ce09129005eb5ac0820dc5053a0c358a44c4bf929ff14f37"
+      "sha256": "f8f7c24378f33d0eb4591a467e73d9b63d6761e27974943d45b1ca4db455089e",
+      "size": 118459,
+      "normalized_sha256": "f8f7c24378f33d0eb4591a467e73d9b63d6761e27974943d45b1ca4db455089e"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -855,9 +861,9 @@
     },
     "docs/product/bot-admin.md": {
       "role": "index",
-      "sha256": "4e2d119412ad037ba92f2bddb6c8f7b2e25a3106ce79bbba7bd84d8f2544fde8",
-      "size": 54952,
-      "normalized_sha256": "4e2d119412ad037ba92f2bddb6c8f7b2e25a3106ce79bbba7bd84d8f2544fde8"
+      "sha256": "e5213fac76b95a80cc175038b8df1af36d42e0d67013d1c0a8d1f595f49e7fdd",
+      "size": 55042,
+      "normalized_sha256": "e5213fac76b95a80cc175038b8df1af36d42e0d67013d1c0a8d1f595f49e7fdd"
     },
     "docs/product/cli-collaboration.md": {
       "role": "index",
@@ -867,9 +873,9 @@
     },
     "docs/product/contract.md": {
       "role": "index",
-      "sha256": "32b6ab6218654d1c1b7b1f5f8af394257cb85e6cc5a91f8ebf22f6ec20c6ba40",
-      "size": 84742,
-      "normalized_sha256": "32b6ab6218654d1c1b7b1f5f8af394257cb85e6cc5a91f8ebf22f6ec20c6ba40"
+      "sha256": "497d9de900651a97211108c53dc5c6bc7dcef51d1fc296b302a6842c1f74dd4f",
+      "size": 85275,
+      "normalized_sha256": "497d9de900651a97211108c53dc5c6bc7dcef51d1fc296b302a6842c1f74dd4f"
     },
     "docs/product/mention-resolution.md": {
       "role": "index",
@@ -963,27 +969,27 @@
     },
     "install/install.ps1": {
       "role": "index",
-      "sha256": "a457d80afdcdcf02e7117e45169bf322b41bad7066a0ad1e85cb8ab133177329",
-      "size": 13553,
-      "normalized_sha256": "a457d80afdcdcf02e7117e45169bf322b41bad7066a0ad1e85cb8ab133177329"
+      "sha256": "efb61463dd4b37323a6cc094036ae990279ac3c6b73f5cf849442b7a2bf635bb",
+      "size": 14300,
+      "normalized_sha256": "efb61463dd4b37323a6cc094036ae990279ac3c6b73f5cf849442b7a2bf635bb"
     },
     "install/install.sh": {
       "role": "index",
-      "sha256": "cdf8566e6f19c7d6a5501360487df10f04cb8ab7356bf1cd8865567aeef5f969",
-      "size": 12019,
-      "normalized_sha256": "cdf8566e6f19c7d6a5501360487df10f04cb8ab7356bf1cd8865567aeef5f969"
+      "sha256": "c04d173d3c2cc1260283bed1ab2ccdb93aa598eb22b4e4b171f06ec05a3e881a",
+      "size": 12771,
+      "normalized_sha256": "c04d173d3c2cc1260283bed1ab2ccdb93aa598eb22b4e4b171f06ec05a3e881a"
     },
     "install/uninstall.ps1": {
       "role": "index",
-      "sha256": "441e0049681dad70de18edb5d612700ed0f20cf69b2a7f725c2d85569916ad94",
-      "size": 7224,
-      "normalized_sha256": "441e0049681dad70de18edb5d612700ed0f20cf69b2a7f725c2d85569916ad94"
+      "sha256": "db0eab2ef9eb2f120a6ea0b1799209fbfd73557d1a717a5929dcfc64919187cb",
+      "size": 7758,
+      "normalized_sha256": "db0eab2ef9eb2f120a6ea0b1799209fbfd73557d1a717a5929dcfc64919187cb"
     },
     "install/uninstall.sh": {
       "role": "index",
-      "sha256": "fdc18aad590473020adf37f480790bb4eb15204205dc20365e6da6879d65f98f",
-      "size": 6745,
-      "normalized_sha256": "fdc18aad590473020adf37f480790bb4eb15204205dc20365e6da6879d65f98f"
+      "sha256": "81e64f8e23ebb72d198a2bd37f1d9153aec9a7b737d138f8ec21d2998ee78fdf",
+      "size": 7002,
+      "normalized_sha256": "81e64f8e23ebb72d198a2bd37f1d9153aec9a7b737d138f8ec21d2998ee78fdf"
     },
     "package-lock.json": {
       "role": "observe",
@@ -993,9 +999,9 @@
     },
     "package.json": {
       "role": "index",
-      "sha256": "0b00263e7e202ad40da27283792bf99a8044cea9a7a244a074a5c766efbe2a59",
-      "size": 3963,
-      "normalized_sha256": "0b00263e7e202ad40da27283792bf99a8044cea9a7a244a074a5c766efbe2a59"
+      "sha256": "c98745854dd1da4062f32287907fe4abcd31baa8a5dae0d0a59d820053f68d0d",
+      "size": 3983,
+      "normalized_sha256": "c98745854dd1da4062f32287907fe4abcd31baa8a5dae0d0a59d820053f68d0d"
     },
     "prompts.json": {
       "role": "index",
@@ -1575,9 +1581,9 @@
     },
     "src/daemon/handlers-core.js": {
       "role": "index",
-      "sha256": "ef10da49f49400dfae5912909546735a09be785f86982b63d2bafb32bf6403d7",
-      "size": 28413,
-      "normalized_sha256": "ef10da49f49400dfae5912909546735a09be785f86982b63d2bafb32bf6403d7"
+      "sha256": "3e308f472bb53a7efab9ed1a2032bbf954aa060e1dcedf2d20e2a097fb9afe56",
+      "size": 30454,
+      "normalized_sha256": "3e308f472bb53a7efab9ed1a2032bbf954aa060e1dcedf2d20e2a097fb9afe56"
     },
     "src/daemon/index.js": {
       "role": "index",
@@ -1611,9 +1617,9 @@
     },
     "src/daemon/routes.js": {
       "role": "index",
-      "sha256": "f3d961464405c9d6941bdcb6e6635880c021edfb57e663069b72b8d1acc43ffc",
-      "size": 6679,
-      "normalized_sha256": "f3d961464405c9d6941bdcb6e6635880c021edfb57e663069b72b8d1acc43ffc"
+      "sha256": "9f870153bd6a14d406c0a2c6238bf090c3ef803008a7b039fe2dbb49ffed1ab3",
+      "size": 6745,
+      "normalized_sha256": "9f870153bd6a14d406c0a2c6238bf090c3ef803008a7b039fe2dbb49ffed1ab3"
     },
     "src/daemon/server.js": {
       "role": "index",
@@ -1857,9 +1863,9 @@
     },
     "src/layout.js": {
       "role": "index",
-      "sha256": "f62f92ef2958805a110319f835db996b2d2f1e91eeefe7ddfcf45bc76d4fa6d9",
-      "size": 4421,
-      "normalized_sha256": "f62f92ef2958805a110319f835db996b2d2f1e91eeefe7ddfcf45bc76d4fa6d9"
+      "sha256": "ad2338cfb3ba4485361f140e56edadac57732090e581f67692edd773e95263ba",
+      "size": 4568,
+      "normalized_sha256": "ad2338cfb3ba4485361f140e56edadac57732090e581f67692edd773e95263ba"
     },
     "src/md.js": {
       "role": "index",
@@ -2031,9 +2037,9 @@
     },
     "src/runs.js": {
       "role": "index",
-      "sha256": "751b1ab47f00b9c2f1cbc51c2377d6452aca1a7d530775ada62351d00b758364",
-      "size": 15203,
-      "normalized_sha256": "751b1ab47f00b9c2f1cbc51c2377d6452aca1a7d530775ada62351d00b758364"
+      "sha256": "74ac939182fecebd2b69322352a3a58f72ea826914c4355e872d3f989d897bc2",
+      "size": 15197,
+      "normalized_sha256": "74ac939182fecebd2b69322352a3a58f72ea826914c4355e872d3f989d897bc2"
     },
     "src/store.js": {
       "role": "index",
@@ -2127,9 +2133,9 @@
     },
     "test/product/admin-e2e.test.mjs": {
       "role": "index",
-      "sha256": "404518d28b889c7fc6b33c9a557eb03c790cf6b3774e78e85e76a9a5e2f635c9",
-      "size": 50032,
-      "normalized_sha256": "404518d28b889c7fc6b33c9a557eb03c790cf6b3774e78e85e76a9a5e2f635c9"
+      "sha256": "2351e534bde2aad1fd10c92537e27fe992d2df0963d29cbb48661180b2c62787",
+      "size": 50852,
+      "normalized_sha256": "2351e534bde2aad1fd10c92537e27fe992d2df0963d29cbb48661180b2c62787"
     },
     "test/product/admin-vendor.test.mjs": {
       "role": "index",
@@ -2181,9 +2187,9 @@
     },
     "test/product/auth.test.mjs": {
       "role": "index",
-      "sha256": "f5193d747776afdcd3a096588152a3c4aa8ed1e4ae6cd162a5bb0e53bddb4681",
-      "size": 5741,
-      "normalized_sha256": "f5193d747776afdcd3a096588152a3c4aa8ed1e4ae6cd162a5bb0e53bddb4681"
+      "sha256": "03977f77bd944a919e03639f3f67b261d268884685d5591b0bcbbc4f4a94dffd",
+      "size": 6516,
+      "normalized_sha256": "03977f77bd944a919e03639f3f67b261d268884685d5591b0bcbbc4f4a94dffd"
     },
     "test/product/autostart-platform.test.mjs": {
       "role": "index",
@@ -2325,9 +2331,9 @@
     },
     "test/product/inbox.test.mjs": {
       "role": "index",
-      "sha256": "b51569a3418e17defe42bf505ed75fe85f97ded1fbfe55f5dd94047aa6fc082e",
-      "size": 15236,
-      "normalized_sha256": "b51569a3418e17defe42bf505ed75fe85f97ded1fbfe55f5dd94047aa6fc082e"
+      "sha256": "f3d39ea2785b2848df129eb7cac7159a831c1aa81dc636b2e0f0e4e9c920ca8b",
+      "size": 18068,
+      "normalized_sha256": "f3d39ea2785b2848df129eb7cac7159a831c1aa81dc636b2e0f0e4e9c920ca8b"
     },
     "test/product/install-cli.test.mjs": {
       "role": "index",
@@ -2337,9 +2343,9 @@
     },
     "test/product/install-scripts.test.mjs": {
       "role": "index",
-      "sha256": "9a0b5f5549c8b83f57ccb485214d5a61f8f858d415d853c166add166c2b21433",
-      "size": 9665,
-      "normalized_sha256": "9a0b5f5549c8b83f57ccb485214d5a61f8f858d415d853c166add166c2b21433"
+      "sha256": "0c96826431b82971c4d8a01092911bc2f3780210f86b774ae8781b3434ad2b7f",
+      "size": 12053,
+      "normalized_sha256": "0c96826431b82971c4d8a01092911bc2f3780210f86b774ae8781b3434ad2b7f"
     },
     "test/product/members.test.mjs": {
       "role": "index",

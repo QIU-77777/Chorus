@@ -96,14 +96,33 @@ async function assertClean(page) {
   assert.deepEqual(page.problems, [])
 }
 
+test('本机登录：点击按钮直接获取新链接并进入页面', skip, async () => {
+  const page = await newPage()
+  await page.goto(`${h.daemon.origin}/`)
+  await page.getByRole('button', { name: '获取登录链接' }).click()
+  await page.waitForURL(/#\/welcome/)
+  await assertClean(page)
+})
+
+test('本机登录：服务版本过旧时给出明确重启提示', skip, async () => {
+  const page = await newPage()
+  await page.route('**/auth/request', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not_found"}' }))
+  await page.goto(`${h.daemon.origin}/`)
+  await page.getByRole('button', { name: '获取登录链接' }).click()
+  await page.getByText('管理服务版本较旧，请重启 Chorus 后刷新页面').waitFor()
+})
+
 test('令牌登录：未登录显示引导，换取令牌后进入页面；空状态进入欢迎页', skip, async () => {
   const page = await newPage()
   await page.goto(`${h.daemon.origin}/`)
-  await page.getByText('请从终端打开管理页').waitFor()
+  await page.getByText('打开管理页面').waitFor()
+  assert.ok(!(await page.locator('body').innerText()).includes('chorus open'), '未登录页不能依赖可能未安装的 CLI')
   await shot(page, '01-login')
   await assertClean(page)
+  assert.equal(await page.locator('#login-token').isVisible(), false, '高级粘贴入口默认折叠')
 
-  // 粘贴无效内容：给出错误
+  // 展开高级入口后粘贴无效内容：给出错误
+  await page.getByText('或者：粘贴登录链接 / 令牌').click()
   await page.fill('#login-token', 'x')
   await page.click('button[type=submit]')
   await page.getByText('链接或令牌无法识别').waitFor()
@@ -800,7 +819,7 @@ test('模拟层：账号页只有外部身份，环境变量不在这一页', sk
   await page.ctx.close()
 })
 
-test('模拟层：待处理四类各有一条，批准与已知悉都在页面里完成', skip, async () => {
+test('模拟层：待处理四类各有一条，都已提供已读按钮', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/inbox'))
   await page.getByTestId('inbox-count').waitFor()
@@ -810,21 +829,17 @@ test('模拟层：待处理四类各有一条，批准与已知悉都在页面�
   }
   await shotForDocs(page, '40-inbox')
 
-  // 批准：在管理页作答
+  // 四类都提供已读；批准仍保留独立作答按钮
+  assert.equal(await page.getByTestId('approval-allow').count(), 1)
   await page.getByTestId('approval-allow').click()
   await page.waitForFunction(() => document.querySelector('[data-testid="inbox-badge"]')?.textContent === '3')
-  assert.equal(await page.evaluate(() => window.__chorusMock.inbox().counts.approval), 0)
   assert.equal(await page.evaluate(() => window.__chorusMock.approvals[0].decision), 'allow')
 
-  // 已知悉：送达不明与被接力上限
-  await page.locator('.inbox-group[data-type="uncertain"] [data-testid="inbox-ack"]').click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="inbox-badge"]')?.textContent === '2')
-  await page.locator('.inbox-group[data-type="chain"] [data-testid="inbox-ack"]').click()
-  await page.waitForFunction(() => document.querySelector('[data-testid="inbox-badge"]')?.textContent === '1')
-
-  // 需要处理：直达修复位置
-  const fix = page.getByTestId('inbox-fix')
-  assert.match(await fix.getAttribute('href'), /#\/m\/orbit\/profile$/)
+  for (const type of ['attention', 'uncertain', 'chain']) {
+    await page.locator(`.inbox-group[data-type="${type}"] [data-testid="inbox-ack"]`).click()
+    await page.waitForFunction((kind) => window.__chorusMock.inbox().counts[kind] === 0, type)
+  }
+  assert.equal(await page.getByTestId('inbox-count').innerText(), '0 项需要你')
   await assertClean(page)
   await page.ctx.close()
 })
