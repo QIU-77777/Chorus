@@ -65,6 +65,19 @@ test('install.sh --dry-run：列出全部步骤，不修改 HOME', { skip: skipS
   } finally { t.cleanup() }
 })
 
+test('install.sh --dry-run：UTF-8 区域设置下中文标点不会并入变量名', { skip: skipSh }, () => {
+  const t = tempHome()
+  try {
+    const r = sh('install.sh', ['--dry-run'], {
+      home: t.dir,
+      extra: { CHORUS_INSTALL_UNAME: 'Darwin', LANG: 'en_US.UTF-8', LC_ALL: 'en_US.UTF-8' },
+    })
+    assert.equal(r.status, 0, r.stdout + r.stderr)
+    assert.match(r.stdout, /创建稳定的 chorus 命令入口/)
+    assert.match(r.stdout, /\[dry-run\] 写入 .*\/bin\/chorus，指向/)
+  } finally { t.cleanup() }
+})
+
 test('install.sh：创建稳定的用户级 chorus 命令入口，不依赖 npm 全局 bin 在 PATH 中', { skip: skipSh }, () => {
   const t = tempHome()
   try {
