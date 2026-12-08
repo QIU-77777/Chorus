@@ -18,13 +18,17 @@ import { dirname, join } from 'node:path'
 
 /** Windows 上不能直接当可执行文件启动的启动器脚本 */
 const SHIM_RE = /\.(cmd|bat|ps1)$/i
+/** Windows 上可直接交给 CreateProcess 的原生可执行文件 */
+const WINDOWS_NATIVE_RE = /\.(exe|com)$/i
 
 /**
  * @param {string} path
+ * @param {string} [platformId]
  * @returns {boolean} 是不是一个可以直接交给适配器的原生可执行文件
  */
-export function isNativeExecutable(path) {
+export function isNativeExecutable(path, platformId = process.platform) {
   if (!path || SHIM_RE.test(path)) return false
+  if (platformId === 'win32' && !WINDOWS_NATIVE_RE.test(path)) return false
   try {
     return statSync(path).isFile()
   } catch {
@@ -39,7 +43,7 @@ export function isNativeExecutable(path) {
  * - npm 全局安装：`<npm bin 目录>/node_modules/@anthropic-ai/claude-code/bin/claude.exe`
  *   （近几个版本开始随包发布原生二进制；老的只有 cli.js，那种交给适配器也没用）
  * - 官方安装器：Windows 在 `~/.local/bin/claude.exe`，macOS/Linux 在 `~/.local/bin/claude`
- * - PATH 里直接命中的原生二进制（不含 .cmd/.bat/.ps1）
+ * - PATH 里直接命中的原生二进制（Windows 只接受 .exe/.com）
  *
  * @param {{which:(bin:string)=>string, env?:Record<string,string|undefined>, platformId?:string, homeDir?:string, exists?:(p:string)=>boolean}} o
  * @returns {{path:string, source:string}|null}
@@ -47,7 +51,10 @@ export function isNativeExecutable(path) {
 export function resolveClaudeCli({ which, env = process.env, platformId = process.platform, homeDir, exists = isNativeExecutable }) {
   const win = platformId === 'win32'
   const exeName = win ? 'claude.exe' : 'claude'
-  const pick = (path, source) => (path && exists(path) ? { path, source } : null)
+  const pick = (path, source) => {
+    if (!path || (win && !WINDOWS_NATIVE_RE.test(path))) return null
+    return exists(path) ? { path, source } : null
+  }
 
   // 1. 用户已经显式指定：尊重它，但只接受原生可执行文件
   const named = env.CLAUDE_CODE_EXECUTABLE

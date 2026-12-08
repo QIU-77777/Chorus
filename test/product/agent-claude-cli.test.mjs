@@ -36,6 +36,21 @@ test('isNativeExecutable：启动器脚本不算可执行文件', () => {
   } finally { rmSync(dir, { recursive: true, force: true }) }
 })
 
+test('isNativeExecutable：Windows 只接受 exe/com，不接受 js/vbs 等启动器', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-cli-win-'))
+  try {
+    const exe = join(dir, 'tool.exe')
+    const com = join(dir, 'tool.com')
+    const js = join(dir, 'tool.js')
+    const vbs = join(dir, 'tool.vbs')
+    for (const file of [exe, com, js, vbs]) writeFileSync(file, 'x')
+    assert.equal(isNativeExecutable(exe, 'win32'), true)
+    assert.equal(isNativeExecutable(com, 'win32'), true)
+    assert.equal(isNativeExecutable(js, 'win32'), false)
+    assert.equal(isNativeExecutable(vbs, 'win32'), false)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
 test('resolveClaudeCli：env > PATH 原生二进制 > npm 包内 claude.exe > ~/.local/bin', () => {
   const shim = join(W, 'npm', 'claude.cmd')
   const packed = join(W, 'npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe')
@@ -53,6 +68,7 @@ test('resolveClaudeCli：env > PATH 原生二进制 > npm 包内 claude.exe > ~/
   // 3. 环境变量最优先，但同样只接受原生可执行文件
   assert.deepEqual(resolveClaudeCli({ ...base, env: { CLAUDE_CODE_EXECUTABLE: named } }), { path: named, source: 'env' })
   assert.deepEqual(resolveClaudeCli({ ...base, env: { CLAUDE_CODE_EXECUTABLE: shim } }), { path: packed, source: 'npm' })
+  assert.deepEqual(resolveClaudeCli({ ...base, env: { CLAUDE_CODE_EXECUTABLE: join(W, 'custom', 'claude.js') }, exists: () => true }), { path: packed, source: 'npm' })
   // 4. PATH 上直接就是原生二进制时直接用
   assert.deepEqual(resolveClaudeCli({ ...base, which: () => packed }), { path: packed, source: 'path' })
   // 5. 什么都没有
