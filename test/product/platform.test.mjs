@@ -281,6 +281,24 @@ test('Windows 自启：Register-ScheduledTask 命令构造（dry-run）', async 
   } finally { t.cleanup() }
 })
 
+test('Windows 重启助手：通过 WMI 启动独立进程并转义路径', async () => {
+  const t = tempHome()
+  try {
+    const { p, calls } = winPlatform(t, () => ({ code: 0, stdout: '4321', stderr: '' }))
+    const result = await p.process.spawnRestartHelper('C:\\Program Files\\nodejs\\node.exe', [
+      "C:\\Users\\o'brien\\chorus.js",
+      '__restart-helper',
+      '--home',
+      'C:\\Users\\u\\AppData\\Roaming\\chorus',
+    ])
+    assert.deepEqual(result, { pid: 4321 })
+    const script = calls[0].args.at(-1)
+    assert.match(script, /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/)
+    assert.ok(script.includes('__restart-helper'))
+    assert.ok(script.includes("o''brien"), 'PowerShell 字符串中的单引号被转义')
+  } finally { t.cleanup() }
+})
+
 test('Windows：打开浏览器用 rundll32（URL 里的 & 不被截断）、terminate 用 taskkill /T', async () => {
   const t = tempHome()
   try {

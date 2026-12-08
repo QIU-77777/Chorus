@@ -72,6 +72,8 @@ export function createDarwinPlatform(opts = {}) {
 
   const processApi = {
     spawnDetached: (command, args, o) => spawnDetachedProcess(command, args, o),
+    // 重启助手必须进入独立进程组，旧守护进程 stop 时才不会一起被杀
+    spawnRestartHelper: async (command, args, o) => spawnDetachedProcess(command, args, o),
     isAlive: isPidAlive,
     /**
      * 先 SIGTERM 整个进程组（spawnDetached 让子进程成为组长），超时再 SIGKILL。

@@ -146,9 +146,27 @@ export function createWin32Platform(opts = {}) {
     return checked.filter(Boolean)
   }
 
+  function quoteWindowsArg(value) {
+    const text = String(value)
+    return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`
+  }
+
   const processApi = {
     // Windows 没有进程组信号；detached 让子进程脱离控制台，终止时用 taskkill /T 带上子树
     spawnDetached: (command, args, o) => spawnDetachedProcess(command, args, o),
+    /**
+     * 重启助手不能是当前进程的子进程，否则 taskkill /T 会把它一起杀掉。
+     * 通过 WMI Win32_Process.Create 启动，进程树挂在 WMI 提供程序下。
+     */
+    async spawnRestartHelper(command, args) {
+      const commandLine = [command, ...args].map(quoteWindowsArg).join(' ')
+      const literal = commandLine.replace(/'/g, "''")
+      const script = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${literal}'}; if ($r.ReturnValue -ne 0) { exit $r.ReturnValue }; [Console]::Out.Write($r.ProcessId)`
+      const r = await exec(psExe, [...PS_ARGS, '-Command', script])
+      const pid = Number(r.stdout.trim())
+      if (r.code !== 0 || !Number.isInteger(pid) || pid <= 0) throw new Error(`启动重启助手失败: ${r.stderr.trim() || r.stdout.trim() || `退出码 ${r.code}`}`)
+      return { pid }
+    },
     isAlive: isPidAlive,
     async terminate(pid, { graceMs = 3000 } = {}) {
       if (!isPidAlive(pid)) return true

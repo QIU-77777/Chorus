@@ -11,6 +11,9 @@
  *   FAKE_LOG            把收到的关键请求以 JSON 行追加到这个文件（测试断言用）
  * 提示词关键字
  *   slow     分 20 块慢速输出，期间响应 session/cancel
+ *   prompt-only  立即返回 prompt_only，随后继续发送工具更新与最终文字
+ *   prompt-only-perm  立即返回 prompt_only，随后请求权限并输出最终文字
+ *   empty-followup  立即返回 end_turn 且不输出文字，随后自动发送工具更新与最终文字
  *   tool     先发 tool_call，再发 tool_call_update(completed)
  *   perm     发 session/request_permission，按用户选择继续或拒绝
  *   crash    直接以退出码 7 退出
@@ -171,6 +174,60 @@ class FakeAgent {
 
     if (text.includes('crash')) process.exit(7)
     if (text.includes('error')) throw acp.RequestError.internalError(undefined, '假智能体内部错误')
+
+    if (text.includes('empty-followup')) {
+      setTimeout(() => {
+        Promise.resolve().then(async () => {
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call', toolCallId: 'ef1', title: '处理后台通知', kind: 'execute', status: 'in_progress', rawInput: { command: 'continue' } },
+          })
+          await sleep(20)
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'ef1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'done' } }] },
+          })
+          await this.#say(sessionId, 'empty-followup final')
+        }).catch(() => {})
+      }, 10)
+      return { stopReason: 'end_turn' }
+    }
+
+    if (text.includes('prompt-only-perm')) {
+      setTimeout(() => {
+        Promise.resolve().then(async () => {
+          const r = await this.conn.requestPermission({
+            sessionId,
+            toolCall: { toolCallId: 'pop1', title: '写入 /tmp/x', kind: 'edit', locations: [{ path: '/tmp/x' }], rawInput: { command: 'echo hi > /tmp/x' } },
+            options: [
+              { optionId: 'allow-once', name: '允许一次', kind: 'allow_once' },
+              { optionId: 'reject-once', name: '拒绝', kind: 'reject_once' },
+            ],
+          })
+          await this.#say(sessionId, r.outcome.outcome === 'cancelled' ? 'cancelled' : `已授权:${r.outcome.optionId}`)
+        }).catch(() => {})
+      }, 10)
+      return { stopReason: 'prompt_only' }
+    }
+
+    if (text.includes('prompt-only')) {
+      setTimeout(() => {
+        Promise.resolve().then(async () => {
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call', toolCallId: 'po1', title: '继续执行', kind: 'execute', status: 'in_progress', rawInput: { command: 'continue' } },
+          })
+          await sleep(250)
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'po1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'done' } }] },
+          })
+          await sleep(20)
+          await this.#say(sessionId, 'prompt-only final')
+        }).catch(() => {})
+      }, 10)
+      return { stopReason: 'prompt_only' }
+    }
 
     if (text.includes('slow')) {
       await this.#say(sessionId, '开始慢速输出。', 'agent_thought_chunk')

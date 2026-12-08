@@ -1,6 +1,6 @@
 /**
  * 把最终答复里的 @名字 转成飞书 mention。先屏蔽代码与 Markdown 链接区域，
- * 再按空白 token 精确匹配当前群的本地 Bot 名称。
+ * 再按空白 token 精确匹配当前群的 Bot 或群成员名称。
  */
 
 function maskRange(chars, start, end) {

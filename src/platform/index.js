@@ -36,6 +36,7 @@
  * }} secrets  引用格式 secret://<scope>/<key>
  * @property {{
  *   spawnDetached(command:string, args:string[], o?:{cwd?:string, env?:Record<string,string>, logFile?:string}): {pid:number},
+ *   spawnRestartHelper(command:string, args:string[], o?:{cwd?:string, env?:Record<string,string>, logFile?:string}): Promise<{pid:number}>,
  *   isAlive(pid:number): boolean,
  *   terminate(pid:number, o?:{graceMs?:number}): Promise<boolean>,
  *   which(bin:string, o?:{env?:Record<string,string|undefined>}): string

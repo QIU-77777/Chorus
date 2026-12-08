@@ -7,6 +7,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -157,6 +158,75 @@ test('autostart（守护进程运行中）：经守护进程的设置端点切�
     assert.deepEqual(calls.map((c) => c[0]), ['install', 'uninstall'])
     assert.equal((await h.api('GET', '/api/settings')).json.autostart, false)
   } finally { await h.close() }
+})
+
+test('restart：先安排独立重启助手，再停止旧守护进程', async () => {
+  const t = tempHome()
+  const server = createHttpServer((_req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify({ name: '@qiu77777/chorus' }))
+  })
+  await new Promise((r) => server.listen(0, '127.0.0.1', r))
+  try {
+    const home = join(t.dir, 'h')
+    mkdirSync(home, { recursive: true })
+    const port = server.address().port
+    writeFileSync(join(home, 'daemon.json'), JSON.stringify({ pid: 12345, port, version: '0', startedAt: new Date().toISOString() }))
+    const base = createPlatform({ exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+    const calls = []
+    const platform = {
+      ...base,
+      chorusHome: () => home,
+      process: {
+        ...base.process,
+        isAlive: () => true,
+        async spawnRestartHelper(...args) { calls.push(['spawn', ...args]); return { pid: 999 } },
+        async terminate(...args) { calls.push(['terminate', ...args]); return true },
+      },
+    }
+    const out = lines()
+    assert.equal(await main(['restart'], { platform, out }), 0)
+    assert.match(out.text(), /安全重启/)
+    assert.equal(calls.length, 2)
+    assert.equal(calls[0][0], 'spawn')
+    assert.equal(calls[0][1], process.execPath)
+    assert.ok(calls[0][2][0].endsWith(join('bin', 'chorus.js')))
+    assert.ok(calls[0][2].includes('__restart-helper'))
+    assert.ok(calls[0][2].includes('--wait-pid'))
+    assert.ok(calls[0][2].includes('12345'))
+    assert.deepEqual(calls[1], ['terminate', 12345, { graceMs: 8000 }])
+  } finally {
+    await new Promise((r) => server.close(r))
+    t.cleanup()
+  }
+})
+
+test('restart 助手：等待旧进程退出后自动执行 start', async () => {
+  const t = tempHome()
+  const old = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 150)'], { stdio: 'ignore' })
+  try {
+    const marker = join(t.dir, 'started.json')
+    const script = join(t.dir, 'fake-start.mjs')
+    writeFileSync(script, `import { writeFileSync } from 'node:fs'\nwriteFileSync(${JSON.stringify(marker)}, JSON.stringify(process.argv.slice(2)))\n`)
+    const { runRestartHelper } = await import('../../src/daemon/restart.js')
+    const out = lines()
+    const code = await runRestartHelper({ waitPid: old.pid, home: t.dir, port: 18733, scriptPath: script, out })
+    assert.equal(code, 0)
+    assert.deepEqual(JSON.parse(readFileSync(marker, 'utf8')), ['start', '--no-open', '--home', t.dir, '--port', '18733'])
+    assert.match(out.text(), /旧守护进程已退出/)
+  } finally {
+    old.kill('SIGKILL')
+    t.cleanup()
+  }
+})
+
+test('restart：帮助信息包含安全重启命令', async () => {
+  const t = tempHome()
+  try {
+    const out = lines()
+    assert.equal(await main(['--help'], { out }), 0)
+    assert.match(out.text(), /restart\s+安全重启/)
+  } finally { t.cleanup() }
 })
 
 test('start：端口参数不合法时退出码 2', () => {

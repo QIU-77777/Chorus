@@ -432,6 +432,37 @@ test('纯文本 mention：按当前群解析本地 Bot，缓存群机器人列�
   } finally { await e.close() }
 })
 
+test('纯文本 mention：解析当前群用户姓名并缓存群成员列表', async () => {
+  const e = await env({
+    mockOver: {
+      members: { oc_1: [{ member_id: 'ou_owner', name: '邱琪光' }, { member_id: 'ou_u2', name: '李四' }] },
+      chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] },
+    },
+  })
+  try {
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@邱琪光 请确认'), '<at user_id="ou_owner"></at> 请确认')
+    assert.equal(await transport.resolveMentions('oc_1', '@BobBot 检查'), '<at user_id="ou_bob_in_a"></at> 检查')
+    assert.equal(await transport.resolveMentions('oc_1', '@邱琪光 继续'), '<at user_id="ou_owner"></at> 继续')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+  } finally { await e.close() }
+})
+
+test('纯文本 mention：用户与 Bot 同名时按歧义保留原文', async (t) => {
+  const e = await env({
+    mockOver: {
+      members: { oc_1: [{ member_id: 'ou_same_user', name: 'SameName' }] },
+      chatBots: { oc_1: [{ bot_id: 'ou_same_bot', bot_name: 'SameName' }] },
+    },
+  })
+  try {
+    const warnings = []
+    t.mock.method(e.ctx.logger, 'warn', (message) => warnings.push(message))
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@SameName 检查'), '@SameName 检查')
+    assert.ok(warnings.some((x) => x.includes('ambiguous_mention') && x.includes('SameName')))
+  } finally { await e.close() }
+})
+
 test('纯文本 mention：群机器人接口不可用时回退到当前群 PeerBook 映射', async () => {
   const e = await env()
   try {
