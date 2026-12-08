@@ -20,6 +20,11 @@
  * @property {'feishu'|string} workspace
  * @property {WorkspaceSender} sender
  * @property {boolean} mentionedMe    群里是否 @ 了我（私聊恒为 false）
+ * @property {{id:string,name:string}[]} [botMentions] 其他被 @ 的对象，按消息顺序
+ * @property {string|null} [senderMemberId] Bot 发送者对应的本机成员 id
+ * @property {string|null} [delegationTaskId] 当前消息执行的委托任务
+ * @property {string|null} [delegationReturnId] 当前消息对应的委托回传
+ * @property {boolean} [internal] 桥接生成的内部唤醒消息
  * @property {string} chatId          会话标识
  * @property {string} chatName        群名；私聊为空串
  * @property {boolean} isGroup

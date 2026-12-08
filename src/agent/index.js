@@ -163,6 +163,7 @@ export function createAgentModule(ctx, inject = {}) {
         traces,
         emit: (type, data) => emitEvent(ctx, type, data),
         getMember,
+        delegation: () => ctx.modules?.delegation?.service || null,
         getProfileMeta: () => {
           const profile = getProfile()
           return { hash: profile ? profileHashOf(profile) : null, updatedAt: ctx.profiles.updatedAt(id) }
@@ -186,6 +187,7 @@ export function createAgentModule(ctx, inject = {}) {
         },
       }
       lives.set(id, live)
+      ctx.modules?.delegation?.service?.retryForMember?.(id).catch((err) => log.warn(`补送主从回传失败: ${err.message}`))
       return {
         handlers: {
           onMessage: (msg) => bridge.onMessage(msg),

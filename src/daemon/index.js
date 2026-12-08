@@ -23,6 +23,7 @@ import { MemberSupervisor } from './supervisor.js'
 import { createAgentModule } from '../agent/index.js'
 import { createIdentityModule } from '../identity/index.js'
 import { createFeishuHubModule } from '../feishu-hub/index.js'
+import { createDelegationModule } from '../delegation/index.js'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 /** package.json 随包发布，缺失或损坏说明安装已损坏，回退到 0.0.0 让守护进程仍能给出诊断页面 */
@@ -89,6 +90,7 @@ export async function createDaemon(opts) {
   ctx.supervisor = new MemberSupervisor({ ctx: () => ctx })
   const factories = {
     agent: createAgentModule,
+    delegation: createDelegationModule,
     identity: createIdentityModule,
     feishuHub: createFeishuHubModule,
     ...(opts.modules || {}),

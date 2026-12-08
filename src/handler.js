@@ -32,7 +32,7 @@ export class Bridge {
    * @param {(type:string, data:object) => void} [opts.emit] 推送 SSE 事件的出口
    * @param {() => object|null} [opts.getMember] 现读成员，取档案版本与模型
    */
-  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, traces = null, emit = null, getMember = null, getProfileMeta = null }) {
+  constructor({ oc, store, config, transport, capabilities = {}, logger = console, runs = null, traces = null, emit = null, getMember = null, getProfileMeta = null, delegation = null }) {
     // oc 是历史变量名：现在是 ACP 后端（src/agent/backend.js），
     // 事件形状沿用 RunState 消费的 session.* 一族。
     this.oc = oc
@@ -50,6 +50,7 @@ export class Bridge {
     this.emitEvent = emit || (() => {})
     this.getMember = getMember || (() => null)
     this.getProfileMeta = getProfileMeta || (() => ({ hash: null, updatedAt: null }))
+    this.delegation = typeof delegation === 'function' ? delegation : () => delegation
     /**
      * 待批准登记（规格 §10.5）：requestId → 记录。只在本进程内有效——
      * 守护进程重启后挂起的授权申请随智能体进程一起消失，登记项自然清空，不落盘。
@@ -123,6 +124,18 @@ export class Bridge {
   /** 恢复未确认的交付与表情清理；在途任务中止，旧执行卡片按原协议收尾。 */
   async reconcileInflight() {
     await this.delivery.reconcile()
+    for (const record of Object.values(this.store.data?.deliveries || {})) {
+      if (!record.delegationTaskId || !this.delivery.owns(record)) continue
+      await this.delegationService()?.onChildDelivery?.({
+        taskId: record.delegationTaskId,
+        memberId: this.memberId(),
+        status: record.status || 'aborted',
+        finalText: (record.pieces || []).map((piece) => piece.text).join('\n'),
+        error: record.deliveryError || null,
+        runId: record.runId || null,
+        messageIds: (record.pieces || []).map((piece) => piece.messageId).filter(Boolean),
+      })
+    }
     const list = this.store.inflightList?.() || []
     for (const it of list) {
       if (it.taskId && this.delivery.live(it.taskId)) continue
@@ -151,6 +164,7 @@ export class Bridge {
           this.log.warn?.(`收尾遗留卡片失败 ${it.cardId}: ${err.message}`)
         }
       }
+      if (it.delegationTaskId) await this.delegationService()?.onTaskRejected?.({ taskId: it.delegationTaskId, memberId: this.memberId(), error: '执行进程中断，未收到终态' })
       this.store.clearInflight?.(it.sessionId)
     }
     // 重启后没有任何「运行中」的任务，收尾事件不会再来：队列里躺的消息
@@ -410,6 +424,17 @@ export class Bridge {
         // 留住交付记录：交付成功后 store 会把记录删掉，运行记录还要用它写交付结果
         run.delivery = this.store.data?.deliveries?.[run.task.taskId] || null
         await this.delivery.deliver(run.task)
+        if (run.delegationTaskId) {
+          await this.delegationService()?.onChildDelivery?.({
+            taskId: run.delegationTaskId,
+            memberId: this.memberId(),
+            status: run.state.status,
+            finalText: run.state.finalText || '',
+            error: run.state.error?.message || null,
+            runId: run.runId || null,
+            messageIds: (run.task.pieces || []).map((piece) => piece.messageId).filter(Boolean),
+          })
+        }
       })().finally(() => this._finalizeRun(sid, run))
       return run.deliveryPromise
     }
@@ -683,6 +708,8 @@ export class Bridge {
     // 退回 text，行为与改动前一致
     const cmd = (msg.cmdText ?? msg.text ?? '').trim()
     if (cmd.startsWith('/')) return this.onCommand({ ...msg, text: cmd }, ctx)
+    const delegated = await this.onDelegationMessage(msg, ctx)
+    if (delegated?.handled) return delegated.result
     return this.runPrompt(msg, ctx)
   }
 
@@ -730,7 +757,10 @@ export class Bridge {
   async _runPrompt(msg, ctx) {
     const routine = msg.routine || null
     // 接力上限挡在受理之前：Bot 之间互相 @ 没有次数上限，两个 Bot 礼貌互谢就能把额度烧完
-    if (msg.isBot && this.chainStopped(msg, ctx)) return
+    if (msg.isBot && !msg.delegationReturnId && this.chainStopped(msg, ctx)) {
+      if (msg.delegationTaskId) await this.delegationService()?.onTaskRejected?.({ taskId: msg.delegationTaskId, memberId: this.memberId(), error: '已达到连续协作上限' })
+      return
+    }
 
     let binding = this.store.get(ctx.key)
     const directory = binding?.directory || this.cfg.agent.defaultDirectory
@@ -765,10 +795,16 @@ export class Bridge {
           workspace: this.channelOf(msg),
           chatId: ctx.chatId,
           replyTo: ctx.replyTo,
+          delegationTaskId: msg.delegationTaskId || null,
+          delegationReturnId: msg.delegationReturnId || null,
+          internal: Boolean(msg.internal),
         }
         qid = this.store.qidOf(item)
         position = this.store.enqueue(ctx.key, { ...item, qid })
       })
+      if (msg.delegationReturnId) {
+        await this.delegationService()?.acknowledgeReturn?.({ taskId: msg.delegationReturnId, memberId: this.memberId(), via: msg.internal ? 'internal' : 'group' })
+      }
       let cardId
       try {
         cardId = await this.t.sendCard(
@@ -805,6 +841,8 @@ export class Bridge {
           outcome: 'failed', outcomeDetail: 'Bot 并行任务已达上限',
         })
       }
+      if (msg.delegationTaskId) await this.delegationService()?.onTaskRejected?.({ taskId: msg.delegationTaskId, memberId: this.memberId(), error: 'Bot 并行任务已达上限' })
+      if (msg.delegationReturnId) await this.delegationService()?.onReturnRejected?.({ taskId: msg.delegationReturnId, memberId: this.memberId() })
       const notice = `现在已经有 ${cap} 个任务在同时执行（同一个成员的并行上限），等一个结束再发。`
       if (routine?.delivery.kind === 'dm') await this.t.sendDirectText(ctx.chatId, notice)
       else await this.t.sendText(ctx.chatId, notice, { replyTo: ctx.replyTo })
@@ -828,8 +866,12 @@ export class Bridge {
       routineMarks = rendered.marks
     }
     const task = await this.delivery.accept(msg, ctx)
+    if (msg.delegationTaskId) task.delegationTaskId = msg.delegationTaskId
+    if (msg.delegationReturnId) task.delegationReturnId = msg.delegationReturnId
     task.phase = 'running'
     this.store.saveDelivery(task)
+    if (msg.delegationTaskId) await this.delegationService()?.onTaskStarted?.({ taskId: msg.delegationTaskId, memberId: this.memberId() })
+    if (msg.delegationReturnId) await this.delegationService()?.acknowledgeReturn?.({ taskId: msg.delegationReturnId, memberId: this.memberId(), via: msg.internal ? 'internal' : 'group' })
     // 没有绑定或不存在的会话 -> 自动建一个。首条消息不需要特殊处理：新会话的
     // 哈希记录是空的，所有 change 块自然全发一次
     let session
@@ -910,7 +952,7 @@ export class Bridge {
       rootId: ctx.replyTo,
       isGroup: Boolean(msg.isGroup),
     }
-    const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta, routine, routineId: routine?.id || null }
+    const run = { state, task, cardId: null, chatId: ctx.chatId, replyTo: ctx.replyTo, timer: null, lastFlush: 0, meta, routine, routineId: routine?.id || null, delegationTaskId: msg.delegationTaskId || null }
     if (routine) this.oc.routineApprovals?.set(session.id, routine.approval)
     this.runs.set(session.id, run)
     // 运行记录先写一行再发回合：进程中途被杀时这一行没有终态，下次启动补成 interrupted
@@ -920,6 +962,7 @@ export class Bridge {
       this.emitEvent?.('routine.updated', { id: this.memberId(), routineId: routine.id })
     }
     task.sessionId = session.id
+    task.runId = run.runId || null
     task.startedAt = state.startedAt
     // meta 保留为交付记录的审计字段，finish() 不再消费
     task.meta = meta
@@ -927,6 +970,7 @@ export class Bridge {
     this.store.setInflight?.(session.id, {
       taskId: task.taskId, messageId: msg.messageId, chatId: ctx.chatId, replyTo: ctx.replyTo,
       key: ctx.key, directory: meta.directory, model: meta.model, startedAt: state.startedAt,
+      delegationTaskId: msg.delegationTaskId || null,
     })
     this.store.flush?.()
 
@@ -952,6 +996,34 @@ export class Bridge {
   /** 协作空间里的成员 id；拿不到时记 null，运行记录照样能用 */
   memberId() {
     return this.t.taskIdentity?.()?.memberId || null
+  }
+
+  delegationService() {
+    try { return this.delegation?.() || null } catch { return null }
+  }
+
+  async onDelegationMessage(msg, ctx) {
+    const service = this.delegationService()
+    if (!service || !msg.isBot || !msg.isGroup) return null
+    let result
+    try { result = await service.onBotMessage({ memberId: this.memberId(), msg, ctx }) }
+    catch (error) { this.log.warn?.(`主从委托处理失败，按普通消息处理: ${error.message}`); return null }
+    if (result?.kind === 'delegation') return { handled: true, result: result.task }
+    if (result?.kind === 'return') {
+      msg.delegationReturnId = result.task.id
+      return { handled: false }
+    }
+    if (result?.kind === 'return_duplicate') return { handled: true, result: null }
+    if (result?.kind === 'blocked') {
+      await this.t.sendText(ctx.chatId, '委托层级过深，已停止继续派发。', { replyTo: ctx.replyTo }).catch?.(() => {})
+      return { handled: true, result: null }
+    }
+    return null
+  }
+
+  hasDelegationTask(taskId) {
+    if ([...this.runs.values()].some((run) => run.delegationTaskId === taskId && run.state.status === 'running')) return true
+    return Object.values(this.store.data?.queue || {}).some((items) => items.some((item) => item.delegationTaskId === taskId))
   }
 
   channelOf(msg) {

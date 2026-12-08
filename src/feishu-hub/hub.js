@@ -292,7 +292,13 @@ export function createFeishuHub(ctx, deps = {}) {
     entry.conn = new FeishuTransport(config, {
       onMessage: (msg) => {
         if (!entry.handlers) throw new Error('成员尚未装配好，消息无法处理')
-        return entry.handlers.onMessage(msg)
+        let senderMemberId = null
+        if (msg.isBot && msg.sender?.id) {
+          const peer = peers.get(msg.sender.id)
+          const appId = peer?.appId || botIds.appIdOf(msg.sender.id)
+          senderMemberId = peer?.memberId || ctx.members.list().find((member) => member.id !== id && member.feishu?.appId === appId)?.id || null
+        }
+        return entry.handlers.onMessage({ ...msg, senderMemberId })
       },
       onCardAction: (a) => {
         if (!entry.handlers) throw new Error('成员尚未装配好，卡片回调无法处理')

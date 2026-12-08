@@ -195,6 +195,13 @@ export class TaskDelivery {
         if (!record.sourceGone) return
       }
     }
+    // 委托任务保留交付记录：主从回传需要用 messageId 关联群 mention，重启时也要能恢复。
+    if (record.delegationTaskId) {
+      record.phase = 'returned'
+      record.returnedAt = Date.now()
+      this.store.saveDelivery(record)
+      return
+    }
     this.store.clearDelivery(record.taskId)
   }
 
