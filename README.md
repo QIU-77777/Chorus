@@ -1,11 +1,11 @@
 # Chorus：把本地 coding agent 接入飞书群
 
-Chorus 在你的电脑上运行一个常驻守护进程，并提供一个只在本机打开的浏览器管理页面。你在页面里创建 Bot：每个 Bot 是一个本地智能体（Claude Code、Codex、Kimi 等）加一个飞书应用。把这个飞书应用拉进群，@ 它，任务就在你电脑的项目目录里执行。Bot 在原消息上添加 `Get`，执行结束后发送完整的普通文本答复。
+Chorus 在你的电脑上运行一个常驻守护进程，并提供一个只在本机打开的浏览器管理页面。你在页面里创建 Bot：每个 Bot 都是一个本地智能体（claude code、codex、opencode 等）加一个飞书应用。绑定好之后，把这个飞书应用拉进群，@ 它就可以让它开始干活了，不仅你能 @ 不同的 Bot，Bot 之间也相互 @ 来实现 Bot Team 的协作效果。所有的任务都在你的本地目录中执行。
 
 - 事件走飞书长连接，不需要公网 IP，不需要内网穿透。
 - 一个守护进程承载全部 Bot。页面上添加或删除 Bot 立即生效，不需要安装或卸载系统服务。
 - 每个 Bot 有独立的飞书身份、GitHub 身份和沙盒 HOME。共享环境只提供目录与变量，不会合并身份。
-- 管理页面只监听 `127.0.0.1`，没有账号体系，也不支持远程访问。
+- 管理页面只监听 `127.0.0.1`，没有账号体系。
 
 ---
 
@@ -16,20 +16,9 @@ Chorus 在你的电脑上运行一个常驻守护进程，并提供一个只在�
 把下面这段提示词完整发送给你的 Agent：
 
 ```text
-你是我的本机安装助手。请帮我安装并启动 Chorus，然后用中文说明它是什么、怎么用。
+请帮我安装并启动 Chorus。使用官方安装脚本：macOS 运行 `curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.sh | sh`，Windows 运行 `iwr -useb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.ps1 -OutFile "$env:TEMP\chorus-install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps1"`。
 
-要求：
-1. 先判断系统是 macOS 还是 Windows，并检查 Node、Git 和 Chorus 是否已经安装。已经存在的工具不要重复安装。
-2. 只使用 Chorus 官方安装脚本，不要从第三方网站复制命令：
-   - macOS：curl -fsSL https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.sh | sh
-   - Windows：iwr -useb https://raw.githubusercontent.com/QIU-77777/Chorus/main/install/install.ps1 -OutFile "$env:TEMP\chorus-install.ps1"; powershell -NoProfile -ExecutionPolicy Bypass -File "$env:TEMP\chorus-install.ps1"
-3. 如果 Chorus 已经安装并在运行，不要重复安装，直接继续第 4 步。
-4. 安装完成后执行 chorus status 和 chorus open --no-open，把一次性管理链接给我。不要公开这个链接。
-5. 用 3–5 句话说明：Chorus 是本地守护进程加网页 Admin；一个 Bot 等于一个本地 coding Agent 加可选飞书应用；Bot 配置、会话和运行记录都保存在本机。
-6. 告诉我接下来怎么操作：打开 Admin → 新建 Bot → 选择本地 Agent → 选择项目目录 → 先在管理工作台测试 → 需要时再绑定飞书并拉进群。
-7. 使用网页版 Admin，不要安装 Electron 桌面版。
-8. 如果安装失败，保留完整错误输出并停止，不要关闭系统安全功能，不要删除现有数据。
-9. 除了安装 Chorus 所需的文件和数据目录，不要修改其他项目，不要发布代码。
+安装完成后打开网页 Admin，并用中文简要说明 Chorus 的用途和新建 Bot 的步骤。使用网页版即可，不要安装 Electron 桌面版；已有安装时不要重复安装。
 ```
 
 ## 安装方式二：一键安装脚本
