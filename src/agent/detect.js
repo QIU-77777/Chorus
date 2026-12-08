@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchCandidates } from './registry.js'
+import { claudeLaunchEnv } from './claude-cli.js'
 import { BRAND } from '../brand.js'
 
 const HINTS_PATH = join(dirname(fileURLToPath(import.meta.url)), 'agent-hints.json')
@@ -36,13 +37,17 @@ export function loadHints() {
 
 /**
  * @param {any} entry 注册表条目
- * @param {{which:(bin:string)=>string, hints?:Record<string,any>, platformId?:string, arch?:string}} o
+ * @param {{which:(bin:string)=>string, hints?:Record<string,any>, platformId?:string, arch?:string,
+ *   env?:Record<string,string|undefined>, homeDir?:string, exists?:(p:string)=>boolean}} o
  * @returns {Detection}
  */
-export function detectAgent(entry, { which, hints = loadHints(), platformId = process.platform, arch = process.arch }) {
+export function detectAgent(entry, { which, hints = loadHints(), platformId = process.platform, arch = process.arch, env = process.env, homeDir, exists }) {
   const cands = launchCandidates(entry, { platformId, arch })
   const hint = hints[entry.id] || {}
   const guide = installGuideOf(entry, cands)
+  // 底层产品是本机 Claude Code 时，把适配器指向用户自己那份 CLI，并让 npx 跳过 SDK 平台包
+  // （那份自带 CLI 解包 363 MB）。见 src/agent/claude-cli.js。
+  const productEnv = (hint.product || []).includes('claude') ? claudeLaunchEnv({ which, env, platformId, homeDir, ...(exists ? { exists } : {}) }) : {}
 
   // 1. 直接启动：适配器或产品本身已装在本机
   const directBins = new Set([...(hint.bins || [])])
@@ -55,7 +60,7 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
     const c = cands.find((x) => x.bin === bin) || cands.find((x) => x.kind !== 'binary') || cands[0]
     // 装了独立适配器时，底层产品的版本仍然比适配器版本更能代表用户装的是什么
     const productBin = (hint.product || []).map((p) => which(p)).find(Boolean) || null
-    return { installed: true, launch: { command: path, args: [...(c?.args || [])], env: { ...(c?.env || {}) }, via: 'direct' }, binPath: path, productBin, installGuide: guide }
+    return { installed: true, launch: { command: path, args: [...(c?.args || [])], env: { ...(c?.env || {}), ...productEnv }, via: 'direct' }, binPath: path, productBin, installGuide: guide }
   }
 
   // 2. 通过运行器启动：底层产品已装，适配器由 npx / uvx 取回
@@ -67,7 +72,7 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
       const runner = which(c.kind)
       if (!runner) continue
       const args = c.kind === 'npx' ? ['-y', c.package, ...c.args] : [c.package, ...c.args]
-      return { installed: true, launch: { command: runner, args, env: { ...c.env }, via: c.kind }, binPath: productPath, productBin: productPath, installGuide: guide }
+      return { installed: true, launch: { command: runner, args, env: { ...c.env, ...productEnv }, via: c.kind }, binPath: productPath, productBin: productPath, installGuide: guide }
     }
   }
   return { installed: false, launch: null, binPath: null, productBin: null, installGuide: guide }
