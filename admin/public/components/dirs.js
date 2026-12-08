@@ -35,6 +35,7 @@ export function DirPicker({ start }) {
       setLoading(false)
     } catch (err) {
       setError(err)
+      setData(null)
       // 失败也把尝试的路径留在输入框里：点盘符或敲路径都会走到这里，
       // 否则输入框会显示上一条已经作废的路径。
       setTyped(path)

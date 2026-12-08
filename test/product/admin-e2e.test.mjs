@@ -784,6 +784,32 @@ test('模拟层：目录读取失败时，路径输入与盘符仍可用（自�
   await page.ctx.close()
 })
 
+test('模拟层：目录跳转失败后清除旧列表，避免选错路径', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('1', '#/envs'))
+  await page.getByTestId('env-list').waitFor()
+  await page.getByTestId('env-list').getByText('工程组').click()
+  await page.waitForURL(/#\/envs\//)
+  await page.getByTestId('dir-add').click()
+
+  const path = page.getByTestId('dir-path')
+  await page.locator('dialog .dirs-list').waitFor()
+  assert.equal(await page.getByTestId('dir-choose').isDisabled(), false)
+
+  await path.fill('D:\\work')
+  await path.press('Enter')
+  await page.locator('dialog .banner-error').waitFor()
+
+  assert.equal(await path.inputValue(), 'D:\\work')
+  assert.equal(await page.locator('dialog .dirs-list').count(), 0, '失败后不能继续展示旧目录')
+  assert.equal(await page.getByTestId('dir-choose').isDisabled(), true, '失败后不能选择旧目录')
+  await page.getByTestId('dir-retry').waitFor()
+
+  await page.locator('dialog .dlg-actions').getByRole('button', { name: '取消' }).click()
+  await assertClean(page)
+  await page.ctx.close()
+})
+
 test('模拟层：协作——默认接手只读、接力上限、群规则、提示气泡', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/m/atlas/collaborate'))
