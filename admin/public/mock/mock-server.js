@@ -5,6 +5,7 @@
  * 打开 /?mock=1（有 Bot）或 /?mock=empty（空白）启用；另有：
  *   ?mock=busy   一个在跑的任务（带 run.updated 推送）、一条待批准、一条送达不明、一次被接力上限拦下
  *   ?mock=chat   一个没有飞书连接的 Bot、本地对话历史与一条权限卡片
+ *   ?mock=dirfail  目录读取总是失败（原目录在已断开的网络盘上），盘符仍可用：验证选择器的自救路径
  *   &legacy=1    一个还没有选择本地智能体的 Bot
  *   &delay=毫秒  向导、登录等流程的推进速度
  *   &latency=毫秒  每个请求的模拟延迟
@@ -20,6 +21,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   const busy = scenario === 'busy'
   const chat = scenario === 'chat'
   const empty = scenario === 'empty'
+  // 目录读取永远失败：验证「原目录在已断开的网络盘上」时选择器还能输入路径/切盘
+  const dirFail = scenario === 'dirfail'
   const subs = new Set()
   const emit = (type, data) => {
     for (const fn of subs) fn(type, clone(data))
@@ -980,11 +983,13 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     }
     if (path === '/api/logs') return ok({ lines: logLines(Number(query.get('lines')) || 20).slice(-30) })
     if (path === '/api/fs/dirs') {
+      if (dirFail) return err(400, 'cannot_read_directory', `无法读取目录：${query.get('path') || HOME}`)
       const r = dirList(query.get('path'), query.get('hidden') === '1')
       return r ? ok(r) : err(400, 'invalid_path', '目录不存在')
     }
-    // 模拟层跟随 macOS：所有卷都在 / 下面，没有盘符可切
-    if (path === '/api/fs/drives') return ok({ drives: [] })
+    // 模拟层默认跟随 macOS（所有卷都在 / 下面，没有盘符可切）；dirfail 场景模拟 Windows，
+    // 盘符必须照常可用，否则选择器在目录读不到时就真的出不来了
+    if (path === '/api/fs/drives') return ok({ drives: dirFail ? ['C:\\', 'D:\\'] : [] })
     if (path === '/api/secrets/stage') return ok({ ref: stagedFor(body.key), expiresAt: iso(1800e3) }, 200)
 
     // 流程

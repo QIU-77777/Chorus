@@ -751,6 +751,39 @@ test('模拟层：环境——改动目录后提示受影响的 Bot，删除被�
   await page.ctx.close()
 })
 
+test('模拟层：目录读取失败时，路径输入与盘符仍可用（自救路径）', skip, async () => {
+  const page = await newPage()
+  await page.goto(mockUrl('dirfail', '#/envs'))
+  await page.getByTestId('env-list').waitFor()
+  await page.getByTestId('env-list').getByText('工程组').click()
+  await page.waitForURL(/#\/envs\//)
+  await page.getByTestId('dir-add').click()
+
+  // 读取失败：错误横幅、路径输入框、盘符、取消都在；没有可进目录时选择按钮禁用
+  await page.locator('dialog .banner-error').waitFor()
+  const path = page.getByTestId('dir-path')
+  assert.ok((await path.inputValue()).length > 0, '失败时仍显示尝试过的路径')
+  const chips = page.getByTestId('dir-drive')
+  assert.equal(await chips.count(), 2, 'Windows 盘符仍然给出来')
+  assert.equal(await chips.first().innerText(), 'C:')
+  assert.equal(await page.getByTestId('dir-choose').isDisabled(), true, '没有可进的目录时不能选')
+  await page.getByTestId('dir-retry').waitFor()
+
+  // 手动输入另一个路径：仍然失败，但界面不塌，路径留在输入框里
+  await path.fill('D:\\work')
+  await path.press('Enter')
+  await page.locator('dialog .banner-error').waitFor()
+  assert.equal(await path.inputValue(), 'D:\\work')
+
+  // 点盘符：仍然失败，但输入框与错误提示都在，不会退回整页错误
+  await chips.nth(1).click()
+  await page.locator('dialog .banner-error').waitFor()
+  await page.getByTestId('dir-path').waitFor()
+  await page.locator('dialog .dlg-actions').getByRole('button', { name: '取消' }).click()
+  await assertClean(page)
+  await page.ctx.close()
+})
+
 test('模拟层：协作——默认接手只读、接力上限、群规则、提示气泡', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/m/atlas/collaborate'))

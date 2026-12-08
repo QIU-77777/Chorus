@@ -35,6 +35,9 @@ export function DirPicker({ start }) {
       setLoading(false)
     } catch (err) {
       setError(err)
+      // 失败也把尝试的路径留在输入框里：点盘符或敲路径都会走到这里，
+      // 否则输入框会显示上一条已经作废的路径。
+      setTyped(path)
       setLoading(false)
     }
   }
@@ -57,6 +60,16 @@ export function DirPicker({ start }) {
 
   const shownPath = typed ?? data?.path ?? start ?? ''
   const failed = Boolean(error) && !data
+
+  /** 目录列表区：失败时不渲染（错误横幅 + 重试已在上面），没读到之前是加载态 */
+  const entriesBlock = () => {
+    if (failed) return null
+    if (!data) return html`<${StateBlock} kind="loading" />`
+    if (!data.entries.length) return html`<div class="muted" style="padding:16px 0">${t.dirs.empty}</div>`
+    return html`<div class="dirs-list">
+      ${data.entries.map((e) => html`<button key=${e.path} onClick=${() => go(e.path)}>📁 ${e.name}</button>`)}
+    </div>`
+  }
 
   return html`<div class="stack-sm">
     <div class="crumb">
@@ -99,15 +112,7 @@ export function DirPicker({ start }) {
           ${t.common.retry}
         </button></div>`
       : null}
-    ${failed
-      ? null
-      : data?.entries?.length
-        ? html`<div class="dirs-list">
-            ${data.entries.map((e) => html`<button key=${e.path} onClick=${() => go(e.path)}>📁 ${e.name}</button>`)}
-          </div>`
-        : data
-          ? html`<div class="muted" style="padding:16px 0">${t.dirs.empty}</div>`
-          : html`<${StateBlock} kind="loading" />`}
+    ${entriesBlock()}
     <label class="row" style="margin-top:6px"
       ><input
         type="checkbox"
