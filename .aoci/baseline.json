@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-19T10:26:25Z",
-  "updated_at": "2026-12-08T08:38:17Z",
+  "updated_at": "2026-12-08T09:24:56Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -513,9 +513,9 @@
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "3093ce290e61b6d769b2fc935160bc349b7b58264d817364ec3663636623ed2c",
-      "size": 121419,
-      "normalized_sha256": "3093ce290e61b6d769b2fc935160bc349b7b58264d817364ec3663636623ed2c"
+      "sha256": "e24ca1f60ff60304a0d4f24a3086a46bf0c3f04fd93b2ec21eff949ce968456f",
+      "size": 121446,
+      "normalized_sha256": "e24ca1f60ff60304a0d4f24a3086a46bf0c3f04fd93b2ec21eff949ce968456f"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -1011,9 +1011,9 @@
     },
     "prompts.json": {
       "role": "index",
-      "sha256": "5471ec74f049d25245f30869ace154d5caab81594765f8fd2d9253424e49c94d",
-      "size": 7171,
-      "normalized_sha256": "5471ec74f049d25245f30869ace154d5caab81594765f8fd2d9253424e49c94d"
+      "sha256": "8e3eb8a6802bebee00e5f242f9555c9d515aa307741e5fd34b940e1b1209bb12",
+      "size": 7177,
+      "normalized_sha256": "8e3eb8a6802bebee00e5f242f9555c9d515aa307741e5fd34b940e1b1209bb12"
     },
     "scripts/agent/bridge.sh": {
       "role": "index",
