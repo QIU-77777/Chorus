@@ -26,6 +26,7 @@ export const ROUTES = Object.freeze(
     ['PATCH', '/api/settings', 'T0'],
     ['GET', '/api/logs', 'T0'],
     ['GET', '/api/fs/dirs', 'T0'],
+    ['GET', '/api/fs/drives', 'T0'],
     ['POST', '/api/secrets/stage', 'T0'],
     // —— flow ——
     ['GET', '/api/flows/:id', 'T0'],

@@ -51,6 +51,44 @@ function linesParam(q) {
 }
 
 /**
+ * 目录项是不是可进入的目录。Windows 上 junction 与目录符号链接在 readdir 的 Dirent
+ * 里是 isSymbolicLink()，isDirectory() 为 false；只用 isDirectory() 会把用户链到
+ * 别的盘的目录整片藏掉，所以链接再 stat 复核一次。
+ */
+function isDirectoryEntry(fullPath, dirent) {
+  if (dirent.isDirectory()) return true
+  if (!dirent.isSymbolicLink()) return false
+  try {
+    return statSync(fullPath).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 盘符列表缓存。探测要逐个 stat A:..Z:，断开的网络盘或没介质的可移动盘会挂很久；
+ * 平台层已经异步 + 逐个超时，这里再加一层缓存与单飞，避免每次请求都重探一遍。
+ */
+const DRIVES_TTL_MS = 30_000
+let drivesCache = { at: 0, list: [] }
+let drivesInflight = null
+
+async function listDrives(platform, now = Date.now()) {
+  if (now - drivesCache.at < DRIVES_TTL_MS) return drivesCache.list
+  drivesInflight ??= platform
+    .volumes()
+    .then((list) => {
+      drivesCache = { at: Date.now(), list }
+      return list
+    })
+    .catch(() => drivesCache.list) // 探测失败不清空，继续用上一次的结果
+    .finally(() => {
+      drivesInflight = null
+    })
+  return drivesInflight
+}
+
+/**
  * 成员对外视图：member.json 的 v3 内容 + 运行状态 + 频道、档案与环境的摘要。
  *
  * 变量只回变量名与「已配置」，不回引用：值只写不读，引用属于实现细节。
@@ -470,7 +508,7 @@ export const coreHandlers = {
       need(statSync(path).isDirectory(), 'not_a_directory', `不是目录：${path}`)
       const showHidden = req.query.get('hidden') === '1'
       entries = readdirSync(path, { withFileTypes: true })
-        .filter((d) => d.isDirectory() && (showHidden || !d.name.startsWith('.')))
+        .filter((d) => (showHidden || !d.name.startsWith('.')) && isDirectoryEntry(join(path, d.name), d))
         .map((d) => ({ name: d.name, path: join(path, d.name) }))
         .sort((a, b) => a.name.localeCompare(b.name))
     } catch (err) {
@@ -480,6 +518,10 @@ export const coreHandlers = {
     const parent = dirname(path)
     return { path, parent: parent === path ? null : parent, home: ctx.platform.homeDir, entries }
   },
+
+  // 盘符列表单开一个接口：目录读取失败（比如原目录在已断开的网络盘上）时，
+  // 选择器仍然需要盘符和路径输入才能自救出来，不能跟 entries 绑在同一个响应里。
+  'GET /api/fs/drives': async (_req, ctx) => ({ drives: await listDrives(ctx.platform) }),
 
   'POST /api/secrets/stage': async (req, ctx) => {
     const { key, value } = req.body || {}

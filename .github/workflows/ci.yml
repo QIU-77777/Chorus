@@ -53,3 +53,24 @@ jobs:
 
       - name: 包内容清单
         run: npm pack --dry-run
+
+  # Windows 的定向覆盖：全量产品测试在 Windows 上还有既有失败（见上面 test job 的注释），
+  # 但平台层与守护进程接口恰好是「只在 Windows 才会不一样」的地方（盘符、junction、
+  # PATHEXT、路径分隔符），只靠 macOS 跑等于没验证。这里只跑这两个文件。
+  windows-targeted:
+    name: windows-latest / 定向（platform / core-api）
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: 安装依赖
+        run: npm ci
+
+      - name: 定向测试
+        run: node --test --test-concurrency=1 test/product/platform.test.mjs test/product/core-api.test.mjs

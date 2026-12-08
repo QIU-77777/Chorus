@@ -83,6 +83,7 @@ export const api = {
   patchSettings: (p) => patch('/api/settings', p),
   daemonLogs: (lines = 200) => get('/api/logs', { lines }),
   dirs: (path, hidden) => get('/api/fs/dirs', { path, hidden: hidden ? 1 : 0 }),
+  drives: () => get('/api/fs/drives'),
   stageSecret: (key, value) => post('/api/secrets/stage', { key, value }),
 
   // flow

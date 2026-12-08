@@ -7,7 +7,7 @@ import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { store, toggleFavorite } from '../core/store.js'
-import { StateBlock, ErrorBlock, Spinner } from '../ui/blocks.js'
+import { StateBlock, Spinner } from '../ui/blocks.js'
 import { showDialog, useDialogClose } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
 import { useStore } from '../core/hooks.js'
@@ -23,39 +23,97 @@ export function DirPicker({ start }) {
   const [error, setError] = useState(null)
   const [loading, setLoading] = useState(true)
   const [hidden, setHidden] = useState(false)
+  const [typed, setTyped] = useState(null)
+  const [drives, setDrives] = useState([])
 
   const go = async (path, showHidden = hidden) => {
     setLoading(true)
     setError(null)
     try {
       setData(await api.dirs(path, showHidden))
+      setTyped(null)
       setLoading(false)
     } catch (err) {
       setError(err)
+      setData(null)
+      // 失败也把尝试的路径留在输入框里：点盘符或敲路径都会走到这里，
+      // 否则输入框会显示上一条已经作废的路径。
+      setTyped(path)
       setLoading(false)
     }
   }
 
+  /** 手动输入路径：盘符、UNC、粘贴的长路径都走这里。失败的提示留在对话框里 */
+  const goTyped = () => {
+    const next = (typed ?? data?.path ?? start ?? '').trim()
+    if (next) go(next)
+  }
+
   useEffect(() => {
     go(start)
+    // 盘符与目录分开取：原目录在已断开的网络盘上时，目录读取会失败，但盘符与输入框
+    // 必须照常渲染，用户才能自己敲一个能进去的路径出来。
+    api
+      .drives()
+      .then((r) => setDrives(r?.drives || []))
+      .catch(() => setDrives([]))
   }, [])
 
-  if (error && !data) return html`<${ErrorBlock} error=${error} onRetry=${() => go(start)} />`
-  if (!data) return html`<${StateBlock} kind="loading" />`
+  const shownPath = typed ?? data?.path ?? start ?? ''
+  const failed = Boolean(error) && !data
+
+  /** 目录列表区：失败时不渲染（错误横幅 + 重试已在上面），没读到之前是加载态 */
+  const entriesBlock = () => {
+    if (failed) return null
+    if (!data) return html`<${StateBlock} kind="loading" />`
+    if (!data.entries.length) return html`<div class="muted" style="padding:16px 0">${t.dirs.empty}</div>`
+    return html`<div class="dirs-list">
+      ${data.entries.map((e) => html`<button key=${e.path} onClick=${() => go(e.path)}>📁 ${e.name}</button>`)}
+    </div>`
+  }
 
   return html`<div class="stack-sm">
     <div class="crumb">
-      <button class="btn btn-sm" onClick=${() => go(data.parent)} disabled=${data.parent == null}>${t.dirs.up}</button>
-      <button class="btn btn-sm" onClick=${() => go(data.home)}>${t.dirs.home}</button>
-      <span class="path" data-testid="dir-path">${data.path}</span>
+      <button class="btn btn-sm" onClick=${() => go(data.parent)} disabled=${!data?.parent}>${t.dirs.up}</button>
+      <button class="btn btn-sm" onClick=${() => go(data?.home ?? start)}>${t.dirs.home}</button>
+      <input
+        class="input mono grow"
+        data-testid="dir-path"
+        value=${shownPath}
+        spellcheck=${false}
+        aria-label=${t.dirs.pathInput}
+        onInput=${(e) => setTyped(e.target.value)}
+        onKeyDown=${(e) => {
+          if (e.key === 'Enter') goTyped()
+        }}
+      />
       ${loading ? html`<${Spinner} />` : null}
     </div>
-    ${error ? html`<div class="banner banner-error">${error.message}</div>` : null}
-    ${data.entries.length
-      ? html`<div class="dirs-list">
-          ${data.entries.map((e) => html`<button key=${e.path} onClick=${() => go(e.path)}>📁 ${e.name}</button>`)}
+    ${drives.length > 0
+      ? html`<div class="dirs-drives" data-testid="dir-drives">
+          <span class="muted">${t.dirs.drives}</span>
+          ${drives.map((d) => {
+            const current = d === data?.path
+            return html`<button
+              key=${d}
+              type="button"
+              class="drive-chip"
+              aria-current=${String(current)}
+              onClick=${() => go(d)}
+              data-testid="dir-drive"
+            >
+              ${d.replace(/\\$/, '')}
+            </button>`
+          })}
         </div>`
-      : html`<div class="muted" style="padding:16px 0">${t.dirs.empty}</div>`}
+      : null}
+    ${error ? html`<div class="banner banner-error">${error.message}</div>` : null}
+    ${failed
+      ? html`<div class="row"><button class="btn btn-sm" onClick=${() => go(shownPath || start)} data-testid="dir-retry">
+          ${t.common.retry}
+        </button></div>`
+      : null}
+    ${entriesBlock()}
     <label class="row" style="margin-top:6px"
       ><input
         type="checkbox"
@@ -63,14 +121,14 @@ export function DirPicker({ start }) {
         onChange=${(e) => {
           const v = e.target.checked
           setHidden(v)
-          go(data.path, v)
+          if (data) go(data.path, v)
         }}
       />
       ${t.dirs.hidden}</label
     >
     <div class="dlg-actions">
       <button class="btn" onClick=${() => close(undefined)}>${t.common.cancel}</button>
-      <button class="btn btn-primary" onClick=${() => close(data.path)} data-testid="dir-choose">${t.dirs.choose}</button>
+      <button class="btn btn-primary" onClick=${() => close(data.path)} disabled=${!data} data-testid="dir-choose">${t.dirs.choose}</button>
     </div>
   </div>`
 }
