@@ -219,7 +219,7 @@ ${args.map((a) => `    <string>${xmlEscape(a)}</string>`).join('\n')}
     userBinDirs,
     // macOS 所有卷都挂在 `/` 下面（外接盘在 /Volumes），从目录浏览器点「上一级」就能走到，
     // 不需要另外的盘符列表。保留空数组只为了让跨平台调用方不用判平台。
-    volumes: () => [],
+    volumes: async () => [],
     secrets,
     process: processApi,
     autostart,

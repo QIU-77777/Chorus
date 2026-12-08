@@ -4,6 +4,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { existsSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { BRAND, envValue } from '../brand.js'
 import {
   defaultExec,
@@ -114,26 +115,35 @@ export function createWin32Platform(opts = {}) {
   }
 
   /**
-   * 盘符根目录。Windows 没有统一的根：`dirname('C:\\')` 还是 `C:\\`，目录浏览器
-   * 的「上一级」到盘根就没了出口，所以必须单独给出可切换的盘符。
-   * 只用 stat 探测 A:..Z:，不启 PowerShell、不查卷标。
+   * 盘符根目录。Windows 没有统一的根：`dirname('C:\\')` 还是 `C:\\`，目录浏览器的
+   * 「上一级」到盘根就没了出口，所以必须单独给出可切换的盘符。
    *
-   * @param {(p:string) => boolean} [isDir] 测试注入
-   * @returns {string[]}
+   * 异步 + 逐个超时：断开的网络盘、没有介质的可移动盘会让 stat 挂住很久，
+   * 同步调用会把守护进程的事件循环一起拖死。这里用 fs/promises（走线程池），
+   * 每个盘最多等 timeoutMs，没答的当不存在；调用方另有缓存，不必每次请求都探。
+   *
+   * @param {{isDir?:(p:string)=>boolean|Promise<boolean>, timeoutMs?:number}} [o] 测试注入
+   * @returns {Promise<string[]>}
    */
-  const volumes = (isDir = (p) => {
-    try {
-      return statSync(p).isDirectory()
-    } catch {
-      return false
-    }
-  }) => {
-    const out = []
-    for (let c = 65; c <= 90; c++) {
-      const root = `${String.fromCharCode(c)}:\\`
-      if (isDir(root)) out.push(root)
-    }
-    return out
+  const volumes = async ({ isDir = (p) => stat(p).then((s) => s.isDirectory(), () => false), timeoutMs = 500 } = {}) => {
+    const roots = []
+    for (let c = 65; c <= 90; c++) roots.push(`${String.fromCharCode(c)}:\\`)
+    const checked = await Promise.all(
+      roots.map(async (root) => {
+        let timer
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), timeoutMs)
+          timer.unref?.()
+        })
+        try {
+          const ok = await Promise.race([Promise.resolve(isDir(root)).catch(() => false), timeout])
+          return ok ? root : null
+        } finally {
+          clearTimeout(timer)
+        }
+      }),
+    )
+    return checked.filter(Boolean)
   }
 
   const processApi = {
@@ -219,8 +229,8 @@ export function createWin32Platform(opts = {}) {
     homeDir: userHome,
     chorusHome,
     userBinDirs,
-    // 注入 opts.volumes 便于测试固定结果；否则探测真实盘符
-    volumes: () => (Array.isArray(opts.volumes) ? [...opts.volumes] : volumes(opts.isDir)),
+    // 注入 opts.volumes / opts.isDir 便于测试固定结果；否则异步探测真实盘符
+    volumes: () => (Array.isArray(opts.volumes) ? Promise.resolve([...opts.volumes]) : volumes({ isDir: opts.isDir, timeoutMs: opts.volumeTimeoutMs })),
     secrets,
     process: processApi,
     autostart,

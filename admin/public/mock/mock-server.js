@@ -983,6 +983,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const r = dirList(query.get('path'), query.get('hidden') === '1')
       return r ? ok(r) : err(400, 'invalid_path', '目录不存在')
     }
+    // 模拟层跟随 macOS：所有卷都在 / 下面，没有盘符可切
+    if (path === '/api/fs/drives') return ok({ drives: [] })
     if (path === '/api/secrets/stage') return ok({ ref: stagedFor(body.key), expiresAt: iso(1800e3) }, 200)
 
     // 流程

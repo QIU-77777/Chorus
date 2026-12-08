@@ -264,6 +264,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 | PATCH | `/api/settings` | T0 | session | 修改设置 |
 | GET | `/api/logs` | T0 | session | 守护进程日志尾部 |
 | GET | `/api/fs/dirs` | T0 | session | 目录选择器：列出子目录 |
+| GET | `/api/fs/drives` | T0 | session | 目录选择器：可切换的盘符（Windows） |
 | POST | `/api/secrets/stage` | T0 | session | 暂存手填密钥，返回引用 |
 | GET | `/api/flows/:id` | T0 | session | 读取 flow 状态 |
 | DELETE | `/api/flows/:id` | T0 | session | 取消 flow |
@@ -377,7 +378,9 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - `GET /api/inbox` → `{counts:{approval, attention, uncertain, chain}, items:[{id, type, memberId, memberName, chatId?, chatName?, at, title, detail?, requestId?, toolKind?, runId?, taskId?, fix?}]}`。四类全部现算，按批准、需要处理、送达不明、被接力上限拦下的顺序排列，同类内最新在前。`id` 形如 `approval:<requestId>`、`attention:<memberId>`、`routine:<memberId>:<routineId>`、`uncertain:<memberId>:<taskId>`、`chain:<memberId>:<runId>`；需要处理一类用本节的错误码表归类，`fix` 是表里的去处。例行任务已删除时，对应跳过记录的 `fix` 为 `null`，详情会注明任务已删除。
 - `POST /api/inbox/ack` 请求 `{itemId}` → `{ok:true}`。四类待办都可以「已读」：`uncertain:` 写交付记录的 `acknowledgedAt`，`chain:` 写运行记录的 `acknowledgedAt`；`approval:`、`attention:` 与 `routine:` 写入 `inbox-acks.json`。已读只关闭待办，不代替权限决定，也不修改成员状态。重复确认保留第一次的时间；条件指纹变化后，同一成员的新待办会重新出现。其他类别 400 `invalid_request`，找不到 404 `not_found`。
 
-**`GET /api/fs/dirs?path=<绝对路径>&hidden=0|1`** → `{path, parent:string|null, home, entries:[{name, path}]}`。只列目录，默认不含以点开头的目录。路径缺省为用户主目录。
+**`GET /api/fs/dirs?path=<绝对路径>&hidden=0|1`** → `{path, parent:string|null, home, entries:[{name, path}]}`。只列目录，默认不含以点开头的目录；指向目录的符号链接与 Windows junction 也算目录。路径缺省为用户主目录。`parent` 在盘根为 `null`（Windows 上 `C:\\` 没有上一级），所以盘符要另取。
+
+**`GET /api/fs/drives`** → `{drives:string[]}`。目录选择器的盘符列表，Windows 上形如 `["C:\\\\", "D:\\\\"]`，macOS 为空数组（所有卷都在 `/` 下，不走这个接口也能逐级点到）。单独成接口而不是塞进 `/api/fs/dirs`：原目录在已断开的网络盘上时，目录读取会失败，选择器仍需要盘符与路径输入才能自救。探测异步、逐盘 500ms 超时，结果缓存 30 秒；断开的网络盘不会阻塞守护进程。
 
 **`POST /api/secrets/stage`** 请求 `{key, value}` → `{ref, expiresAt}`。`ref` 形如 `secret://_flow-s<hex>/<key>`，30 分钟有效。用于「已有应用」手填 appSecret、PAT 等：前端提交明文一次，之后创建智体时只传 `ref`。
 

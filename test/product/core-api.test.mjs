@@ -82,8 +82,8 @@ test('目录选择器：列出子目录、隐藏目录默认不显示、拒绝�
     const r = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(root)}`)
     assert.deepEqual(r.json.entries.map((e) => e.name), ['a', 'b'])
     assert.equal(r.json.parent, h.home)
-    // drives 总是数组：Windows 有盘符可切，macOS 为空
-    assert.ok(Array.isArray(r.json.drives))
+    // 盘符走单独接口，dirs 的响应形状不变
+    assert.equal(r.json.drives, undefined)
     const hid = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(root)}&hidden=1`)
     assert.deepEqual(hid.json.entries.map((e) => e.name), ['.hidden', 'a', 'b'])
     assert.equal((await h.api('GET', '/api/fs/dirs?path=relative')).json.error, 'invalid_path')
@@ -104,6 +104,16 @@ test('目录选择器：指向别处的目录链接（Windows junction / 目录�
     assert.deepEqual(r.json.entries.map((e) => e.name), ['linked'])
     const inside = await h.api('GET', `/api/fs/dirs?path=${encodeURIComponent(join(root, 'linked'))}`)
     assert.equal(inside.status, 200)
+  } finally { await h.close() }
+})
+
+test('目录选择器：盘符接口总是返回数组（Windows 有盘符，macOS 为空）', async () => {
+  const h = await startTestDaemon()
+  try {
+    const r = await h.api('GET', '/api/fs/drives')
+    assert.equal(r.status, 200)
+    assert.ok(Array.isArray(r.json.drives))
+    for (const d of r.json.drives) assert.equal(typeof d, 'string')
   } finally { await h.close() }
 })
 

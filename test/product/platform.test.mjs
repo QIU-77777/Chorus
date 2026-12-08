@@ -294,25 +294,38 @@ test('Windows：which 使用 PATHEXT，userBinDirs 含 npm 全局目录', () => 
   } finally { t.cleanup() }
 })
 
-test('Windows：volumes 列出存在的盘符根；macOS 返回空数组', () => {
+test('Windows：volumes 异步列出存在的盘符根，挂住的盘不阻塞；macOS 返回空数组', async () => {
   const t = tempHome()
   try {
-    // 探测逻辑：只用 stat 看 A:..Z: 里哪些是目录，不启 PowerShell、不查卷标
+    // 探测逻辑：只看 A:..Z: 里哪些是目录，不启 PowerShell、不查卷标
     const probed = createPlatform({
       platform: 'win32',
       homeDir: t.dir,
       env: { APPDATA: join(t.dir, 'AppData', 'Roaming') },
       isDir: (p) => p === 'C:\\' || p === 'D:\\' || p === 'Z:\\',
     })
-    assert.deepEqual(probed.volumes(), ['C:\\', 'D:\\', 'Z:\\'])
+    assert.deepEqual(await probed.volumes(), ['C:\\', 'D:\\', 'Z:\\'])
+
+    // 断开的网络盘 / 没介质的可移动盘：stat 迟迟不回，逐个超时后当不存在，不能把守护进程一起挂住
+    const hanging = createPlatform({
+      platform: 'win32',
+      homeDir: t.dir,
+      env: {},
+      volumeTimeoutMs: 50,
+      // Q: 很慢但最终会回（真实场景里网络盘重连后会回）；超时后不应该等它
+      isDir: (p) => (p === 'C:\\' ? true : new Promise((r) => setTimeout(() => r(true), 400))),
+    })
+    const started = Date.now()
+    assert.deepEqual(await hanging.volumes(), ['C:\\'])
+    assert.ok(Date.now() - started < 350, '超时的盘不拖住整体结果')
 
     // 注入固定结果，方便上层测试与手动验证
     const injected = createPlatform({ platform: 'win32', homeDir: t.dir, env: {}, volumes: ['Q:\\'] })
-    assert.deepEqual(injected.volumes(), ['Q:\\'])
+    assert.deepEqual(await injected.volumes(), ['Q:\\'])
 
     // macOS 所有卷都在 / 下面（外接盘在 /Volumes），不需要盘符列表
     const mac = createPlatform({ platform: 'darwin', homeDir: t.dir })
-    assert.deepEqual(mac.volumes(), [])
+    assert.deepEqual(await mac.volumes(), [])
   } finally { t.cleanup() }
 })
 
