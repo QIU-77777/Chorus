@@ -75,7 +75,13 @@ export class AgentCatalog {
 
   /** 静态探测：本机能否启动、怎么启动 */
   detect(entry) {
-    return detectAgent(entry, { which: this.which, hints: this.hints })
+    return detectAgent(entry, {
+      which: this.which,
+      hints: this.hints,
+      platformId: this.platform?.id,
+      env: this.baseEnv(),
+      homeDir: this.platform?.homeDir,
+    })
   }
 
   /** 某智能体当前的启动方式；未安装返回 null。成员进程与登录都用它 */
@@ -172,7 +178,7 @@ export class AgentCatalog {
     if (!det.installed) {
       delete this.probes[registryId]
     } else {
-      const r = await probeLaunch({ launch: det.launch, env: this.baseEnv(), probeCwd: this.probeCwd, platform: this.platform, logger: this.logger })
+      const r = await probeLaunch({ launch: det.launch, env: this.baseEnv(), probeCwd: this.probeCwd, platform: this.platform, logger: this.logger, timeoutMs: probeTimeoutOf(det.launch) })
       // 适配器握手报的是适配器包版本；底层产品装了的话，产品版本才是用户认得的那个
       const productVersion = det.productBin
         ? await productVersionOf(det.productBin, { execFile: this.exec })
@@ -245,4 +251,14 @@ export class AgentCatalog {
 
 function launchKey(launch) {
   return `${launch.via}:${launch.command}:${launch.args.join(' ')}`
+}
+
+/**
+ * 探测超时。npx / uvx 型首次要现下载并解包适配器（claude-agent-acp 用本机 CLI 时约 71 MB、
+ * 一分钟上下），25 秒的默认值必然把它判成失败；装过一次就命中缓存，1–2 秒就回。
+ * 所以只给运行器型放宽，其他类型仍用探针默认值。
+ */
+const PROBE_RUNNER_TIMEOUT_MS = 3 * 60_000
+function probeTimeoutOf(launch) {
+  return launch?.via === 'npx' || launch?.via === 'uvx' ? PROBE_RUNNER_TIMEOUT_MS : undefined
 }

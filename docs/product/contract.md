@@ -572,6 +572,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 }
 ```
 
+- 通过 npx 跑适配器的条目（如 `claude-acp`）：若本机已有 Claude Code 的原生可执行文件（npm 包内 `bin/claude.exe`、官方向安装器的 `~/.local/bin/claude`、或 `CLAUDE_CODE_EXECUTABLE`），探测会把 `CLAUDE_CODE_EXECUTABLE` 指向它，并给 npx 带上 `npm_config_omit=optional`。于是不会下载适配器自带的 SDK 平台包（解包 363 MB），页面上报的 `version` 也是用户本机 CLI 的版本。代价是首次装适配器仍要下载约 71 MB（一分钟上下），所以 npx / uvx 型条目的探测超时是 3 分钟，其他类型仍用默认值。
 - `GET /api/agents/:registryId` → 单个 `AgentCatalogEntry`，未知 id 404 `not_found`。
 - `POST /api/agents/scan` → 202 `{scanId}`；结果通过 SSE `agents.updated` 与随后的 `GET /api/agents` 获得。
 - `GET /api/agents/:registryId/install-guide` → `{command, url, steps:string[]}`。
