@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Bridge } from '../../src/handler.js'
+import { TaskDelivery } from '../../src/task-delivery.js'
 import { Store } from '../../src/store.js'
 import { FeishuTransport } from '../../src/feishu.js'
 import { createEventTranslator } from '../../src/agent/events.js'
@@ -35,6 +36,23 @@ async function env(t, { appId = 'cli_a1', mock: shared, storePath } = {}) {
 }
 const replies = (h) => h.mock.log.filter((x) => x.method === 'POST' && (x.path.endsWith('/reply') || x.path === '/open-apis/im/v1/messages'))
 const additions = (h) => h.mock.log.filter((x) => x.method === 'POST' && x.path.endsWith('/reactions'))
+
+test('委托交付记录超过保留期后在重启恢复时清理', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-delegation-delivery-'))
+  const store = new Store(join(dir, 'state.json'))
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    sendText: async () => 'om_1',
+    setTaskStatus: async () => 'r1',
+    clearTaskStatus: async () => {},
+    findTaskStatus: async () => null,
+  }
+  store.saveDelivery({ taskId: 'delegation-old', ownerId: 'app', memberId: 'bot', messageId: null, chatId: 'oc_1', phase: 'returned', status: 'done', delegationTaskId: 'del_1', returnedAt: Date.now() - 8 * 86400000, pieces: [] })
+  const delivery = new TaskDelivery(store, transport, { warn() {} })
+  await delivery.reconcile()
+  assert.equal(store.data.deliveries['delegation-old'], undefined)
+})
 
 test('M01 M02 M03 M04 M10 M16: accepted source, silent execution, final segment, ordered terminal, late events', async (t) => {
   const h = await env(t)

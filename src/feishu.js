@@ -496,6 +496,10 @@ export class FeishuTransport {
       // 标准化发送者与「@ 的是我」：handler 只认这两个字段，不碰飞书事件结构
       sender: { id: userId, name: nick, isBot },
       mentionedMe: Boolean(selfMention),
+      botMentions: mentions
+        .filter((x) => x?.id?.open_id && x.id.open_id !== self?.open_id)
+        .map((x) => ({ id: x.id.open_id, name: x.name || '' })),
+      mentionsBefore: self?.open_id ? mentions.findIndex((x) => x?.id?.open_id === self.open_id) : -1,
       chatName,
       chatId: m.chat_id,
       key,

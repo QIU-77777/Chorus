@@ -32,6 +32,7 @@
 <CHORUS_HOME>/
 ├── daemon.json                 { pid, port, version, startedAt }；守护进程启动时写入，正常退出时删除
 ├── settings.json               §4 设置
+├── delegations.json            {version:1,tasks,mentions,events} 轻量主从委托与回传任务板（§5.9）
 ├── inbox-acks.json            {version:1, items:{<itemId>:{at,fingerprint}}} 管理页「已读」记录
 ├── prompts.json                用户覆盖的提示词块（内置默认在仓库根的 prompts.json，见 docs/product/prompts.md）
 ├── logs/daemon.log             守护进程日志；超过 5MB 轮转为 daemon.log.1
@@ -629,6 +630,16 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 - `GET /api/members/:id/invite` → `{botName, appId, steps:string[], deepLink|null, qr|null}`。`steps` 是飞书内的操作指引（中文，可直接显示）；`deepLink` 是与智体私聊的 applink（`https://applink.feishu.cn/client/bot/open?appId=…`）；飞书没有「创建群并拉入智体」的链接，`qr` 恒为 null。智体不必在运行。
 
 `auth: token` 只用于 `POST /api/routines/trigger`。请求头为 `Authorization: Bearer <例行任务触发令牌>`，由处理函数校验；该令牌不能访问其它接口或静态页面。`public` 与 `state` 的现有语义保持不变，未知认证方式返回 500。
+
+### 5.9 轻量主从回传
+
+Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任务先持久化到 `delegations.json`，再交给被委托 Bot 执行。任务记录包含内部 `taskId`、委托消息 `messageId`、委托方、执行方、`returnTo`、原会话和终态结果。
+
+子任务完成后，桥接保存执行结果和最终回复的消息 ID。若委托方在回传窗口内收到对应群 mention，则按群回传处理；否则桥接自动向委托方原会话投递内部唤醒。群回传和内部回传按 `taskId + returnTo + 原会话` 去重，最多产生一次有效唤醒。
+
+内部唤醒正文由桥接固定包装，包含任务 ID、委托方、执行方、状态、唤醒原因和执行方最终回复。执行方不需要手动填写任务 ID。
+
+完整行为见 `docs/product/delegation.md`。
 
 ### 5.10 各模块错误码登记
 
