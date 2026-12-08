@@ -1,15 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, readdir, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DelegationStore } from '../../src/delegation/store.js'
 import { DelegationManager } from '../../src/delegation/manager.js'
+import { createDaemon } from '../../src/daemon/index.js'
+import { createPlatform } from '../../src/platform/index.js'
+import { tempHome, memorySecrets } from './helpers.mjs'
 
 const silent = { info() {}, warn() {}, error() {}, debug() {} }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function fixture(t, { returnWindowMs = 20, retryMs = 5 } = {}) {
+async function fixture(t, { returnWindowMs = 20, retryMs = 5, ...managerOptions } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'chorus-delegation-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const store = new DelegationStore({ file: join(dir, 'delegations.json') })
@@ -22,6 +25,7 @@ async function fixture(t, { returnWindowMs = 20, retryMs = 5 } = {}) {
     returnWindowMs,
     retryMs,
     logger: silent,
+    ...managerOptions,
   })
   await manager.start()
   t.after(() => manager.stop())
@@ -74,6 +78,7 @@ test('同一委托消息只创建一个任务，并派发给被 @ 的成员', as
   assert.equal(first.task.id, second.task.id)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].msg.delegationTaskId, first.task.id)
+  assert.equal(calls[0].msg.messageId, null)
   const saved = await store.getTask(first.task.id)
   assert.equal(saved.fromMemberId, 'lil-k')
   assert.equal(saved.toMemberId, 'lil-o')
@@ -171,6 +176,95 @@ test('任务板重启后保留委托终态和回传状态', async (t) => {
   assert.equal(saved.executionState, 'completed')
   assert.equal(saved.returnState, 'pending')
   assert.deepEqual(saved.returnMessageIds, ['om_result_1'])
+})
+
+test('同一线程委托超过预算时拒绝新任务', async (t) => {
+  const { manager, lives } = await fixture(t, { maxDelegationsPerWindow: 2, delegationWindowMs: 600000 })
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []) })
+  for (const messageId of ['om_budget_1', 'om_budget_2']) {
+    const msg = sourceMsg({ messageId })
+    assert.equal((await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })).kind, 'delegation')
+  }
+  const msg = sourceMsg({ messageId: 'om_budget_3' })
+  const result = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  assert.equal(result.kind, 'blocked')
+  assert.equal(result.reason, 'delegation_budget')
+  assert.equal((await manager.store.listTasks()).length, 2)
+})
+
+test('同一任务后续分片按普通消息处理，不被重复回传吞掉', async (t) => {
+  const { manager, lives } = await fixture(t)
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []) })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '第一段\n第二段', runId: 'run_1', messageIds: ['om_piece_1', 'om_piece_2'] })
+  const first = await manager.onBotMessage({ memberId: 'lil-k', msg: sourceMsg({ messageId: 'om_piece_1', senderMemberId: 'lil-o' }), ctx: ctxOf(sourceMsg()) })
+  const second = await manager.onBotMessage({ memberId: 'lil-k', msg: sourceMsg({ messageId: 'om_piece_2', senderMemberId: 'lil-o' }), ctx: ctxOf(sourceMsg()) })
+  assert.equal(first.kind, 'return')
+  assert.equal(second.kind, 'none')
+})
+
+test('任务板清理过期终态、无引用 mention 并限制条数', async (t) => {
+  const { store } = await fixture(t)
+  const now = Date.now()
+  await store.mutate((draft) => {
+    draft.tasks.old = { id: 'old', executionState: 'completed', returnState: 'acknowledged', completedAt: now - 8 * 86400000, returnMessageIds: ['om_old'] }
+    draft.tasks.active = { id: 'active', executionState: 'running', returnState: 'pending', createdAt: now, returnMessageIds: ['om_active'] }
+    draft.mentions.om_old = { messageId: 'om_old', at: now - 8 * 86400000 }
+    draft.mentions.om_active = { messageId: 'om_active', at: now }
+    return { type: 'test.seed' }
+  })
+  await store.cleanup({ now, retentionMs: 7 * 86400000, maxTasks: 100, maxMentions: 100 })
+  assert.equal(await store.getTask('old'), null)
+  assert.ok(await store.getTask('active'))
+  assert.equal(store.data.mentions.om_old, undefined)
+  assert.ok(store.data.mentions.om_active)
+})
+
+test('任务板按条数上限清理终态任务和 mention', async (t) => {
+  const { store } = await fixture(t)
+  const now = Date.now()
+  await store.mutate((draft) => {
+    draft.tasks.active = { id: 'active', executionState: 'running', returnState: 'pending', createdAt: now, returnMessageIds: [] }
+    draft.tasks.old = { id: 'old', executionState: 'completed', returnState: 'acknowledged', createdAt: now - 1000, returnMessageIds: [] }
+    draft.tasks.new = { id: 'new', executionState: 'failed', returnState: 'acknowledged', createdAt: now, returnMessageIds: [] }
+    draft.mentions.a = { messageId: 'a', at: now - 1000 }
+    draft.mentions.b = { messageId: 'b', at: now }
+    return { type: 'test.seed' }
+  })
+  await store.cleanup({ now, retentionMs: 7 * 86400000, maxTasks: 1, maxMentions: 1 })
+  assert.deepEqual(Object.keys(store.data.tasks), ['active'])
+  assert.deepEqual(Object.keys(store.data.mentions), ['b'])
+})
+
+test('任务板 JSON 损坏时改名并空板启动', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'chorus-delegation-corrupt-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'delegations.json')
+  await writeFile(file, '{bad json')
+  const warnings = []
+  const store = new DelegationStore({ file, logger: { warn: (message) => warnings.push(message) } })
+  await store.start()
+  assert.deepEqual(store.data.tasks, {})
+  const files = await readdir(dir)
+  assert.equal(files.some((name) => name.startsWith('delegations.json.corrupt-')), true)
+  assert.equal(warnings.length, 1)
+})
+
+test('守护进程在任务板损坏时仍能启动', async (t) => {
+  const home = tempHome('chorus-delegation-daemon-')
+  const chorusHome = join(home.dir, 'chorus-home')
+  await mkdir(chorusHome, { recursive: true })
+  await writeFile(join(chorusHome, 'delegations.json'), '{bad json')
+  const base = createPlatform({ homeDir: home.dir, env: { CHORUS_HOME: chorusHome }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+  const daemon = await createDaemon({ home: chorusHome, port: 0, platform: { ...base, secrets: memorySecrets() }, publicDir: null })
+  try {
+    await daemon.start()
+    assert.deepEqual(daemon.ctx.modules.delegation.store.data.tasks, {})
+  } finally {
+    await daemon.stop()
+    home.cleanup()
+  }
 })
 
 test('主代理停止时保留回传，成员启动后可以补送', async (t) => {

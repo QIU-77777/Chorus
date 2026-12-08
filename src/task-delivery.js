@@ -4,11 +4,12 @@ const DEDUP_MS = 60 * 60_000
 
 /** 通用任务交付：记录与副作用按顺序执行，失败记录与会话忙闲状态独立。 */
 export class TaskDelivery {
-  constructor(store, transport, logger) {
+  constructor(store, transport, logger, { delegationRetentionMs = 7 * 86400000 } = {}) {
     this.store = store
     this.t = transport
     this.log = logger
     this.active = new Map()
+    this.delegationRetentionMs = Math.max(0, Number(delegationRetentionMs) || 0)
   }
 
   owns(record) {
@@ -22,13 +23,14 @@ export class TaskDelivery {
       .some((x) => x.messageId === messageId && this.owns(x))
   }
 
-  async accept(msg, ctx, phase = 'running', onAccepted = null) {
+  async accept(msg, ctx, phase = 'running', onAccepted = null, options = {}) {
     let record = msg.taskId && this.store.data.deliveries?.[msg.taskId]
     if (record) return record
+    const internal = Boolean(options.internal || msg.internal || msg.delegationTaskId)
     record = { taskId: randomUUID(), ...this.t.taskIdentity?.(), messageId: msg.messageId,
       chatId: ctx.chatId, receiveIdType: ctx.receiveIdType || 'chat_id', fallbackChatId: ctx.fallbackChatId || null,
-      routineId: ctx.routineId || null, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now() }
-    if (record.messageId) {
+      routineId: ctx.routineId || null, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now(), internal }
+    if (record.messageId && !internal) {
       const accepted = this.store.data.acceptedMessages || (this.store.data.acceptedMessages = [])
       accepted.push({ messageId: record.messageId, ownerId: record.ownerId, memberId: record.memberId })
       if (accepted.length > 2000) accepted.splice(0, accepted.length - 2000)
@@ -36,7 +38,7 @@ export class TaskDelivery {
     // 入队内容与接收记录一起原子保存，表情请求开始前原消息已经可以恢复。
     onAccepted?.(record)
     this.store.saveDelivery(record)
-    if (record.messageId && this.t.setTaskStatus) {
+    if (record.messageId && !internal && this.t.setTaskStatus) {
       record.getAttempted = true
       record.getUnknown = true
       this.store.saveDelivery(record)
@@ -197,6 +199,10 @@ export class TaskDelivery {
     }
     // 委托任务保留交付记录：主从回传需要用 messageId 关联群 mention，重启时也要能恢复。
     if (record.delegationTaskId) {
+      if (this.#expiredDelegation(record)) {
+        this.store.clearDelivery(record.taskId)
+        return
+      }
       record.phase = 'returned'
       record.returnedAt = Date.now()
       this.store.saveDelivery(record)
@@ -205,10 +211,24 @@ export class TaskDelivery {
     this.store.clearDelivery(record.taskId)
   }
 
+  #expiredDelegation(record) {
+    return Boolean(record.delegationTaskId && record.returnedAt && Date.now() - record.returnedAt > this.delegationRetentionMs)
+  }
+
+  sweepExpiredDelegations() {
+    for (const record of Object.values(this.store.data?.deliveries || {})) {
+      if (this.owns(record) && record.phase === 'returned' && this.#expiredDelegation(record)) this.store.clearDelivery(record.taskId)
+    }
+  }
+
   async reconcile() {
     const queued = new Set(Object.values(this.store.data.queue || {}).flat().map((x) => x.taskId))
     for (const record of Object.values(this.store.data.deliveries || {})) {
       if (!this.owns(record)) continue
+      if (record.phase === 'returned' && this.#expiredDelegation(record)) {
+        this.store.clearDelivery(record.taskId)
+        continue
+      }
       if (record.phase === 'queued' && queued.has(record.taskId)) continue
       if (record.phase === 'running') {
         // 活跃进程的检查不改变正在执行的任务；启动恢复由 Bridge 传入运行集合。

@@ -52,7 +52,7 @@ export function fakeCatalog(ctx, registry, { env = {}, bins = { 'fake-acp-agent'
 /** 假飞书层：记录出站卡片与文本，保存 connect 时拿到的 handlers */
 export function fakeHub() {
   const connections = new Map()
-  const out = { cards: [], patches: [], texts: [], seq: 0 }
+  const out = { cards: [], patches: [], texts: [], reactions: [], seq: 0 }
   const transport = {
     workspace: 'feishu',
     label: '飞书',
@@ -72,6 +72,13 @@ export function fakeHub() {
       out.texts.push({ id, chatId, text, replyTo: o.replyTo || null, final: Boolean(o.requireMessageId) })
       return id
     },
+    setTaskStatus: async (messageId, status) => {
+      const id = `reaction-${++out.seq}`
+      out.reactions.push({ id, messageId, status })
+      return id
+    },
+    clearTaskStatus: async (messageId, id) => { out.reactions.push({ id, messageId, status: 'cleared' }) },
+    findTaskStatus: async (messageId, status) => out.reactions.find((item) => item.messageId === messageId && item.status === status)?.id || null,
   }
   return {
     out,

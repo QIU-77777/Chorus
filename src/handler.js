@@ -194,6 +194,7 @@ export class Bridge {
    *   2. 终态卡片 patch 卡死的安全网
    */
   checkIdle(idleMs) {
+    this.delivery.sweepExpiredDelegations()
     const now = Date.now()
     if (idleMs > 0) {
       for (const [sid, run] of this.runs) {
@@ -708,6 +709,7 @@ export class Bridge {
     // 退回 text，行为与改动前一致
     const cmd = (msg.cmdText ?? msg.text ?? '').trim()
     if (cmd.startsWith('/')) return this.onCommand({ ...msg, text: cmd }, ctx)
+    if (msg.isBot && !msg.delegationReturnId && this.chainStopped(msg, ctx)) return
     const delegated = await this.onDelegationMessage(msg, ctx)
     if (delegated?.handled) return delegated.result
     return this.runPrompt(msg, ctx)
@@ -782,6 +784,7 @@ export class Bridge {
         return null
       }
       let qid, position
+      const internal = Boolean(msg.internal || msg.delegationTaskId)
       await this.delivery.accept(msg, ctx, 'queued', (task) => {
         const item = {
           taskId: task.taskId,
@@ -801,31 +804,32 @@ export class Bridge {
         }
         qid = this.store.qidOf(item)
         position = this.store.enqueue(ctx.key, { ...item, qid })
-      })
+      }, { internal })
       if (msg.delegationReturnId) {
         await this.delegationService()?.acknowledgeReturn?.({ taskId: msg.delegationReturnId, memberId: this.memberId(), via: msg.internal ? 'internal' : 'group' })
       }
-      let cardId
-      try {
-        cardId = await this.t.sendCard(
-          ctx.chatId,
-          this.cards.queuedCard({
-            preview: msg.text,
-            from: this.senderLabel(msg.sender),
-            qid,
-            position,
-            k: ctx.key,
-            rt: ctx.replyTo,
-          }),
-          { replyTo: ctx.replyTo },
-        )
-      } catch (err) {
-        this.log.warn?.(`排队卡片发送失败: ${err.message}`)
+      let cardId = null
+      if (!internal) {
+        try {
+          cardId = await this.t.sendCard(
+            ctx.chatId,
+            this.cards.queuedCard({
+              preview: msg.text,
+              from: this.senderLabel(msg.sender),
+              qid,
+              position,
+              k: ctx.key,
+              rt: ctx.replyTo,
+            }),
+            { replyTo: ctx.replyTo },
+          )
+        } catch (err) {
+          this.log.warn?.(`排队卡片发送失败: ${err.message}`)
+        }
+        // 记住这张卡的 ID：消息出队、取消或引导时要翻新它，不然它会一直挂着
+        this.store.setQueuedCard(ctx.key, qid, cardId)
       }
       this.scheduleDrainIfIdle(ctx.key)
-      // 记住这张卡的 ID：消息出队、取消或引导时要翻新它，不然它会一直挂着
-      // 「已加入队列」和两个点不动的按钮，而消息早就处理完了
-      this.store.setQueuedCard(ctx.key, qid, cardId)
       return cardId
     }
 
@@ -865,7 +869,7 @@ export class Bridge {
       body = composeBody(rendered)
       routineMarks = rendered.marks
     }
-    const task = await this.delivery.accept(msg, ctx)
+    const task = await this.delivery.accept(msg, ctx, 'running', null, { internal: Boolean(msg.internal || msg.delegationTaskId) })
     if (msg.delegationTaskId) task.delegationTaskId = msg.delegationTaskId
     if (msg.delegationReturnId) task.delegationReturnId = msg.delegationReturnId
     task.phase = 'running'
@@ -1015,7 +1019,10 @@ export class Bridge {
     }
     if (result?.kind === 'return_duplicate') return { handled: true, result: null }
     if (result?.kind === 'blocked') {
-      await this.t.sendText(ctx.chatId, '委托层级过深，已停止继续派发。', { replyTo: ctx.replyTo }).catch?.(() => {})
+      const notice = result.reason === 'delegation_budget'
+        ? '当前话题的委托次数已达上限，已暂停新的委托。'
+        : '委托层级过深，已停止继续派发。'
+      await this.t.sendText(ctx.chatId, notice, { replyTo: ctx.replyTo }).catch?.(() => {})
       return { handled: true, result: null }
     }
     return null

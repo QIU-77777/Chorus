@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { atomicWriteJson } from '../platform/common.js'
 
@@ -6,21 +6,32 @@ const EMPTY = { version: 1, tasks: {}, mentions: {}, events: [] }
 
 /** 轻量主从回传的持久化任务板。所有修改经过串行队列并原子写盘。 */
 export class DelegationStore {
-  constructor({ file, now = () => Date.now() }) {
+  constructor({ file, now = () => Date.now(), logger = console, retentionMs = 7 * 86400000, maxTasks = 1000, maxMentions = 2000 } = {}) {
     if (!file) throw new Error('DelegationStore 需要 file')
     this.file = file
     this.now = now
+    this.logger = logger
+    this.retentionMs = Math.max(0, Number(retentionMs) || 0)
+    this.maxTasks = Math.max(1, Number(maxTasks) || 1000)
+    this.maxMentions = Math.max(1, Number(maxMentions) || 2000)
     this.data = structuredClone(EMPTY)
     this.chain = Promise.resolve()
   }
 
   async start() {
     if (!existsSync(this.file)) return
-    const parsed = JSON.parse(readFileSync(this.file, 'utf8'))
-    if (parsed?.version !== 1 || !parsed.tasks || !parsed.mentions || !Array.isArray(parsed.events)) {
-      throw new Error('主从回传任务板格式无效')
+    try {
+      const parsed = JSON.parse(readFileSync(this.file, 'utf8'))
+      if (parsed?.version !== 1 || !parsed.tasks || !parsed.mentions || !Array.isArray(parsed.events)) {
+        throw new Error('主从回传任务板格式无效')
+      }
+      this.data = parsed
+    } catch (error) {
+      const corrupt = `${this.file}.corrupt-${this.now()}`
+      try { renameSync(this.file, corrupt) } catch (renameError) { this.logger.warn?.(`主从回传任务板改名失败: ${renameError.message}`) }
+      this.logger.warn?.(`主从回传任务板损坏，已使用空任务板启动: ${error.message}`)
+      this.data = structuredClone(EMPTY)
     }
-    this.data = parsed
   }
 
   async stop() {
@@ -31,6 +42,7 @@ export class DelegationStore {
     const run = this.chain.then(async () => {
       const draft = structuredClone(this.data)
       const result = await mutator(draft)
+      this.#cleanupData(draft, { now: this.now(), retentionMs: this.retentionMs, maxTasks: this.maxTasks, maxMentions: this.maxMentions })
       draft.events.push({ id: `delegation_event_${this.now()}_${draft.events.length}`, at: this.now(), type: result?.type || 'updated', taskId: result?.taskId || null })
       if (draft.events.length > 1000) draft.events.splice(0, draft.events.length - 1000)
       mkdirSync(dirname(this.file), { recursive: true })
@@ -40,6 +52,48 @@ export class DelegationStore {
     })
     this.chain = run.catch(() => {})
     return run
+  }
+
+  async cleanup(options = {}) {
+    return this.mutate((draft) => {
+      this.#cleanupData(draft, {
+        now: options.now ?? this.now(),
+        retentionMs: options.retentionMs ?? this.retentionMs,
+        maxTasks: options.maxTasks ?? this.maxTasks,
+        maxMentions: options.maxMentions ?? this.maxMentions,
+      })
+      return { type: 'store.cleaned' }
+    })
+  }
+
+  #cleanupData(draft, { now, retentionMs, maxTasks, maxMentions }) {
+    const cutoff = now - retentionMs
+    const referenced = new Set()
+    for (const task of Object.values(draft.tasks)) {
+      for (const messageId of task.returnMessageIds || []) referenced.add(messageId)
+      if (task.groupMessageId) referenced.add(task.groupMessageId)
+    }
+    for (const [id, task] of Object.entries(draft.tasks)) {
+      if (['completed', 'failed', 'cancelled'].includes(task.executionState) && task.returnState === 'acknowledged' && (task.completedAt || task.updatedAt || 0) < cutoff) delete draft.tasks[id]
+    }
+    for (const [id, mention] of Object.entries(draft.mentions)) {
+      if (!referenced.has(id) && (mention.at || 0) < cutoff) delete draft.mentions[id]
+    }
+    const byAge = (a, b) => (a.updatedAt || a.createdAt || 0) - (b.updatedAt || b.createdAt || 0)
+    const tasks = Object.values(draft.tasks).sort(byAge)
+    for (const task of tasks) {
+      if (Object.keys(draft.tasks).length <= maxTasks) break
+      if (['completed', 'failed', 'cancelled'].includes(task.executionState) && task.returnState === 'acknowledged') delete draft.tasks[task.id]
+    }
+    const mentions = Object.entries(draft.mentions).sort(([, a], [, b]) => (a.at || 0) - (b.at || 0))
+    for (const [id] of mentions) {
+      if (Object.keys(draft.mentions).length <= maxMentions) break
+      if (!referenced.has(id)) delete draft.mentions[id]
+    }
+    for (const [id] of mentions) {
+      if (Object.keys(draft.mentions).length <= maxMentions) break
+      delete draft.mentions[id]
+    }
   }
 
   async getTask(id) {

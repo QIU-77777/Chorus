@@ -9,7 +9,7 @@ function statusLabel(status) {
 
 /** 单守护进程内的主从委托与可靠回传。 */
 export class DelegationManager {
-  constructor({ store, getLive, now = () => Date.now(), returnWindowMs = 1500, retryMs = 250, recoveryMs = 30000, maxDepth = 5, logger = console }) {
+  constructor({ store, getLive, now = () => Date.now(), returnWindowMs = 1500, retryMs = 250, recoveryMs = 30000, maxDepth = 5, maxDelegationsPerWindow = 10, delegationWindowMs = 600000, cleanupIntervalMs = 60000, logger = console }) {
     if (!store) throw new Error('DelegationManager 需要 store')
     this.store = store
     this.getLive = getLive || (() => null)
@@ -18,9 +18,13 @@ export class DelegationManager {
     this.retryMs = Math.max(10, Number(retryMs) || 250)
     this.recoveryMs = Math.max(1000, Number(recoveryMs) || 30000)
     this.maxDepth = Math.max(1, Number(maxDepth) || 5)
+    this.maxDelegationsPerWindow = Math.max(1, Number(maxDelegationsPerWindow) || 10)
+    this.delegationWindowMs = Math.max(1000, Number(delegationWindowMs) || 600000)
+    this.cleanupIntervalMs = Math.max(1000, Number(cleanupIntervalMs) || 60000)
     this.logger = logger
     this.timers = new Map()
     this.timer = null
+    this.lastCleanupAt = 0
   }
 
   async start() {
@@ -61,7 +65,10 @@ export class DelegationManager {
     const mapped = msg.messageId ? await this.store.findByReturnMessageId(msg.messageId) : null
     if (mapped && mapped.returnTo === memberId) {
       const current = await this.store.getTask(mapped.id)
-      if (current.returnState !== 'pending') return { kind: 'return_duplicate', task: current }
+      if (current.returnState !== 'pending') {
+        const claimed = current.groupMessageId === msg.messageId || (current.claimedReturnMessageIds || []).includes(msg.messageId)
+        return claimed ? { kind: 'return_duplicate', task: current } : { kind: 'none' }
+      }
       await this.#claimGroup(mapped.id, msg.messageId)
       return { kind: 'return', task: await this.store.getTask(mapped.id) }
     }
@@ -77,7 +84,10 @@ export class DelegationManager {
           const found = await this.store.findByReturnMessageId(msg.messageId)
           if (found) {
             const current = await this.store.getTask(found.id)
-            if (current.returnState !== 'pending') return { kind: 'return_duplicate', task: current }
+            if (current.returnState !== 'pending') {
+              const claimed = current.groupMessageId === msg.messageId || (current.claimedReturnMessageIds || []).includes(msg.messageId)
+              return claimed ? { kind: 'return_duplicate', task: current } : { kind: 'none' }
+            }
             await this.#claimGroup(found.id, msg.messageId)
             return { kind: 'return', task: await this.store.getTask(found.id) }
           }
@@ -91,6 +101,11 @@ export class DelegationManager {
     const businessKey = `${fromMemberId}|${msg.messageId}|${memberId}`
     const existing = await this.store.findByBusinessKey(businessKey)
     if (existing) return { kind: 'delegation', task: existing }
+
+    const threadId = msg.threadId || msg.rootId || ''
+    const since = this.now() - this.delegationWindowMs
+    const recent = (await this.store.listTasks()).filter((task) => task.source?.chatId === msg.chatId && (task.source?.threadId || '') === threadId && (task.createdAt || 0) >= since)
+    if (recent.length >= this.maxDelegationsPerWindow) return { kind: 'blocked', reason: 'delegation_budget' }
 
     const origin = msg.messageId ? await this.store.findByReturnMessageId(msg.messageId) : null
     const depth = origin ? origin.depth + 1 : 0
@@ -141,7 +156,7 @@ export class DelegationManager {
     if (task.dispatchedAt && this.now() - task.dispatchedAt < this.recoveryMs) return
     const msg = {
       ...task.source,
-      messageId: task.source.messageId,
+      messageId: null,
       text: this.#delegationPrompt(task),
       originalText: task.text,
       isGroup: true,
@@ -306,6 +321,7 @@ export class DelegationManager {
       const current = draft.tasks[task.id]
       if (!current || current.returnState !== 'pending' || !TERMINAL.has(current.executionState)) return { type: 'return.wake_ignored', taskId: task.id }
       current.returnState = 'internal_queued'
+      current.claimedReturnMessageIds = [...(current.returnMessageIds || [])]
       current.updatedAt = this.now()
       return { type: 'return.internal_claimed', taskId: task.id, value: structuredClone(current) }
     })
@@ -361,6 +377,10 @@ export class DelegationManager {
   }
 
   async tick() {
+    if (this.now() - this.lastCleanupAt >= this.cleanupIntervalMs) {
+      await this.store.cleanup?.()
+      this.lastCleanupAt = this.now()
+    }
     for (const task of await this.store.listTasks({ executionState: 'queued' })) await this.#dispatch(task)
     for (const task of await this.store.listTasks({ returnState: 'pending' })) {
       if (TERMINAL.has(task.executionState) && task.fallbackAt && task.fallbackAt <= this.now()) await this.#wakeParent(task)
