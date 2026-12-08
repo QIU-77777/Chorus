@@ -95,9 +95,11 @@ export function buildRedactor(env = {}, extra = []) {
  * @param {() => Record<string,string>} [o.baseEnv]  探测与登录用的环境（真实环境，用于读取用户已有的登录状态）
  * @param {() => object|null} [o.getProfile]  每回合现取当前档案（模型、思考强度、启动参数、MCP 列表）；null 表示没有档案
  * @param {string} [o.clientVersion]
+ * @param {number} [o.promptOnlyIdleMs] prompt_only 后等待会话闲置的时长
+ * @param {number} [o.emptyAnswerIdleMs] end_turn 没有文字时等待智能体自动续接的闲置时长
  * @returns {AgentDriver}
  */
-export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0' }) {
+export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 5_000 }) {
   const log = logger || console
   const events = new EventEmitter()
   events.setMaxListeners(50)
@@ -124,13 +126,40 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   const emit = (type, sessionId, data = {}, turn = turns.get(sessionId)) =>
     events.emit('event', { type, sessionId, data, ...(turn?.turnId ? { turnId: turn.turnId } : {}), ...(turn?.runId ? { runId: turn.runId } : {}) })
 
+  function clearPromptOnlyIdle(turn) {
+    if (!turn?.idleTimer) return
+    clearTimeout(turn.idleTimer)
+    turn.idleTimer = null
+  }
+
+  function schedulePromptOnlyIdle(turn) {
+    if (!turn?.promptOnly || turn.ended || turn.cancelled) return
+    clearPromptOnlyIdle(turn)
+    const remaining = Math.max(0, (turn.idleMs || promptOnlyIdleMs) - (Date.now() - turn.lastActivityAt))
+    turn.idleTimer = setTimeout(() => {
+      turn.idleTimer = null
+      if (turn.ended || turn.cancelled || turn.pendingTools.size || turn.pendingPermissions.size) return
+      turn.promptOnly = false
+      turn.finishPromptOnly('end_turn')
+    }, remaining)
+    turn.idleTimer.unref?.()
+  }
+
+  function noteTurnActivity(turn) {
+    if (!turn || turn.ended) return
+    turn.lastActivityAt = Date.now()
+    schedulePromptOnlyIdle(turn)
+  }
+
   // ---------- 来自智能体的通知与请求 ----------
 
   function onSessionUpdate(n) {
     const key = byAcp.get(n.sessionId)
     const s = key && live.get(key)
+    const turn = turns.get(key)
     // 恢复会话时智能体会重放历史：那不是新内容，丢弃
-    if (!s || s.loading || !turns.has(key) || turns.get(key).ended) return
+    if (!s || s.loading || !turn || turn.ended) return
+    noteTurnActivity(turn)
     const u = n.update || {}
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
@@ -141,6 +170,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           // 用整段相等而不是「第一块」「前缀」，因为这段推送是 setTimeout 排的，
           // 可能落在回合第一块之后，按位置判断会漏。
           if (s.startupText && u.content.text === s.startupText) break
+          turn.sawAgentText = true
           emit('text', key, { delta: u.content.text, messageId: u.messageId || null })
         }
         break
@@ -148,9 +178,11 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         if (u.content?.type === 'text' && u.content.text) emit('thought', key, { delta: u.content.text })
         break
       case 'tool_call':
+        if (u.status !== 'completed' && u.status !== 'failed') turn.pendingTools.add(u.toolCallId)
         emit('tool_call', key, toolData(u))
         break
       case 'tool_call_update':
+        if (u.status === 'completed' || u.status === 'failed') turn.pendingTools.delete(u.toolCallId)
         emit('tool_update', key, toolData(u))
         break
       case 'plan':
@@ -181,7 +213,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (!key) return Promise.resolve({ outcome: { outcome: 'cancelled' } })
     const id = `perm-${++permSeq}`
     return new Promise((resolve) => {
-      perms.set(id, { resolve, sessionKey: key })
+      const turn = turns.get(key)
+      perms.set(id, { resolve, sessionKey: key, turn })
+      if (turn && !turn.ended) turn.pendingPermissions.add(id)
       const tc = req.toolCall || {}
       emit('permission_request', key, {
         id,
@@ -198,6 +232,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     for (const [id, p] of [...perms]) {
       if (sessionKey && p.sessionKey !== sessionKey) continue
       perms.delete(id)
+      p.turn?.pendingPermissions.delete(id)
       p.resolve({ outcome: { outcome: 'cancelled' } })
     }
   }
@@ -365,7 +400,24 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       const { s, resumed } = await ensureSession(p, { ...req, cwd: req.cwd || member?.agent?.cwd })
       // 档案改了下一条消息生效：每回合都把模型与思考强度对齐到当前档案
       await syncConfig(p, s, sessionKey)
-      const res = await Promise.race([p.prompt({ sessionId: s.acpId, prompt: [{ type: 'text', text }] }), turn.aborted])
+      let res = await Promise.race([p.prompt({ sessionId: s.acpId, prompt: [{ type: 'text', text }] }), turn.aborted])
+      if (res.stopReason === 'prompt_only') {
+        turn.promptOnly = true
+        turn.idleMs = promptOnlyIdleMs
+        turn.lastActivityAt = Date.now()
+        schedulePromptOnlyIdle(turn)
+        const stopReason = await Promise.race([turn.promptOnlyDone, turn.aborted])
+        res = { ...res, stopReason }
+      } else if (res.stopReason === 'end_turn' && !turn.sawAgentText && emptyAnswerIdleMs > 0) {
+        // 某些 ACP 适配器会在 end_turn 后自动处理后台通知并续接输出；空回答时保留回合，避免后续文字被丢弃。
+        turn.promptOnly = true
+        turn.idleMs = emptyAnswerIdleMs
+        turn.lastActivityAt = Date.now()
+        schedulePromptOnlyIdle(turn)
+        const stopReason = await Promise.race([turn.promptOnlyDone, turn.aborted])
+        res = { ...res, stopReason }
+      }
+      clearPromptOnlyIdle(turn)
       cancelPermissions(sessionKey)
       const u = res.usage
       if (u) {
@@ -378,6 +430,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       emit('done', sessionKey, { stopReason }, turn)
       return { stopReason, acpSessionId: s.acpId, resumed }
     } catch (rawErr) {
+      clearPromptOnlyIdle(turn)
       cancelPermissions(sessionKey)
       // 进程退出时连接先于退出事件关闭，SDK 报的是「连接已关闭」；统一成进程退出的说明
       const closed = /connection closed/i.test(rawErr.message || '')
@@ -433,6 +486,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       stopping = true
       for (const [key, t] of turns) {
         t.cancelled = true
+        clearPromptOnlyIdle(t)
         t.abort(Object.assign(new Error('成员已停止'), { code: 'stopped' }))
         void key
       }
@@ -451,12 +505,23 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         await cur.done.catch(() => {})
       }
       let abort
+      let finishPromptOnly
+      const promptOnlyDone = new Promise((resolve) => { finishPromptOnly = resolve })
       const turn = {
         cancelled: false,
         turnId: req.turnId,
         runId: req.runId,
         ended: false,
         done: null,
+        promptOnly: false,
+        idleMs: promptOnlyIdleMs,
+        sawAgentText: false,
+        lastActivityAt: Date.now(),
+        pendingTools: new Set(),
+        pendingPermissions: new Set(),
+        idleTimer: null,
+        promptOnlyDone,
+        finishPromptOnly,
         aborted: new Promise((_, reject) => {
           abort = reject
         }),
@@ -499,6 +564,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       const p = perms.get(id)
       if (!p) return false
       perms.delete(id)
+      p.turn?.pendingPermissions.delete(id)
+      noteTurnActivity(p.turn)
       p.resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } })
       return true
     },

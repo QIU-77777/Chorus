@@ -836,6 +836,8 @@ CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnviron
 
 `chorus stop [--force]`：只有 `/healthz` 应答确认是本程序的守护进程才终止（pid 可能被无关进程复用）；开机之前写入的 `daemon.json` 一定过期，直接清理。进程存活但没有应答时默认不做任何事并退出码 1，用户确认后加 `--force` 强制结束。
 
+`chorus restart`：安全重启守护进程，不打开浏览器。CLI 先通过 Platform 启动独立重启助手，再停止旧守护进程；助手等待旧 PID 退出后执行 `chorus start --no-open --home <dir> --port <原端口>`。macOS 使用独立进程组，Windows 通过 WMI `Win32_Process.Create` 启动助手，避免被 `taskkill /T` 一起终止。Bot 当前任务可能中断，但桥接层会自动恢复。
+
 `chorus autostart enable|disable|status [--dry-run]`：开启、关闭、查看开机自启（`status` 未开启退出码 3）。守护进程在运行时经它的 `POST /api/system/autostart` 切换（`settings.json` 由守护进程内存副本整体写回，CLI 直接改文件会被覆盖）；未运行时直接调用 Platform 并写设置。`--dry-run` 只打印计划。
 
 `chorus daemon`：内部命令，前台运行守护进程。**单实例**：启动时已有健康的守护进程（pid 存活且 `/healthz` 应答，且不是自己）则打印提示并以退出码 0 退出——开机自启与手动 `start` 同时拉起时，不会出现两条飞书长连接，launchd 的 `KeepAlive` 只在异常退出时重启，也不会反复拉起。

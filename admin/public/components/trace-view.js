@@ -31,6 +31,7 @@ function eventTitle(event) {
 
 function eventMatches(event, query) {
   if (!query) return true
+  if (event.events?.length) return event.events.some((item) => eventMatches(item, query))
   const tool = event.tool || {}
   return [
     event.id, event.type, event.role, event.title, event.summary, event.content,
@@ -39,9 +40,43 @@ function eventMatches(event, query) {
   ].some((value) => textOf(value).toLocaleLowerCase().includes(query))
 }
 
+function groupAssistantEvents(events) {
+  const groups = []
+  for (const event of events) {
+    if (event.type === 'usage') continue
+    const assistant = event.type === 'thought' || event.type === 'message'
+    const last = groups.at(-1)
+    if (assistant && last?.type === 'assistant') {
+      last.events.push(event)
+      last.endAt = event.endAt || last.endAt
+    } else if (assistant) {
+      groups.push({ ...event, id: `assistant-${event.id || event.startAt || groups.length}`, type: 'assistant', events: [event] })
+    } else {
+      groups.push(event)
+    }
+  }
+  for (const group of groups) {
+    if (group.type !== 'assistant') continue
+    const text = (type) => group.events.filter((event) => event.type === type).map((event) => textOf(event.content || event.summary || '')).filter(Boolean).join('\n\n')
+    group.thoughtText = text('thought')
+    group.answerText = text('message')
+    group.content = group.answerText || group.thoughtText
+    group.summary = group.thoughtText
+    const titleEvent = group.events.find((event) => event.type === (group.answerText ? 'message' : 'thought'))
+    group.title = titleEvent?.title || (group.answerText ? t.trace.assistantText : t.trace.thought)
+  }
+  return groups
+}
+
 function formatDuration(ms) {
   if (!Number.isFinite(ms) || ms < 0) return '—'
   return ms > 0 && ms < 1000 ? `${Math.max(1, Math.round(ms))} ${t.trace.milliseconds}` : shortDuration(ms)
+}
+
+function formatTimestamp(value) {
+  const ms = timeOf(value)
+  if (ms == null) return '—'
+  return new Date(ms).toLocaleString('zh-CN', { hour12: false })
 }
 
 function tokensOf(value) {
@@ -114,6 +149,7 @@ function toolObject(tool) {
 
 function eventBody(event) {
   if (event.type === 'context') return t.trace.viewPrompt
+  if (event.type === 'assistant') return event.answerText || event.thoughtText || eventTitle(event)
   if (event.type === 'thought') return event.content || event.summary || eventTitle(event)
   if (event.type === 'tool_call') {
     const tool = event.tool || {}
@@ -142,28 +178,43 @@ export function TraceView({
   className = '',
 }) {
   const list = useMemo(() => (turns || (turn ? [turn] : [])).filter(Boolean), [turns, turn])
+  const grouped = useMemo(() => list.map((item) => ({ turn: item, events: groupAssistantEvents(item.events || []) })), [list])
   const [innerQuery, setInnerQuery] = useState('')
   const [selectionIds, setSelectionIds] = useState(null)
   const [narrow, setNarrow] = useState(false)
+  const [inspectorTop, setInspectorTop] = useState(0)
+  const [inspectorRight, setInspectorRight] = useState(0)
   const viewRef = useRef(null)
   const query = controlledQuery ?? innerQuery
   const normalizedQuery = query.trim().toLocaleLowerCase()
 
   const selection = useMemo(() => {
     if (!selectionIds) return null
-    const selectedTurn = list.find((item) => (item.runId ?? null) === (selectionIds.runId ?? null))
-    const selectedEvent = selectedTurn?.events?.find((event) => (event.id || 'event') === selectionIds.eventId)
-    return selectedEvent ? { turn: selectedTurn, event: selectedEvent } : null
-  }, [list, selectionIds])
+    const selected = grouped.find((item) => (item.turn.runId ?? null) === (selectionIds.runId ?? null))
+    const selectedEvent = selected?.events?.find((event) => (event.id || 'event') === selectionIds.eventId)
+    return selectedEvent ? { turn: selected.turn, event: selectedEvent } : null
+  }, [grouped, selectionIds])
 
   useLayoutEffect(() => {
     const element = viewRef.current
     if (!element) return
-    const update = () => setNarrow(element.getBoundingClientRect().width <= INSPECTOR_NARROW_WIDTH)
+    const update = () => {
+      const anchor = element.closest('.card') || element
+      const anchorRect = anchor.getBoundingClientRect()
+      setNarrow(element.getBoundingClientRect().width <= INSPECTOR_NARROW_WIDTH)
+      setInspectorTop(Math.max(0, anchorRect.top))
+      setInspectorRight(Math.max(0, window.innerWidth - anchorRect.right))
+    }
     update()
     const observer = new ResizeObserver(update)
     observer.observe(element)
-    return () => observer.disconnect()
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, { passive: true })
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update)
+    }
   }, [list.length])
 
   useEffect(() => {
@@ -175,19 +226,19 @@ export function TraceView({
     onQueryChange?.(value)
   }
 
-  const filtered = useMemo(() => list.map((item) => {
-    const events = (item.events || []).filter((event) => event.type !== 'usage' && eventMatches(event, normalizedQuery))
-    const userText = [item.userMessage?.text, item.userMessage?.senderName].map(textOf).join(' ').toLocaleLowerCase()
+  const filtered = useMemo(() => grouped.map((item) => {
+    const events = item.events.filter((event) => eventMatches(event, normalizedQuery))
+    const userText = [item.turn.userMessage?.text, item.turn.userMessage?.senderName].map(textOf).join(' ').toLocaleLowerCase()
     const userMatch = !!normalizedQuery && userText.includes(normalizedQuery)
     const match = !normalizedQuery || userMatch || events.length > 0
-    return { turn: item, events, match }
-  }).filter((item) => item.match), [list, normalizedQuery])
+    return { turn: item.turn, events, match }
+  }).filter((item) => item.match), [grouped, normalizedQuery])
 
   const selectEvent = (id) => {
     let found = null
-    for (const item of list) {
-      const event = (item.events || []).find((candidate) => eventDomId(item, candidate) === id)
-      if (event) { found = { runId: item.runId ?? null, eventId: event.id || 'event' }; break }
+    for (const item of grouped) {
+      const event = item.events.find((candidate) => eventDomId(item.turn, candidate) === id)
+      if (event) { found = { runId: item.turn.runId ?? null, eventId: event.id || 'event' }; break }
     }
     if (!found) return
     setSelectionIds(found)
@@ -197,10 +248,10 @@ export function TraceView({
   if (error && !list.length) return html`<${ErrorBlock} error=${error} />`
   if (!list.length) return emptyFallback || html`<${StateBlock} kind="empty" title=${t.trace.empty} />`
 
-  const eventCount = list.reduce((count, item) => count + (item.events || []).filter((event) => event.type !== 'usage').length, 0)
+  const eventCount = grouped.reduce((count, item) => count + item.events.filter((event) => event.type !== 'user').length, 0)
   const matchingEvents = filtered.reduce((count, item) => count + item.events.length, 0)
 
-  return html`<section ref=${viewRef} class=${`trace-view ${selection ? 'has-inspector' : ''} ${narrow ? 'is-narrow' : ''} ${className}`.trim()} data-testid="trace-view">
+  return html`<section ref=${viewRef} style=${{ '--trace-inspector-top': `${inspectorTop}px`, '--trace-inspector-right': `${inspectorRight}px` }} class=${`trace-view ${selection ? 'has-inspector' : ''} ${narrow ? 'is-narrow' : ''} ${className}`.trim()} data-testid="trace-view">
     ${truncated ? html`<div class="trace-notice" role="status">${t.trace.truncated}</div>` : null}
     <div class="trace-details-head">
       <div class="trace-details-title">
@@ -317,6 +368,15 @@ function TraceInspector({ selection, narrow, onClose }) {
 
   const selectedEvent = selection?.event
   const selectedTurn = selection?.turn
+  const turnStart = timeOf(selectedTurn?.startedAt)
+  const turnEnd = timeOf(selectedTurn?.endedAt)
+  const turnDuration = turnStart != null && turnEnd != null ? turnEnd - turnStart : null
+  const facts = html`<dl class="trace-inspector-facts">
+    <div><dt>${t.trace.startedAt}</dt><dd class="mono">${formatTimestamp(selectedTurn?.startedAt)}</dd></div>
+    <div><dt>${t.trace.endedAt}</dt><dd class="mono">${formatTimestamp(selectedTurn?.endedAt)}</dd></div>
+    <div><dt>${t.trace.duration}</dt><dd>${formatDuration(turnDuration)}</dd></div>
+    <div><dt>${t.trace.totalTokens}</dt><dd>${kTokens(turnTokens(selectedTurn))} token</dd></div>
+  </dl>`
   return html`<dialog
     ref=${dialogRef}
     class="trace-inspector"
@@ -341,12 +401,11 @@ function TraceInspector({ selection, narrow, onClose }) {
       <button type="button" class="icon-btn" aria-label=${t.trace.closeDetail} onClick=${close}>×</button>
     </header>
     <div class="trace-inspector-body">
-      <dl class="trace-inspector-facts">
-        <div><dt>${t.trace.startedAt}</dt><dd class="mono">${selectedEvent.startAt || '—'}</dd></div>
-        <div><dt>${t.trace.endedAt}</dt><dd class="mono">${selectedEvent.endAt || '—'}</dd></div>
-        <div><dt>${t.trace.duration}</dt><dd>${formatDuration(timeOf(selectedEvent.endAt) - timeOf(selectedEvent.startAt))}</dd></div>
-        <div><dt>${t.trace.totalTokens}</dt><dd>${kTokens(turnTokens(selectedTurn))} token</dd></div>
-      </dl>
+      ${facts}
+      ${selectedEvent.type === 'assistant' ? html`
+        ${selectedEvent.thoughtText ? html`<${InspectorSection} title=${t.trace.thought}><div class="trace-reasoning">${selectedEvent.thoughtText}</div><//>` : null}
+        ${selectedEvent.answerText ? html`<${InspectorSection} title=${t.trace.assistantText}><div class="trace-prose">${selectedEvent.answerText}</div><//>` : null}
+      ` : null}
       ${selectedEvent.type === 'context' ? html`<${InspectorSection} title=${t.trace.fullPrompt}><pre class="trace-pre">${textOf(selectedEvent.metadata?.prompt ?? selectedEvent.content)}</pre><//>` : null}
       ${selectedEvent.type === 'thought' ? html`<${InspectorSection} title=${t.trace.thought}><pre class="trace-pre">${textOf(selectedEvent.content || selectedEvent.summary)}</pre><//>` : null}
       ${selectedEvent.type === 'tool_call' ? html`
@@ -361,7 +420,7 @@ function TraceInspector({ selection, narrow, onClose }) {
       ` : null}
       ${selectedEvent.type === 'error' ? html`<div class="trace-error" role="alert">${textOf(selectedEvent.content || selectedEvent.summary || t.trace.errorFallback)}</div>` : null}
       ${selectedEvent.type === 'usage' ? html`<${InspectorSection} title=${t.trace.totalTokens}><p>${kTokens(turnTokens(selectedTurn))} token</p><//>` : null}
-      ${!['context', 'thought', 'tool_call', 'message', 'permission', 'error', 'usage'].includes(selectedEvent.type) && selectedEvent.content ? html`<${InspectorSection} title=${eventTitle(selectedEvent)}><pre class="trace-pre">${textOf(selectedEvent.content)}</pre><//>` : null}
+      ${!['assistant', 'context', 'thought', 'tool_call', 'message', 'permission', 'error', 'usage'].includes(selectedEvent.type) && selectedEvent.content ? html`<${InspectorSection} title=${eventTitle(selectedEvent)}><pre class="trace-pre">${textOf(selectedEvent.content)}</pre><//>` : null}
       ${selectedEvent.metadata && typeof selectedEvent.metadata === 'object' && Object.keys(selectedEvent.metadata).length > 0 ? html`<${InspectorSection} title=${t.trace.metadata}><pre class="trace-pre">${textOf(selectedEvent.metadata)}</pre><//>` : null}
       ${selectedEvent.tokens ? html`<${InspectorSection} title=${t.trace.eventTokens}><${TokenFacts} tokens=${selectedEvent.tokens} /><//>` : null}
     </div>` : null}

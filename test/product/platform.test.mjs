@@ -91,9 +91,31 @@ test('进程：spawnDetached 写日志、isAlive、terminate 终止整个进程�
   } finally { t.cleanup() }
 })
 
-test('macOS Keychain：真实往返（临时 service 名，结束后清理）', { skip: !isDarwin }, async () => {
+test('macOS Keychain：真实往返（隔离的临时钥匙串，结束后清理）', { skip: !isDarwin }, async () => {
+  const t = tempHome()
   const service = `chorus-test-${randomBytes(6).toString('hex')}`
-  const p = createPlatform({ platform: 'darwin', keychainService: service })
+  const keychain = join(t.dir, 'test.keychain-db')
+  const password = 'chorus-test'
+  // 不碰登录钥匙串：无 GUI 的会话里写登录钥匙串会弹出授权框，等不到人就一直挂着
+  await defaultExec('/usr/bin/security', ['create-keychain', '-p', password, keychain])
+  await defaultExec('/usr/bin/security', ['unlock-keychain', '-p', password, keychain])
+  /**
+   * 生产代码不认钥匙串路径（一直用默认钥匙串），这里只把路径补成 security 的
+   * 位置参数：`-i` 批处理行补在行尾，其余命令补在参数末尾。真实二进制、真实往返，
+   * 只是落在一个临时钥匙串里。
+   */
+  const exec = (file, args, o = {}) => {
+    if (file !== '/usr/bin/security') return defaultExec(file, args, o)
+    if (args[0] === '-i') {
+      const input = String(o.input || '')
+      const withPath = input.endsWith('\n')
+        ? `${input.slice(0, -1)} "${keychain}"\n`
+        : `${input} "${keychain}"`
+      return defaultExec(file, args, { ...o, input: withPath })
+    }
+    return defaultExec(file, [...args, keychain], o)
+  }
+  const p = createPlatform({ platform: 'darwin', keychainService: service, exec })
   const ref = makeSecretRef('alice', 'feishu.appSecret')
   const multi = '-----BEGIN KEY-----\nline "2" \\ \'q\' 中文 $HOME `x`\n-----END KEY-----\n'
   try {
@@ -113,6 +135,8 @@ test('macOS Keychain：真实往返（临时 service 名，结束后清理）', 
     await p.secrets.delete(ref2)
   } finally {
     for (const k of ['feishu.appSecret', 'github.privateKey']) await p.secrets.delete(makeSecretRef('alice', k)).catch(() => {})
+    await defaultExec('/usr/bin/security', ['delete-keychain', keychain]).catch(() => {})
+    t.cleanup()
   }
 })
 
@@ -254,6 +278,24 @@ test('Windows 自启：Register-ScheduledTask 命令构造（dry-run）', async 
     assert.equal(calls.length, 0)
     const un = await p.autostart.uninstall({ dryRun: true })
     assert.deepEqual(un.commands[0].args, ['/Delete', '/TN', BRAND.windowsTaskName, '/F'])
+  } finally { t.cleanup() }
+})
+
+test('Windows 重启助手：通过 WMI 启动独立进程并转义路径', async () => {
+  const t = tempHome()
+  try {
+    const { p, calls } = winPlatform(t, () => ({ code: 0, stdout: '4321', stderr: '' }))
+    const result = await p.process.spawnRestartHelper('C:\\Program Files\\nodejs\\node.exe', [
+      "C:\\Users\\o'brien\\chorus.js",
+      '__restart-helper',
+      '--home',
+      'C:\\Users\\u\\AppData\\Roaming\\chorus',
+    ])
+    assert.deepEqual(result, { pid: 4321 })
+    const script = calls[0].args.at(-1)
+    assert.match(script, /Invoke-CimMethod -ClassName Win32_Process -MethodName Create/)
+    assert.ok(script.includes('__restart-helper'))
+    assert.ok(script.includes("o''brien"), 'PowerShell 字符串中的单引号被转义')
   } finally { t.cleanup() }
 })
 

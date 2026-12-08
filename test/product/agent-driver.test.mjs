@@ -84,6 +84,86 @@ test('prompt：新会话、流式文本、用量与终态；协议外的横幅�
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
+test('prompt：end_turn 无文字后接住智能体自动续接的工具更新与最终文字', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { emptyAnswerIdleMs: 50 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'empty-followup', text: 'empty-followup', cwd: t.dir }).then((r) => {
+      settled = true
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 15))
+    assert.equal(settled, false, '空回答后必须等待智能体自动续接，不能立即结束')
+    const r = await pending
+    assert.equal(r.stopReason, 'end_turn')
+    const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, 'empty-followup final')
+    assert.deepEqual(s.types('empty-followup').filter((x) => x !== 'model'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('prompt_only：消息并入当前回合，等待工具与最终文字后再结束', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { promptOnlyIdleMs: 30 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'po', text: 'prompt-only', cwd: t.dir }).then((r) => {
+      settled = true
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    assert.equal(settled, false, 'prompt_only 不能立即结束回合')
+    const r = await pending
+    assert.equal(r.stopReason, 'end_turn')
+    const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, 'prompt-only final')
+    assert.deepEqual(s.types('po').filter((x) => x !== 'model'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('prompt_only：等待权限期间不结束，授权后继续接收最终文字', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { promptOnlyIdleMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    s.driver.events.on('event', (e) => {
+      if (e.type === 'permission_request') setTimeout(() => s.driver.answerPermission(e.data.id, 'allow-once'), 60)
+    })
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'po-p', text: 'prompt-only-perm', cwd: t.dir }).then((r) => {
+      settled = true
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 35))
+    assert.equal(settled, false, '权限未决定前不能结束回合')
+    const r = await pending
+    assert.equal(r.stopReason, 'end_turn')
+    const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
+    assert.equal(text, '已授权:allow-once')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('prompt_only：等待期间的新消息排队，不提前开始下一回合', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { promptOnlyIdleMs: 30 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const first = s.driver.prompt({ sessionKey: 'po-q', text: 'prompt-only', cwd: t.dir })
+    await new Promise((r) => setTimeout(r, 10))
+    const second = s.driver.prompt({ sessionKey: 'po-q', text: '第二条', cwd: t.dir })
+    await Promise.all([first, second])
+    const finalIndex = s.events.findIndex((e) => e.type === 'text' && e.data.delta === 'prompt-only final')
+    const starts = s.events.map((e, i) => ({ e, i })).filter(({ e }) => e.type === 'turn_started' && e.sessionId === 'po-q')
+    assert.equal(starts.length, 2)
+    assert.ok(finalIndex >= 0, '第一次最终文字必须被桥接接收')
+    assert.ok(finalIndex < starts[1].i, '第二条消息必须等第一次最终文字出现后再开始')
+    assert.deepEqual(s.calls().filter((c) => c.m === 'prompt').map((c) => c.text), ['prompt-only', '第二条'])
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
 test('prompt：会话启动信息不进入答复（pi-acp 的环境清单）', async () => {
   const t = tempHome()
   const s = setup(t, { FAKE_STARTUP_INFO: '1' })

@@ -444,6 +444,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 | `chorus open [--no-open]` | 打开管理页面。`--no-open` 只打印一次性登录链接（10 分钟内有效） |
 | `chorus status` | 查看运行状态；未运行时退出码为 3 |
 | `chorus stop [--force]` | 停止守护进程。记录里的进程没有应答时需要 `--force` 才会强制结束 |
+| `chorus restart` | 安全重启守护进程，不打开浏览器。先启动独立重启助手，再停止旧进程；助手等待旧进程退出后自动启动新进程，适合 Bot 在任务中调用 |
 | `chorus autostart enable\|disable\|status [--dry-run]` | 开启、关闭或查看开机自启；`--dry-run` 只打印将要执行的命令与文件 |
 | `chorus --version` | 显示版本 |
 

@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, statSync, realpathSync } from 'node:fs'
+import { mkdirSync, writeFileSync, readFileSync, existsSync, lstatSync, readlinkSync, statSync, realpathSync, rmSync } from 'node:fs'
 import * as realFs from 'node:fs'
 import { join, win32 } from 'node:path'
-import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createLayout } from '../../src/layout.js'
 import { createPlatform } from '../../src/platform/index.js'
@@ -375,19 +375,23 @@ test('win32：describe 生成 HOMEDRIVE/HOMEPATH', async () => {
   } finally { t.cleanup() }
 })
 
-test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keychain 取得成员令牌（macOS）', { skip: process.platform !== 'darwin' }, async () => {
+test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过隔离 Keychain 取得成员令牌（macOS）', { skip: process.platform !== 'darwin' }, async () => {
   const t = tempHome()
   const service = `chorus-identity-test-${process.pid}-${Date.now()}`
   const gh = await startMockGithub({ repos: ['acme/app'] })
   gh.addInstallation(555)
-  const realPlatform = createPlatform({ keychainService: service, chorusHome: join(t.dir, 'chorus') })
   const refs = ['secret://alice/feishu.appSecret', 'secret://alice/github.privateKey']
+  const keychainPath = join(t.dir, 'fake-keychain.json')
+  const securityPreload = fileURLToPath(new URL('./fixtures/fake-security.cjs', import.meta.url))
+  const keychain = { version: 1, items: {} }
+  const put = (ref, value) => {
+    keychain.items[`${service}\n${ref.slice('secret://'.length)}`] = Buffer.from(value, 'utf8').toString('base64')
+  }
+  put(refs[0], 'feishu-secret')
+  put(refs[1], gh.state.pem)
+  writeFileSync(keychainPath, JSON.stringify(keychain))
   try {
-    // 需要真实的 HOME：security 命令靠它找到登录钥匙串。用白名单之外的智能体 id，不链接任何真实目录
-    const s = setup(t, { github: { apiBase: gh.base }, realHomeDir: homedir() })
-    // 真实 Keychain（临时 service 名）：证明沙盒 HOME 下仍能经 --real-home 读到密钥
-    await realPlatform.secrets.set(refs[0], 'feishu-secret')
-    await realPlatform.secrets.set(refs[1], gh.state.pem)
+    const s = setup(t, { github: { apiBase: gh.base } })
     await s.store.set(refs[0], 'feishu-secret'); await s.store.set(refs[1], gh.state.pem)
     const m = member('alice', { agent: { registryId: 'no-such-agent', model: null, cwd: '/tmp', extraArgs: [] }, github: { mode: 'app', gitName: 'chorus-test-app[bot]', gitEmail: 'e@x', pat: null, app: { appId: '4242', slug: 'chorus-test-app', botLogin: 'chorus-test-app[bot]', installationId: '555', privateKeyRef: refs[1], clientSecretRef: null, webhookSecretRef: null } } })
     // gh 包装与凭证助手作为独立进程读取 member.json
@@ -397,7 +401,12 @@ test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keych
     writeFileSync(join(t.dir, 'fakebin', 'gh'), '#!/bin/sh\necho "TOKEN=$GH_TOKEN CONFIG=$GH_CONFIG_DIR ARGS=$*"\n', { mode: 0o755 })
     const { env } = await s.identity.buildEnv(m)
     assert.match(env.GH_TOKEN, /^ghs_token_/)
-    const childEnv = { ...env, CHORUS_KEYCHAIN_SERVICE: service }
+    const childEnv = {
+      ...env,
+      CHORUS_KEYCHAIN_SERVICE: service,
+      CHORUS_TEST_KEYCHAIN_FILE: keychainPath,
+      NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require=${securityPreload}`].filter(Boolean).join(' '),
+    }
     // gh 包装：现取令牌后转交真实 gh，并带上成员的 GH_CONFIG_DIR
     delete childEnv.GH_TOKEN
     const out = execFileSync(join(s.layout.memberBinDir('alice'), 'gh'), ['pr', 'list'], { env: childEnv, encoding: 'utf8' })
@@ -412,8 +421,10 @@ test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过 Keych
     // 另一个主机不走我们的助手
     const other = spawnSync('git', ['credential', 'fill'], { env: { ...childEnv, GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }, input: 'protocol=https\nhost=gitlab.example.com\n\n', encoding: 'utf8' })
     assert.ok(!/x-access-token/.test(other.stdout))
+    rmSync(keychainPath, { force: true })
+    assert.equal(existsSync(keychainPath), false)
   } finally {
-    for (const r of refs) await realPlatform.secrets.delete(r).catch(() => {})
+    rmSync(keychainPath, { force: true })
     await gh.close(); t.cleanup()
   }
 })

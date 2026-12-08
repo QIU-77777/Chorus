@@ -110,7 +110,7 @@ export function createFeishuHub(ctx, deps = {}) {
     return out
   }
 
-  function mentionTargets(entry, chatId, bots) {
+  function mentionTargets(entry, chatId, bots, members) {
     const targets = []
     if (bots) {
       // 群机器人名单直接提供当前应用视角下的 name/open_id，本机与外部 Bot 同规则。
@@ -119,12 +119,15 @@ export function createFeishuHub(ctx, deps = {}) {
         entry.botIds.rememberName(bot.openId, bot.name)
         targets.push({ name: bot.name, openId: bot.openId })
       }
-      return targets
+    } else {
+      // 接口不可用时只使用已经在当前群确认过的映射；旧数据没有 chatId 时不猜群范围。
+      for (const openId of entry.peers.idsInChat(chatId)) {
+        const peer = entry.peers.get(openId)
+        if (peer?.name) targets.push({ name: peer.name, openId })
+      }
     }
-    // 接口不可用时只使用已经在当前群确认过的映射；旧数据没有 chatId 时不猜群范围。
-    for (const openId of entry.peers.idsInChat(chatId)) {
-      const peer = entry.peers.get(openId)
-      if (peer?.name) targets.push({ name: peer.name, openId })
+    for (const member of members || []) {
+      if (member.openId && member.name) targets.push({ name: member.name, openId: member.openId })
     }
     return targets
   }
@@ -140,17 +143,22 @@ export function createFeishuHub(ctx, deps = {}) {
     const now = Date.now()
     let cached = mentionChats.get(key)
     if (!cached || now - cached.at >= MENTION_CHAT_CACHE_MS) {
-      cached = { at: now, promise: entry.conn.listChatBots(chatId).catch((err) => {
+      const bots = entry.conn.listChatBots(chatId).catch((err) => {
         log(id).warn(`[warn] mention_bot_list_failed chat=${chatId}: ${err.message}`)
         return null
-      }) }
+      })
+      const members = entry.conn.listChatMembers(chatId).catch((err) => {
+        log(id).warn(`[warn] mention_member_list_failed chat=${chatId}: ${err.message}`)
+        return null
+      })
+      cached = { at: now, promise: Promise.all([bots, members]).then(([botList, memberList]) => ({ bots: botList, members: memberList })) }
       mentionChats.set(key, cached)
       if (mentionChats.size > 500) mentionChats.delete(mentionChats.keys().next().value)
     }
-    const bots = await cached.promise
+    const { bots, members } = await cached.promise
     if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return text
     const me = ctx.members.get(id)
-    return resolveMentionText(text, mentionTargets(entry, chatId, bots), (warning) => {
+    return resolveMentionText(text, mentionTargets(entry, chatId, bots, members), (warning) => {
       log(id).warn(`[warn] ${warning.reason} bot=${me?.feishu?.botName || me?.name || id} member=${id} chat=${chatId} name=${warning.name}`)
     })
   }

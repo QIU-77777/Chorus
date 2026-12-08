@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 命令行入口。命令名取自 src/brand.js；这里只处理 start|stop|status|open|--version 与内部的 daemon 子命令。
+ * 命令行入口。命令名取自 src/brand.js；这里处理 start|stop|restart|status|open|--version 与内部 daemon 子命令。
  * 不引用旧桥接的启动路径（src/index.js、admin/server.js）。
  */
 import { readFileSync, realpathSync, unlinkSync } from 'node:fs'
@@ -20,6 +20,7 @@ const HELP = `用法：${BRAND.command} <命令>
 
   start [--no-open] [--port N]   启动守护进程并打开浏览器（已运行则只打开浏览器）
   stop [--force]                 停止守护进程（--force：进程无应答时也强制结束）
+  restart                        安全重启守护进程（不打开浏览器）
   status                         查看运行状态
   open [--no-open]               在浏览器中打开管理页面（--no-open 只打印链接）
   autostart enable|disable|status [--dry-run]
@@ -32,13 +33,14 @@ const HELP = `用法：${BRAND.command} <命令>
 `
 
 function parseArgs(argv) {
-  const o = { cmd: argv[0], sub: undefined, rest: [], noOpen: false, port: undefined, home: undefined, force: false, dryRun: false }
+  const o = { cmd: argv[0], sub: undefined, rest: [], noOpen: false, port: undefined, home: undefined, force: false, dryRun: false, waitPid: undefined }
   for (let i = 1; i < argv.length; i++) {
     if (argv[i] === '--no-open') o.noOpen = true
     else if (argv[i] === '--port') o.port = Number(argv[++i])
     else if (argv[i] === '--home') o.home = argv[++i]
     else if (argv[i] === '--force') o.force = true
     else if (argv[i] === '--dry-run') o.dryRun = true
+    else if (argv[i] === '--wait-pid') o.waitPid = Number(argv[++i])
     else if (!argv[i].startsWith('-')) {
       if (o.sub === undefined) o.sub = argv[i]
       else o.rest.push(argv[i])
@@ -333,6 +335,28 @@ export async function main(argv = process.argv.slice(2), { platform: injected, o
       }
       out(`运行中  pid=${dj.pid}  端口=${dj.port}  版本=${dj.version}`)
       return 0
+    }
+    case 'restart': {
+      const dj = await runningDaemon(layout, platform)
+      if (!dj) {
+        out(`${BRAND.displayName} 未运行，正在启动`)
+        const startArgs = ['start', '--no-open', '--home', home]
+        if (args.port !== undefined) startArgs.push('--port', String(args.port))
+        return main(startArgs, { platform, out })
+      }
+      const helperArgs = [SELF, '__restart-helper', '--home', home, '--port', String(dj.port), '--wait-pid', String(dj.pid)]
+      await platform.process.spawnRestartHelper(process.execPath, helperArgs, {
+        logFile: layout.daemonLog,
+        env: { ...process.env, [envName('HOME')]: home },
+      })
+      out('已安排安全重启，正在停止旧守护进程')
+      const ok = await platform.process.terminate(dj.pid, { graceMs: 8000 })
+      if (!ok) out('停止失败：旧守护进程仍在运行，重启助手会在它退出后继续尝试启动')
+      return ok ? 0 : 1
+    }
+    case '__restart-helper': {
+      const { runRestartHelper } = await import('../src/daemon/restart.js')
+      return runRestartHelper({ waitPid: args.waitPid, home, port: args.port ?? BRAND.defaultPort, scriptPath: SELF, out })
     }
     case 'stop': {
       const dj = readDaemonJson(layout)
