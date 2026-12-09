@@ -352,3 +352,67 @@ test('主代理停止时保留回传，成员启动后可以补送', async (t) =
   assert.equal(parentCalls.length, 1)
   assert.match(parentCalls[0].msg.text, /执行失败/)
 })
+
+function fakeReactionTransport() {
+  const reactions = []
+  const cleared = []
+  return {
+    reactions,
+    cleared,
+    async setTaskStatus(messageId, status) {
+      reactions.push([messageId, status])
+      return `rx_${status}`
+    },
+    async clearTaskStatus(messageId, reactionId) {
+      cleared.push([messageId, reactionId])
+    },
+  }
+}
+
+test('委托开始加 Get、完成换成 DONE，都落在源消息上', async (t) => {
+  const { manager, lives, store } = await fixture(t)
+  const transport = fakeReactionTransport()
+  const calls = []
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', calls), transport })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted']])
+  // 重复的 started 事件不应重复加表情
+  await manager.onTaskStarted({ taskId: task.id, memberId: 'lil-o' })
+  assert.equal(transport.reactions.length, 1)
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
+  assert.deepEqual(transport.cleared, [['om_delegate_1', 'rx_accepted']])
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted'], ['om_delegate_1', 'done']])
+  assert.equal((await store.getTask(task.id)).reactionState, 'done')
+})
+
+test('委托失败时源消息打 CrossMark', async (t) => {
+  const { manager, lives } = await fixture(t)
+  const transport = fakeReactionTransport()
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onTaskRejected({ taskId: task.id, memberId: 'lil-o', error: '执行进程中断' })
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted'], ['om_delegate_1', 'failed']])
+})
+
+test('委托中止时只清 Get，不追加 CrossMark', async (t) => {
+  const { manager, lives } = await fixture(t)
+  const transport = fakeReactionTransport()
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'aborted', finalText: '' })
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted']])
+  assert.deepEqual(transport.cleared, [['om_delegate_1', 'rx_accepted']])
+  assert.equal((await manager.getTask(task.id)).reactionState, 'aborted')
+})
+
+test('没有 transport 或没有源消息时不因表情报错', async (t) => {
+  const { manager, lives } = await fixture(t)
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []) })
+  const msg = sourceMsg({ messageId: null })
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
+  assert.equal((await manager.getTask(task.id)).executionState, 'completed')
+})

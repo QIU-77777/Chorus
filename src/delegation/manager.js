@@ -196,6 +196,9 @@ export class DelegationManager {
   }
 
   async onTaskStarted({ taskId, memberId }) {
+    const before = await this.store.getTask(taskId)
+    if (!before || before.toMemberId !== memberId || TERMINAL.has(before.executionState)) return
+    if (before.executionState === 'running') return
     await this.store.mutate((draft) => {
       const task = draft.tasks[taskId]
       if (!task || task.toMemberId !== memberId || TERMINAL.has(task.executionState)) return { type: 'task.start_ignored', taskId }
@@ -203,6 +206,7 @@ export class DelegationManager {
       task.updatedAt = this.now()
       return { type: 'task.started', taskId }
     })
+    await this.#react(before, 'accepted')
   }
 
   async onTaskRejected({ taskId, memberId, error }) {
@@ -235,8 +239,49 @@ export class DelegationManager {
     })
     const finished = await this.store.getTask(taskId)
     if (!finished) return
+    await this.#react(finished, result.status)
     await this.#matchMentions(finished)
     this.#schedule(taskId)
+  }
+
+  /**
+   * 把委托的进行状态同步到源消息的表情上：开始 Get，完成 DONE，失败 CrossMark，中止只清 Get。
+   * 用执行方（被 @ 的 bot）自己的身份操作；表情失败只记日志，不影响委托本身。
+   */
+  async #react(task, status) {
+    const messageId = task?.source?.messageId
+    const transport = this.getLive(task?.toMemberId)?.transport
+    if (!messageId || !transport?.setTaskStatus) return
+    const emoji = { accepted: 'accepted', done: 'done', failed: 'failed' }[status] || null
+    if (task.reactionId && transport.clearTaskStatus) {
+      try { await transport.clearTaskStatus(messageId, task.reactionId) }
+      catch (error) { this.logger.warn?.(`清除委托表情失败 ${task.id}: ${error.message}`) }
+    }
+    if (!emoji) {
+      await this.store.mutate((draft) => {
+        const current = draft.tasks[task.id]
+        if (current) {
+          current.reactionId = null
+          current.reactionState = status
+          current.updatedAt = this.now()
+        }
+        return { type: 'task.reaction_cleared', taskId: task.id, value: status }
+      })
+      return
+    }
+    try {
+      const reactionId = await transport.setTaskStatus(messageId, emoji)
+      await this.store.mutate((draft) => {
+        const current = draft.tasks[task.id]
+        if (!current) return { type: 'task.reaction_ignored', taskId: task.id }
+        current.reactionId = reactionId || null
+        current.reactionState = emoji
+        current.updatedAt = this.now()
+        return { type: 'task.reaction', taskId: task.id, value: emoji }
+      })
+    } catch (error) {
+      this.logger.warn?.(`更新委托表情失败 ${task.id}: ${error.message}`)
+    }
   }
 
   async #matchMentions(task) {
