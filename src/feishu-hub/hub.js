@@ -90,9 +90,11 @@ export function createFeishuHub(ctx, deps = {}) {
   const pending = new Map()
   /** 最近一次连接失败的原因：条目已回收，页面仍要能看到错误 */
   const lastErrors = new Map()
-  /** 当前群的机器人名单短期缓存；失败也缓存，避免每条答复都撞接口 */
+  /** 名单注入与 mention 解析共用缓存；应用换绑后不复用旧连接的数据。 */
   const mentionChats = new Map()
   const MENTION_CHAT_CACHE_MS = deps.mentionChatCacheMs ?? 60_000
+  const MENTION_CHAT_STALE_MS = 5 * 60_000
+  const MENTION_REFRESH_INTERVAL_MS = 5000
 
   const log = (id) => ({
     info: (m) => ctx.logger.info(`[飞书 ${id}] ${m}`),
@@ -148,31 +150,94 @@ export function createFeishuHub(ctx, deps = {}) {
     for (const key of mentionChats.keys()) if (key.startsWith(`${id}:`)) mentionChats.delete(key)
   }
 
-  async function resolveMentions(id, chatId, text) {
-    if (!String(text || '').includes('@')) return text
-    const entry = await ensure(id)
+  async function readChatNames(id, entry, chatId, refresh = false) {
     const key = `${id}:${chatId}`
     const now = Date.now()
     let cached = mentionChats.get(key)
-    if (!cached || now - cached.at >= MENTION_CHAT_CACHE_MS) {
-      const bots = entry.conn.listChatBots(chatId).catch((err) => {
-        log(id).warn(`[warn] mention_bot_list_failed chat=${chatId}: ${err.message}`)
-        return null
-      })
-      const members = entry.conn.listChatMembers(chatId).catch((err) => {
-        log(id).warn(`[warn] mention_member_list_failed chat=${chatId}: ${err.message}`)
-        return null
-      })
-      cached = { at: now, promise: Promise.all([bots, members]).then(([botList, memberList]) => ({ bots: botList, members: memberList })) }
+    if (!cached || cached.entry !== entry) {
+      cached = { entry, at: null, refreshAt: null, botsAt: null, membersAt: null, value: { bots: null, members: null }, pending: null }
       mentionChats.set(key, cached)
       if (mentionChats.size > 500) mentionChats.delete(mentionChats.keys().next().value)
     }
-    const { bots, members } = await cached.promise
-    if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return text
-    const me = ctx.members.get(id)
-    return resolveMentionText(text, mentionTargets(entry, chatId, bots, members), (warning) => {
-      log(id).warn(`[warn] ${warning.reason} bot=${me?.feishu?.botName || me?.name || id} member=${id} chat=${chatId} name=${warning.name}`)
+    if (cached.pending) return { value: await cached.pending, refreshed: true }
+    cached.value = {
+      bots: cached.botsAt !== null && now - cached.botsAt > MENTION_CHAT_STALE_MS ? null : cached.value.bots,
+      members: cached.membersAt !== null && now - cached.membersAt > MENTION_CHAT_STALE_MS ? null : cached.value.members,
+    }
+    const fresh = cached.at !== null && now - cached.at < MENTION_CHAT_CACHE_MS
+    const limited = refresh && cached.refreshAt !== null && now - cached.refreshAt < MENTION_REFRESH_INTERVAL_MS
+    if ((fresh && !refresh) || limited) return { value: cached.value, refreshed: false }
+    if (refresh) cached.refreshAt = now
+    cached.at = now
+    const bots = entry.conn.listChatBots(chatId).catch((err) => {
+      log(id).warn(`[warn] mention_bot_list_failed chat=${chatId}: ${err.message}`)
+      return null
     })
+    const members = entry.conn.listChatMembers(chatId).catch((err) => {
+      log(id).warn(`[warn] mention_member_list_failed chat=${chatId}: ${err.message}`)
+      return null
+    })
+    const pending = Promise.all([bots, members]).then(([botList, memberList]) => {
+      const at = Date.now()
+      if (botList !== null) cached.botsAt = at
+      if (memberList !== null) cached.membersAt = at
+      cached.value = {
+        bots: botList ?? (cached.botsAt !== null && at - cached.botsAt <= MENTION_CHAT_STALE_MS ? cached.value.bots : null),
+        members: memberList ?? (cached.membersAt !== null && at - cached.membersAt <= MENTION_CHAT_STALE_MS ? cached.value.members : null),
+      }
+      return cached.value
+    })
+    cached.pending = pending
+    try {
+      return { value: await pending, refreshed: true }
+    } finally {
+      if (cached.pending === pending) cached.pending = null
+    }
+  }
+
+  async function peersInChat(id, entry, chatId, self) {
+    const { value: { bots } } = await readChatNames(id, entry, chatId)
+    if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return '（名单暂不可用）'
+    if (bots !== null) {
+      for (const bot of bots) if (bot.openId && bot.name) entry.botIds.rememberName(bot.openId, bot.name)
+      const own = bots.find((bot) => bot.openId === self?.open_id)
+      if (own?.name) {
+        self.name = own.name
+        const member = ctx.members.get(id)
+        if (member.feishu.botName !== own.name) {
+          try {
+            ctx.members.update(id, { feishu: { botName: own.name } })
+          } catch (err) {
+            log(id).warn(`保存机器人名字失败：${err.message}`)
+          }
+        }
+      }
+      return [...new Set(bots.filter((bot) => bot.openId !== self?.open_id && bot.name).map((bot) => bot.name))].sort().join('，') || '[]'
+    }
+    const names = entry.peers.idsInChat(chatId).map((openId) => entry.peers.get(openId)?.name).filter(Boolean)
+    return [...new Set(names)].sort().join('，') || '（名单暂不可用）'
+  }
+
+  async function resolveMentions(id, chatId, text) {
+    if (!String(text || '').includes('@')) return text
+    const entry = await ensure(id)
+    let lookup = await readChatNames(id, entry, chatId)
+    if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return text
+    let warnings = []
+    const resolve = () => resolveMentionText(text, mentionTargets(entry, chatId, lookup.value.bots, lookup.value.members), (warning) => warnings.push(warning))
+    let result = resolve()
+    // 改名可能发生在缓存有效期内；只重查未匹配名字，代码示例与同名歧义不触发查询。
+    if (!lookup.refreshed && warnings.some((warning) => warning.reason === 'unknown_mention')) {
+      lookup = await readChatNames(id, entry, chatId, true)
+      if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return text
+      warnings = []
+      result = resolve()
+    }
+    const me = ctx.members.get(id)
+    for (const warning of warnings) {
+      log(id).warn(`[warn] ${warning.reason} bot=${me?.feishu?.botName || me?.name || id} member=${id} chat=${chatId} name=${warning.name}`)
+    }
+    return result
   }
 
   async function build(id) {
@@ -343,6 +408,7 @@ export function createFeishuHub(ctx, deps = {}) {
       handoff,
       // 本机 Bot 自己的发言也是「这个话题最后一次发言的 Bot」的一处来源
       onBotSpoke: ({ chatId, threadKey, appId }) => arbiter.noteSpeaker({ chatId, threadKey, appId }),
+      peersInChat: (chatId, self) => peersInChat(id, entry, chatId, self),
       memberId: id,
       client: deps.clientFactory?.({ appId: feishu.appId, appSecret: secret, domain: feishu.domain }),
       wsFactory: deps.wsFactory,

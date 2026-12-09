@@ -93,11 +93,12 @@ export class FeishuTransport {
    *   memberId        写进标准化消息，handler 用它区分成员
    *   client / wsFactory   注入 SDK 客户端与长连接（离线测试用）
    *   patchMinIntervalMs   同一张卡片两次更新的最小间隔，期间的更新合并成最新一份
+   *   peersInChat(chatId, self)  当前群同伴名字，由协作空间提供与发送端一致的名单
    */
   constructor(config, {
     onMessage, onCardAction, nameOf, backendType = '', logger = console,
     gate = null, gateAction = null, memberId = '', client = null, wsFactory = null,
-    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null,
+    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null, peersInChat = null,
   }) {
     /** 每条群/私聊事件在任何闸门之前先过一遍，用来认出同伴机器人（不改变放行结果） */
     this.observe = observe
@@ -105,6 +106,7 @@ export class FeishuTransport {
     this.handoff = handoff
     /** 本机 Bot 自己的发言：接手判定要算上它 */
     this.onBotSpoke = onBotSpoke
+    this.peersInChat = peersInChat
     /** 长连接状态变化通知（守护进程据此刷新成员状态） */
     this.onState = onState
     this.gate = gate
@@ -167,27 +169,21 @@ export class FeishuTransport {
    * 的话，用户 @A 时 A 和 B 会一起抢答。要靠 open_id 精确比对，才能做到
    * 「只响应 @ 我的」。
    *
-   * 配置里写了 feishu.botOpenId 就直接用，省掉一次网络请求（也方便接口取不到时兜底）。
+   * 每次建立连接查询最新身份；已保存的身份只在查询失败时使用。
    */
   async resolveSelf() {
     if (this.self) return this.self
-    if (this.cfg.botOpenId) {
-      this.self = { open_id: this.cfg.botOpenId, name: this.cfg.botName || '我' }
-    } else {
-      try {
-        const res = await this.client.request({ method: 'GET', url: '/open-apis/bot/v3/info' })
-        const bot = res?.bot || res?.data?.bot || {}
-        if (!bot.open_id) throw new Error('返回里没有 open_id')
-        this.self = { open_id: bot.open_id, name: bot.app_name || '我' }
-        this.log.info(`机器人身份: ${this.self.name} (${this.self.open_id})`)
-      } catch (err) {
-        // 拿不到就退化成「@ 了谁都算」，多机器人同群时会抢答，必须让用户看见
-        this.self = { open_id: null, name: this.cfg.botName || '我' }
-        this.log.warn(
-          `拿不到机器人自身 open_id（${err.message}），已退化为「@ 到任何人都会响应」。` +
-          '多机器人同群请把 feishu.botOpenId 写进配置，否则会互相抢答。',
-        )
-      }
+    try {
+      const res = await this.client.request({ method: 'GET', url: '/open-apis/bot/v3/info', timeout: 3000 })
+      const bot = res?.bot || res?.data?.bot || {}
+      if (!bot.open_id) throw new Error('返回里没有 open_id')
+      this.self = { open_id: bot.open_id, name: bot.app_name || this.cfg.botName || '我' }
+      this.log.info(`机器人身份: ${this.self.name} (${this.self.open_id})`)
+    } catch (err) {
+      this.self = { open_id: this.cfg.botOpenId || null, name: this.cfg.botName || '我' }
+      this.log.warn(this.self.open_id
+        ? `读取最新机器人身份失败（${err.message}），使用已保存的身份。`
+        : `无法取得机器人身份（${err.message}），请检查应用凭证与机器人能力。`)
     }
     return this.self
   }
@@ -489,12 +485,13 @@ export class FeishuTransport {
      *
      * 这里只算事实，不拼句子：哪一段、哪一行、发不发，全在 prompts.json 的块里。
      */
-    const [chatName, nick] = await Promise.all([
+    const [chatName, nick, , peers] = await Promise.all([
       isGroup ? this.resolveChatName(m.chat_id) : '',
       this.resolveSenderName(m.chat_id, userId),
       isGroup && this.topicContextOn() ? this.backfillTopic(m, self).catch(() => {}) : null,
+      isGroup && this.peersInChat ? this.peersInChat(m.chat_id, self) : null,
     ])
-    const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick, handoff })
+    const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick, handoff, peers })
 
     await this.onMessage({
       memberId: this.memberId,
@@ -579,7 +576,7 @@ export class FeishuTransport {
    * 这里只描述事实，不排版面：哪条落到哪一段、什么时候发，全由
    * prompts.json 的块决定（src/prompt-blocks.js）。
    */
-  buildFacts({ m, self, userId = '', isBot = false, chatName = '', nick = '', handoff = false }) {
+  buildFacts({ m, self, userId = '', isBot = false, chatName = '', nick = '', handoff = false, peers = null }) {
     const isGroup = m.chat_type === 'group'
     // 会话 id 是溯源主键：只有真话题消息才带 thread_id。root_id 在任何回复
     // 场景都会返回——主聊天流里一句普通的引用回复也带 root_id（指向被引用的
@@ -602,7 +599,7 @@ export class FeishuTransport {
       root: m.root_id || '',
       msg: m.message_id || '',
       self: self?.open_id || '未知',
-      peers: isGroup ? this.peerList(self) : '',
+      peers: isGroup ? peers ?? this.peerList(self) : '',
       isGroup,
       inThread,
       topicLines: lines,
@@ -917,6 +914,7 @@ export class FeishuTransport {
       const res = await this.api({
         method: 'GET',
         url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members`,
+        timeout: 3000,
         params: { member_id_type: 'open_id', page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
       })
       if (res?.code !== 0) {
@@ -946,6 +944,7 @@ export class FeishuTransport {
       const res = await this.api({
         method: 'GET',
         url: `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}/members/bots`,
+        timeout: 3000,
         params: { page_size: 100, ...(pageToken ? { page_token: pageToken } : {}) },
       })
       if (res?.code !== 0) {

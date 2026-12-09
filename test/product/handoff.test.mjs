@@ -189,6 +189,6 @@ test('群列表返回只读的默认接手人', async () => {
   try {
     const res = await e.h.api('GET', '/api/members/alice/chats')
     assert.equal(res.status, 200, res.text)
-    assert.deepEqual(res.json.chats[0].defaultHandoff, { appId: 'cli_b2', name: 'Bob', local: true })
+    assert.deepEqual(res.json.chats[0].defaultHandoff, { appId: 'cli_b2', name: 'Bob Bot', local: true })
   } finally { await e.close() }
 })
