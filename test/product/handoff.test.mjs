@@ -51,6 +51,51 @@ test('接手顺序：话题最后发言的 Bot 优先于 Pin；同一条消息�
   assert.equal(reads, 1)
 })
 
+test('冷启动：表为空时按需回填话题历史里的最后一条 Bot 发言', async () => {
+  const a = new HandoffArbiter()
+  let calls = 0
+  const reader = {
+    ...readerFor({}, []),
+    lastBotInThread: async ({ threadId }) => {
+      calls++
+      assert.equal(threadId, 'omt_1')
+      return 'cli_a1'
+    },
+  }
+  const first = await a.choose({ messageId: 'om_1', chatId: 'oc_1', threadKey: 'root:om_root', threadId: 'omt_1', reader })
+  assert.deepEqual(first, { appId: 'cli_a1', source: 'history', cached: false })
+  // 回填过之后表里就有了，后续消息走「话题最后发言」不再翻历史
+  const second = await a.choose({ messageId: 'om_2', chatId: 'oc_1', threadKey: 'root:om_root', threadId: 'omt_1', reader })
+  assert.deepEqual(second, { appId: 'cli_a1', source: 'thread', cached: false })
+  assert.equal(calls, 1)
+})
+
+test('冷启动：历史里没有 Bot 发言时回落到 Pin，且空结果按话题缓存', async () => {
+  const a = new HandoffArbiter()
+  let calls = 0
+  const reader = {
+    ...readerFor({ p: app('cli_b2') }, [{ messageId: 'p', create_time: '1' }]),
+    lastBotInThread: async () => { calls++; return '' },
+  }
+  assert.deepEqual(await a.choose({ messageId: 'om_1', chatId: 'oc_1', threadKey: 'root:om_root', threadId: 'omt_1', reader }), { appId: 'cli_b2', source: 'pin', cached: false })
+  // 回填不到也缓存：同一个话题的下一条消息不再请求历史
+  assert.deepEqual(await a.choose({ messageId: 'om_2', chatId: 'oc_1', threadKey: 'root:om_root', threadId: 'omt_1', reader }), { appId: 'cli_b2', source: 'pin', cached: false })
+  assert.equal(calls, 1)
+})
+
+test('冷启动：没有 threadId 或回填失败时不回填，行为与改动前一致', async () => {
+  const a = new HandoffArbiter()
+  let calls = 0
+  const reader = {
+    ...readerFor({}, []),
+    lastBotInThread: async () => { calls++; throw new Error('denied') },
+  }
+  assert.deepEqual(await a.choose({ messageId: 'om_1', chatId: 'oc_1', threadKey: 'root:om_root', reader }), { appId: null, source: null, cached: false })
+  assert.equal(calls, 0)
+  assert.deepEqual(await a.choose({ messageId: 'om_2', chatId: 'oc_1', threadKey: 'root:om_root', threadId: 'omt_1', reader }), { appId: null, source: null, cached: false })
+  assert.equal(calls, 1)
+})
+
 async function hubEnv() {
   const mock = await startFeishuMock({
     pins: { oc_1: [{ message_id: 'pin_human', create_time: '300' }, { message_id: 'pin_bot', create_time: '200' }] },

@@ -49,6 +49,18 @@ function handoffReader(entry) {
   return {
     listPins: (chatId) => entry.conn.listPins(chatId),
     fetchSender: (messageId) => entry.conn.fetchMessageSender(messageId),
+    /**
+     * 冷启动回填用：按话题拉最近消息，返回最后一条 Bot 发言的 app_id。
+     * 只在裁决器内存表为空时才会被调用（守护进程刚启动），读失败返回空串。
+     */
+    lastBotInThread: async ({ chatId, threadId }) => {
+      const list = await entry.conn.fetchRecent({ chatId, threadId, limit: 20 })
+      for (let i = list.length - 1; i >= 0; i--) {
+        const sender = list[i]?.sender
+        if (sender?.isBot && sender.appId) return sender.appId
+      }
+      return ''
+    },
     isBotInChat: async (chatId, appId) => {
       const bots = await entry.conn.listChatBots(chatId)
       // 机器人不在群、群已解散：发送者已经不在群里了
@@ -291,10 +303,20 @@ export function createFeishuHub(ctx, deps = {}) {
         isBot: false, isGroup: true, peer: null, senderAppId: '',
       }).allow
       if (!allowed) return false
+      const threadKey = contextKeyOf(m)
       const chosen = await arbiter.choose({
-        messageId: m.message_id, chatId: m.chat_id, threadKey: contextKeyOf(m), reader: handoffReader(entry),
+        messageId: m.message_id, chatId: m.chat_id, threadKey,
+        threadId: m.thread_id || null, reader: handoffReader(entry),
       })
-      return Boolean(chosen.appId) && chosen.appId === mem.feishu?.appId
+      const isMe = Boolean(chosen.appId) && chosen.appId === mem.feishu?.appId
+      // 诊断用：未 @ 时谁被选中、我是不是最后一个发言的 Bot。判定不接手时上游是静默丢弃的，
+      // 没有这一行就没法解释「用户没 @ 我，我也没回」到底卡在哪一步
+      logger.info(
+        `[handoff] msg=${m.message_id} thread=${threadKey} source=${chosen.source || '-'} ` +
+        `last=${arbiter.lastSpeaker({ chatId: m.chat_id, threadKey }) || '-'} ` +
+        `chosen=${chosen.appId || '-'} me=${mem.feishu?.appId || '-'} take=${isMe}`,
+      )
+      return isMe
     }
 
     entry.conn = new FeishuTransport(config, {
