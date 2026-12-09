@@ -508,7 +508,7 @@ export class Bridge {
     // 不靠 tick 轮询的话，回传最多要等一个退避周期（默认 30s）才送出去
     try {
       const memberId = this.memberId()
-      this.delegationService()?.retryForMember?.(memberId)
+      this.delegationService()?.retryForMember?.(memberId, { onlyRejected: true })
         ?.catch?.((err) => this.log.warn?.(`运行结束后重试委托回传失败: ${err.message}`))
     } catch (err) {
       this.log.warn?.(`运行结束后重试委托回传失败: ${err.message}`)

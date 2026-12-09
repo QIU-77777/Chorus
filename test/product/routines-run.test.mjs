@@ -246,12 +246,13 @@ test('运行结束时立刻重试被并行上限挡住的委托回传', async ()
   const retried = []
   const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async () => 'om_x', splitText: (t) => [t] }
   const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null, clearInflight() {}, flush() {}, queueLength: () => 0 }
-  const delegation = { retryForMember: async (id) => { retried.push(id) } }
+  const delegation = { retryForMember: async (id, opts) => { retried.push({ id, opts }) } }
   const bridge = new Bridge({ oc: {}, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: {} }, transport, delegation })
   try {
     bridge._finalizeRun('ses_1', { flushed: false, state: { sessionId: 'ses_1', status: 'done' }, meta: {}, task: null })
     await new Promise((resolve) => setTimeout(resolve, 0))
-    assert.deepEqual(retried, ['alice'])
+    // 只重试被上限拒过的任务：刚完成、还在群内回传等待期的不能抢跑
+    assert.deepEqual(retried, [{ id: 'alice', opts: { onlyRejected: true } }])
   } finally { bridge.stop() }
 })
 

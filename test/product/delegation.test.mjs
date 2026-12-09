@@ -293,6 +293,33 @@ test('mutate 返回 xxx_ignored 时不追加事件、不落盘', async (t) => {
   assert.equal(store.data.events.length, eventsBefore)
 })
 
+test('额度释放时只重试被拒过的回传，不抢跑群内回传窗口', async (t) => {
+  const { manager, lives, store } = await fixture(t)
+  const parentCalls = []
+  lives.set('lil-k', { bridge: fakeBridge(manager, 'lil-k', parentCalls) })
+  const now = Date.now()
+  const seed = (id, extra = {}) => store.mutate((draft) => {
+    draft.tasks[id] = {
+      id, businessKey: id, parentTaskId: null, depth: 0,
+      fromMemberId: 'lil-o', toMemberId: 'pi', returnTo: 'lil-k',
+      source: { chatId: 'oc_group', threadId: 'omt_thread', rootId: 'om_root', messageId: `om_${id}`, sessionKey: 'root:om_root' },
+      text: 'x', executionState: 'completed', returnState: 'pending', resultText: '完成', error: null,
+      runId: 'run_1', returnMessageIds: [], createdAt: now, updatedAt: now,
+      dispatchedAt: now, completedAt: now, fallbackAt: now + 60_000, ...extra,
+    }
+    return { type: 'test.seed', taskId: id }
+  })
+  // 一个刚完成、还在 returnWindowMs 群内回传等待期；一个已经被上限拒过两次
+  await seed('del_fresh')
+  await seed('del_rejected', { returnRetries: 2 })
+  await manager.retryForMember('lil-k', { onlyRejected: true })
+  await sleep(10)
+  assert.equal(parentCalls.length, 1, '只应立即重试被拒过的任务')
+  assert.equal(parentCalls[0].msg.delegationReturnId, 'del_rejected')
+  // 刚完成的那条必须留着等群 mention 竞争窗口
+  assert.equal((await store.getTask('del_fresh')).returnState, 'pending')
+})
+
 test('守护进程在任务板损坏时仍能启动', async (t) => {
   const home = tempHome('chorus-delegation-daemon-')
   const chorusHome = join(home.dir, 'chorus-home')

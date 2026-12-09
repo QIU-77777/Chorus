@@ -304,8 +304,16 @@ export class DelegationManager {
     this.#clearTimer(taskId)
   }
 
-  async retryForMember(memberId) {
+  /**
+   * 立即重试某个成员的 pending 回传。
+   * onlyRejected=true 时只处理「被并行上限拒过」的任务（returnRetries > 0）：
+   * 运行结束、额度刚释放时用这个口径。刚完成、还处在 returnWindowMs 群内回传
+   * 等待期的任务不能被这里抢跑，否则会破坏「群里 @ 回帖」与「内部回传」的竞争窗口
+   * （见 delegation 的群 mention 优先规则）。
+   */
+  async retryForMember(memberId, { onlyRejected = false } = {}) {
     for (const task of await this.store.listTasks({ returnTo: memberId, returnState: 'pending' })) {
+      if (onlyRejected && !(Number(task.returnRetries) > 0)) continue
       await this.#wakeParent(task)
     }
   }
