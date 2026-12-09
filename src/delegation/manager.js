@@ -27,20 +27,53 @@ export class DelegationManager {
     this.timers = new Map()
     this.timer = null
     this.lastCleanupAt = 0
+    this.stopping = false
+    this.reactionChains = new Map()
+    this.pendingReactions = new Set()
   }
 
   async start() {
+    this.stopping = false
     await this.store.start()
+    this.#trackReaction(this.#recoverReactions())
     this.timer = setInterval(() => this.tick().catch((error) => this.logger.warn?.(`主从回传调度失败: ${error.message}`)), this.retryMs)
     this.timer.unref?.()
   }
 
   async stop() {
+    this.stopping = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.timers.clear()
+    let timer
+    await Promise.race([
+      this.whenReactionsIdle(),
+      new Promise((resolve) => { timer = setTimeout(resolve, 1000) }),
+    ])
+    clearTimeout(timer)
     await this.store.stop()
+  }
+
+  async whenReactionsIdle() {
+    while (this.pendingReactions.size) await Promise.allSettled([...this.pendingReactions])
+  }
+
+  #trackReaction(promise) {
+    const tracked = promise.catch((error) => this.logger.warn?.(`委托表情更新失败: ${error.message}`))
+    this.pendingReactions.add(tracked)
+    tracked.finally(() => this.pendingReactions.delete(tracked)).catch(() => {})
+    return tracked
+  }
+
+  #queueReaction(task, status) {
+    const prior = this.reactionChains.get(task.id) || Promise.resolve()
+    const run = prior.catch(() => {}).then(() => this.stopping ? undefined : this.#react(task, status))
+    this.reactionChains.set(task.id, run)
+    run.finally(() => {
+      if (this.reactionChains.get(task.id) === run) this.reactionChains.delete(task.id)
+    }).catch(() => {})
+    return this.#trackReaction(run)
   }
 
   async getTask(id) {
@@ -206,7 +239,7 @@ export class DelegationManager {
       task.updatedAt = this.now()
       return { type: 'task.started', taskId }
     })
-    await this.#react(before, 'accepted')
+    await this.#queueReaction(before, 'accepted')
   }
 
   async onTaskRejected({ taskId, memberId, error }) {
@@ -239,48 +272,90 @@ export class DelegationManager {
     })
     const finished = await this.store.getTask(taskId)
     if (!finished) return
-    await this.#react(finished, result.status)
+    this.#queueReaction(finished, result.status)
     await this.#matchMentions(finished)
     this.#schedule(taskId)
   }
 
   /**
    * 把委托的进行状态同步到源消息的表情上：开始 Get，完成 DONE，失败 CrossMark，中止只清 Get。
-   * 用执行方（被 @ 的 bot）自己的身份操作；表情失败只记日志，不影响委托本身。
+   * 用执行方（被 @ 的 bot）自己的身份操作；清除旧表情失败时保留原状态，不能叠加终态表情。
    */
   async #react(task, status) {
     const messageId = task?.source?.messageId
     const transport = this.getLive(task?.toMemberId)?.transport
-    if (!messageId || !transport?.setTaskStatus) return
+    if (!messageId || (!transport?.setTaskStatus && !transport?.clearTaskStatus)) return
     const emoji = { accepted: 'accepted', done: 'done', failed: 'failed' }[status] || null
-    if (task.reactionId && transport.clearTaskStatus) {
-      try { await transport.clearTaskStatus(messageId, task.reactionId) }
-      catch (error) { this.logger.warn?.(`清除委托表情失败 ${task.id}: ${error.message}`) }
+    const current = await this.store.getTask(task.id) || task
+    if (current.reactionId) {
+      if (!transport.clearTaskStatus) {
+        this.logger.warn?.(`清除委托表情失败 ${task.id}: 当前频道不支持删除表情`)
+        return
+      }
+      try {
+        await transport.clearTaskStatus(messageId, current.reactionId)
+      } catch (error) {
+        let confirmedAbsent = false
+        if (transport.findTaskStatus) {
+          try { confirmedAbsent = !(await transport.findTaskStatus(messageId, 'accepted')) } catch { /* 查询失败时不能确认已清除 */ }
+        }
+        if (!confirmedAbsent) {
+          this.logger.warn?.(`清除委托表情失败 ${task.id}: ${error.message}`)
+          return
+        }
+      }
+      if (this.stopping) return
+      await this.#saveReaction(task.id, null, emoji ? null : status, 'task.reaction_cleared')
     }
     if (!emoji) {
-      await this.store.mutate((draft) => {
-        const current = draft.tasks[task.id]
-        if (current) {
-          current.reactionId = null
-          current.reactionState = status
-          current.updatedAt = this.now()
-        }
-        return { type: 'task.reaction_cleared', taskId: task.id, value: status }
-      })
+      await this.#saveReaction(task.id, null, status, 'task.reaction_cleared')
       return
     }
+    if (!transport.setTaskStatus) return
     try {
       const reactionId = await transport.setTaskStatus(messageId, emoji)
-      await this.store.mutate((draft) => {
-        const current = draft.tasks[task.id]
-        if (!current) return { type: 'task.reaction_ignored', taskId: task.id }
-        current.reactionId = reactionId || null
-        current.reactionState = emoji
-        current.updatedAt = this.now()
-        return { type: 'task.reaction', taskId: task.id, value: emoji }
-      })
+      if (this.stopping) return
+      await this.#saveReaction(task.id, reactionId || null, emoji, 'task.reaction')
     } catch (error) {
       this.logger.warn?.(`更新委托表情失败 ${task.id}: ${error.message}`)
+    }
+  }
+
+  async #saveReaction(taskId, reactionId, reactionState, type) {
+    await this.store.mutate((draft) => {
+      const current = draft.tasks[taskId]
+      if (!current) return { type: 'task.reaction_ignored', taskId }
+      current.reactionId = reactionId
+      current.reactionState = reactionState
+      current.updatedAt = this.now()
+      return { type, taskId, value: reactionState }
+    })
+  }
+
+  #desiredReactionState(task) {
+    if (task.executionState === 'running') return 'accepted'
+    if (task.executionState === 'completed') return 'done'
+    if (task.executionState === 'failed') return 'failed'
+    if (task.executionState === 'cancelled') return 'aborted'
+    return null
+  }
+
+  #needsReactionRecovery(task) {
+    if (!task?.source?.messageId || !this.getLive(task.toMemberId)?.transport) return false
+    const desired = this.#desiredReactionState(task)
+    if (!desired || task.reactionState === desired) return false
+    return true
+  }
+
+  async #recoverReactions() {
+    for (const task of await this.store.listTasks()) {
+      if (this.#needsReactionRecovery(task)) this.#queueReaction(task, this.#desiredReactionState(task))
+    }
+  }
+
+  async #recoverMemberReactions(memberId) {
+    for (const task of await this.store.listTasks({ toMemberId: memberId })) {
+      if (this.#needsReactionRecovery(task)) this.#queueReaction(task, this.#desiredReactionState(task))
     }
   }
 
@@ -357,6 +432,7 @@ export class DelegationManager {
    * （见 delegation 的群 mention 优先规则）。
    */
   async retryForMember(memberId, { onlyRejected = false } = {}) {
+    if (!onlyRejected) this.#trackReaction(this.#recoverMemberReactions(memberId))
     for (const task of await this.store.listTasks({ returnTo: memberId, returnState: 'pending' })) {
       if (onlyRejected && !(Number(task.returnRetries) > 0)) continue
       await this.#wakeParent(task)

@@ -11,10 +11,18 @@ import { tempHome, memorySecrets } from './helpers.mjs'
 
 const silent = { info() {}, warn() {}, error() {}, debug() {} }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+async function waitFor(check, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const value = await check()
+    if (value) return value
+    await sleep(5)
+  }
+  throw new Error('等待条件超时')
+}
 
 async function fixture(t, { returnWindowMs = 20, retryMs = 5, ...managerOptions } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'chorus-delegation-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
   const store = new DelegationStore({ file: join(dir, 'delegations.json') })
   await store.start()
   const lives = new Map()
@@ -28,7 +36,10 @@ async function fixture(t, { returnWindowMs = 20, retryMs = 5, ...managerOptions 
     ...managerOptions,
   })
   await manager.start()
-  t.after(() => manager.stop())
+  t.after(async () => {
+    await manager.stop()
+    await rm(dir, { recursive: true, force: true })
+  })
   return { dir, store, manager, lives }
 }
 
@@ -381,28 +392,31 @@ test('委托开始加 Get、完成换成 DONE，都落在源消息上', async (t
   await manager.onTaskStarted({ taskId: task.id, memberId: 'lil-o' })
   assert.equal(transport.reactions.length, 1)
   await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
+  await waitFor(async () => (await store.getTask(task.id)).reactionState === 'done')
   assert.deepEqual(transport.cleared, [['om_delegate_1', 'rx_accepted']])
   assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted'], ['om_delegate_1', 'done']])
   assert.equal((await store.getTask(task.id)).reactionState, 'done')
 })
 
 test('委托失败时源消息打 CrossMark', async (t) => {
-  const { manager, lives } = await fixture(t)
+  const { manager, lives, store } = await fixture(t)
   const transport = fakeReactionTransport()
   lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
   const msg = sourceMsg()
   const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
   await manager.onTaskRejected({ taskId: task.id, memberId: 'lil-o', error: '执行进程中断' })
+  await waitFor(async () => (await store.getTask(task.id)).reactionState === 'failed')
   assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted'], ['om_delegate_1', 'failed']])
 })
 
 test('委托中止时只清 Get，不追加 CrossMark', async (t) => {
-  const { manager, lives } = await fixture(t)
+  const { manager, lives, store } = await fixture(t)
   const transport = fakeReactionTransport()
   lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
   const msg = sourceMsg()
   const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
   await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'aborted', finalText: '' })
+  await waitFor(async () => (await store.getTask(task.id)).reactionState === 'aborted')
   assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted']])
   assert.deepEqual(transport.cleared, [['om_delegate_1', 'rx_accepted']])
   assert.equal((await manager.getTask(task.id)).reactionState, 'aborted')
@@ -430,4 +444,101 @@ test('内部回传唤醒会带上结果消息 id，供收活表情（碰拳）�
   assert.equal(parentCalls.length, 1)
   assert.equal(parentCalls[0].msg.internal, true)
   assert.equal(parentCalls[0].msg.reactionMessageId, 'om_result_1')
+})
+
+test('清除 Get 失败时保留原表情，不叠加 DONE', async (t) => {
+  const { manager, lives, store } = await fixture(t)
+  const transport = fakeReactionTransport()
+  transport.clearTaskStatus = async (messageId, reactionId) => {
+    transport.cleared.push([messageId, reactionId])
+    throw new Error('delete denied')
+  }
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
+  await waitFor(() => transport.cleared.length === 1)
+  await sleep(0)
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted']], '清除失败时不能添加终态表情')
+  const current = await store.getTask(task.id)
+  assert.equal(current.reactionId, 'rx_accepted')
+  assert.equal(current.reactionState, 'accepted')
+})
+
+test('旧 Get 已不存在时清除失败仍可添加终态表情', async (t) => {
+  const { manager, lives, store } = await fixture(t)
+  const transport = fakeReactionTransport()
+  transport.clearTaskStatus = async () => { throw new Error('already removed') }
+  transport.findTaskStatus = async () => null
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
+  await waitFor(async () => (await store.getTask(task.id)).reactionState === 'done')
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'accepted'], ['om_delegate_1', 'done']])
+})
+
+test('表情更新不阻塞委托回传', async (t) => {
+  const { manager, lives, store } = await fixture(t)
+  const transport = fakeReactionTransport()
+  const setStatus = transport.setTaskStatus.bind(transport)
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  transport.setTaskStatus = async (messageId, status) => {
+    if (status === 'done') await gate
+    return setStatus(messageId, status)
+  }
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', []), transport })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  let delivery
+  try {
+    delivery = manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
+    let timer
+    const returned = await Promise.race([
+      delivery.then(() => true),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), 500) }),
+    ])
+    clearTimeout(timer)
+    assert.equal(returned, true, '委托回传不应等待表情接口')
+  } finally {
+    release()
+    await delivery
+  }
+  await waitFor(async () => (await store.getTask(task.id)).reactionState === 'done')
+})
+
+test('重启后恢复未完成的委托表情变更', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'chorus-delegation-reaction-recovery-'))
+  const file = join(dir, 'delegations.json')
+  const first = new DelegationStore({ file })
+  await first.start()
+  await first.mutate((draft) => {
+    draft.tasks.del_recover = {
+      id: 'del_recover', businessKey: 'b', parentTaskId: null, depth: 0,
+      fromMemberId: 'lil-o', toMemberId: 'pi', returnTo: 'lil-k',
+      source: { chatId: 'oc_group', threadId: 'omt_thread', rootId: 'om_root', messageId: 'om_delegate_1', sessionKey: 'root:om_root' },
+      text: 'x', executionState: 'completed', returnState: 'acknowledged', resultText: '完成', error: null,
+      runId: null, returnMessageIds: [], createdAt: Date.now(), updatedAt: Date.now(),
+      dispatchedAt: null, completedAt: Date.now(), fallbackAt: null,
+      reactionId: 'rx_accepted', reactionState: 'accepted',
+    }
+    return { type: 'test.seed', taskId: 'del_recover' }
+  })
+  await first.stop()
+
+  const store = new DelegationStore({ file })
+  await store.start()
+  const transport = fakeReactionTransport()
+  const lives = new Map([['pi', { transport }]])
+  const manager = new DelegationManager({ store, getLive: (id) => lives.get(id), logger: silent })
+  t.after(async () => {
+    await manager.stop()
+    await store.stop()
+    await rm(dir, { recursive: true, force: true })
+  })
+  await manager.start()
+  await waitFor(async () => (await store.getTask('del_recover'))?.reactionState === 'done')
+  assert.deepEqual(transport.cleared, [['om_delegate_1', 'rx_accepted']])
+  assert.deepEqual(transport.reactions, [['om_delegate_1', 'done']])
 })
