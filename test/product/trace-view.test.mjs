@@ -44,14 +44,17 @@ const mockTurns = [
   },
 ]
 
-function fixtureHtml() {
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"><style>body{padding:20px;margin:0}#root{max-width:1100px;margin:auto}</style></head><body><div id="root"></div><script type="module">
+function fixtureHtml(runPage = false) {
+  const root = runPage
+    ? '<div class="shell"><aside class="side">Chorus</aside><main class="main"><div class="page run-page"><p>返回 Bot</p><div class="run-head" style="block-size:180px"><h1>运行详情</h1></div><section class="card"><div class="section trace-page-section"><div id="root" data-testid="run-trace"></div></div></section></div></main></div>'
+    : '<div id="root"></div>'
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css">${runPage ? '' : '<style>body{padding:20px;margin:0}#root{max-width:1100px;margin:auto}</style>'}</head><body>${root}<script type="module">
     import { h, render } from '/vendor/preact.module.mjs'
     import { html } from '/ui/html.js'
     import { TraceView } from '/components/trace-view.js'
     const turns = ${JSON.stringify(mockTurns)}
     window.__traceTurns = turns
-    window.__renderTrace = (props = {}) => render(h(TraceView, { turns, ...props }), document.getElementById('root'))
+    window.__renderTrace = (props = {}) => render(h(TraceView, { turns, ${runPage ? "className: 'trace-view-page'," : ''} ...props }), document.getElementById('root'))
     window.__renderTrace()
   </script></body></html>`
 }
@@ -71,7 +74,7 @@ test.before(async () => {
   })
   await page.route(`${ORIGIN}/**`, async (route) => {
     const pathname = new URL(route.request().url()).pathname
-    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: fixtureHtml() })
+    if (pathname === '/' || pathname === '/run') return route.fulfill({ contentType: 'text/html', body: fixtureHtml(pathname === '/run') })
     const file = join(PUBLIC, pathname)
     try {
       const body = await readFile(file)
@@ -91,12 +94,31 @@ test.after(async () => {
 
 test.beforeEach(async () => {
   await page.setViewportSize({ width: 1200, height: 900 })
+  if (new URL(page.url()).pathname !== '/') await page.goto(ORIGIN)
+  await page.getByTestId('trace-view').waitFor()
   await page.evaluate(async () => {
     const { h, render } = await import('/vendor/preact.module.mjs')
     render(null, document.getElementById('root'))
     window.__renderTrace()
   })
 })
+
+async function openLongRunDetail() {
+  await page.goto(`${ORIGIN}/run`)
+  await page.getByTestId('trace-view').waitFor()
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    const tool = turns[0].events.find((event) => event.id === 'tool1')
+    tool.title = '维护合并后的 AOCI: python3 - ' + 'import subprocess,json; '.repeat(60)
+    tool.tool.input = { command: 'python3 - ' + 'import subprocess,json; '.repeat(60) }
+    tool.tool.output = Array.from({ length: 180 }, (_, i) => `日志 ${i + 1}: signature mismatch`).join('\n')
+    turns[0].events.push(...Array.from({ length: 80 }, (_, i) => ({ ...tool, id: `long-tool-${i}` })))
+    window.__longTraceTurns = turns
+    window.__renderTrace({ turns })
+  })
+  await page.locator('[data-trace-event$="-tool1"]').click()
+  await page.getByTestId('trace-inspector').waitFor({ state: 'visible' })
+}
 
 test('默认不渲染拥挤的三泳道时间线', async () => {
   assert.equal(await page.getByTestId('trace-timeline').count(), 0)
@@ -153,6 +175,103 @@ test('零基轮次索引显示为第一轮', async () => {
   assert.doesNotMatch(await page.locator('[data-run-id="r_1"] .trace-turn-head').innerText(), /第 0 轮/)
 })
 
+test('点击 USER 整行查看完整消息、发送者和消息发送时间', async () => {
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    turns[0].userMessage.text = '检查支付回调。\n核对最近一笔订单。\n保留完整消息 <script>原文</script>'
+    turns[0].userMessage.at = '2026-12-05T09:59:58.000Z'
+    turns[0].events[0].content = '检查支付回调。'
+    window.__renderTrace({ turns })
+  })
+  const turn = page.locator('[data-run-id="r_1"]')
+  const row = turn.getByRole('button', { name: /USER.*检查支付回调/s })
+  assert.equal(await row.count(), 1)
+  await row.locator('.trace-turn-facts').click()
+  const inspector = page.getByTestId('trace-inspector')
+  await inspector.waitFor({ state: 'visible' })
+  assert.equal(await inspector.locator('.trace-event-label').innerText(), 'USER')
+  assert.equal(await inspector.locator('.trace-prose').innerText(), '检查支付回调。\n核对最近一笔订单。\n保留完整消息 <script>原文</script>')
+  assert.match(await inspector.locator('.trace-inspector-facts').innerText(), /发送者\s*小林/)
+  assert.match(await inspector.locator('.trace-inspector-facts').innerText(), /发送时间\s*2026\/12\/5 17:59:58/)
+  assert.equal(await inspector.locator('script').count(), 0)
+  assert.equal(await row.getAttribute('aria-expanded'), 'true')
+  assert.equal(await turn.locator('.trace-events [data-event-type="user"]').count(), 0, 'USER 消息不重复生成事件行')
+})
+
+test('USER 详情兼容仅有轮次消息和仅有 user 事件的轨迹', async () => {
+  for (const source of ['message', 'event']) {
+    await page.evaluate((source) => {
+      const turns = structuredClone(window.__traceTurns)
+      if (source === 'message') turns[0].events = turns[0].events.filter((event) => event.type !== 'user')
+      else delete turns[0].userMessage
+      window.__renderTrace({ turns })
+    }, source)
+    const row = page.locator('[data-run-id="r_1"]').getByRole('button', { name: /USER.*检查支付回调/s })
+    assert.equal(await row.count(), 1, source)
+    await row.click()
+    const inspector = page.getByTestId('trace-inspector')
+    await inspector.waitFor({ state: 'visible' })
+    assert.equal(await inspector.locator('.trace-prose').innerText(), '检查支付回调。\n核对最近一笔订单。', source)
+    assert.match(await inspector.locator('.trace-inspector-facts').innerText(), /发送时间\s*2026\/12\/5 18:00:00/)
+    await page.getByRole('button', { name: '关闭详情' }).click()
+    await inspector.waitFor({ state: 'hidden' })
+  }
+})
+
+test('USER 详情可通过 Enter 和 Space 打开，Escape 关闭后返回触发行', async () => {
+  const row = page.locator('[data-run-id="r_1"]').getByRole('button', { name: /USER.*检查支付回调/s })
+  assert.equal(await row.count(), 1)
+  for (const key of ['Enter', 'Space']) {
+    await row.focus()
+    await page.keyboard.press(key)
+    const inspector = page.getByTestId('trace-inspector')
+    await inspector.waitFor({ state: 'visible' })
+    assert.match(await inspector.innerText(), /核对最近一笔订单/)
+    await page.keyboard.press('Escape')
+    await inspector.waitFor({ state: 'hidden' })
+    assert.equal(await row.evaluate((el) => document.activeElement === el), true)
+    assert.equal(await row.getAttribute('aria-expanded'), 'false')
+  }
+})
+
+test('USER 详情在实时刷新后显示最新消息，user 事件被截断时保持打开', async () => {
+  const row = page.locator('[data-run-id="r_1"]').getByRole('button', { name: /USER.*检查支付回调/s })
+  assert.equal(await row.count(), 1)
+  await row.click()
+  const inspector = page.getByTestId('trace-inspector')
+  await inspector.waitFor({ state: 'visible' })
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    turns[0].userMessage.text = '更新后的用户消息。\n仍然保留完整内容。'
+    turns[0].userMessage.senderName = '小陈'
+    turns[0].events = turns[0].events.filter((event) => event.type !== 'user')
+    window.__renderTrace({ turns })
+  })
+  await inspector.getByText('更新后的用户消息。\n仍然保留完整内容。', { exact: true }).waitFor()
+  assert.match(await inspector.locator('.trace-inspector-facts').innerText(), /发送者\s*小陈/)
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__traceTurns)
+    delete turns[0].userMessage
+    turns[0].events = turns[0].events.filter((event) => event.type !== 'user')
+    window.__renderTrace({ turns })
+  })
+  await inspector.waitFor({ state: 'hidden' })
+})
+
+test('运行详情页的 USER 消息复用内嵌详情，手机上没有横向溢出', async () => {
+  await page.goto(`${ORIGIN}/run`)
+  await page.getByTestId('trace-view').waitFor()
+  await page.setViewportSize({ width: 390, height: 844 })
+  const row = page.locator('[data-run-id="r_1"]').getByRole('button', { name: /USER.*检查支付回调/s })
+  assert.equal(await row.count(), 1)
+  await row.click()
+  const inspector = page.getByTestId('trace-inspector')
+  await inspector.waitFor({ state: 'visible' })
+  assert.equal(await inspector.evaluate((el) => el.matches(':modal')), false)
+  assert.match(await inspector.locator('.trace-prose').innerText(), /核对最近一笔订单/)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
+})
+
 test('事件为无卡片线性列表，正文保持文本', async () => {
   const row = page.locator('[data-trace-event$="-tool1"]')
   assert.equal(await row.evaluate((el) => el.tagName), 'BUTTON')
@@ -202,14 +321,27 @@ test('连续 ASSISTANT 思考和回答合并为一行，详情分区展示且元
   assert.ok(order.facts < order.reasoning && order.reasoning < order.answer, JSON.stringify(order))
 })
 
-test('搜索框默认使用轻量底边，不显示浏览器粗描边', async () => {
+test('搜索框使用与外容器协调的圆角、描边和浅色背景', async () => {
   const style = await page.getByTestId('trace-search').evaluate((el) => {
     const computed = getComputedStyle(el)
-    return { borderTop: computed.borderTopWidth, borderBottom: computed.borderBottomWidth, borderColor: computed.borderBottomColor, appearance: computed.appearance }
+    const root = getComputedStyle(document.documentElement)
+    return {
+      borderTop: computed.borderTopWidth,
+      borderRight: computed.borderRightWidth,
+      borderStyle: computed.borderTopStyle,
+      borderColor: computed.borderTopColor,
+      radius: parseFloat(computed.borderTopRightRadius),
+      containerRadius: parseFloat(root.getPropertyValue('--radius')),
+      background: computed.backgroundColor,
+      appearance: computed.appearance,
+    }
   })
-  assert.equal(style.borderTop, '0px')
-  assert.equal(style.borderBottom, '1px')
+  assert.equal(style.borderTop, '1px')
+  assert.equal(style.borderRight, '1px')
+  assert.equal(style.borderStyle, 'solid')
   assert.notEqual(style.borderColor, 'rgb(0, 0, 0)')
+  assert.ok(style.radius >= style.containerRadius, JSON.stringify(style))
+  assert.notEqual(style.background, 'rgba(0, 0, 0, 0)')
   assert.equal(style.appearance, 'none')
 })
 
@@ -249,7 +381,7 @@ test('上下文、思考和工具默认一行，点击打开完整详情检查�
   assert.match(await inspector.innerText(), /"source": "acp"/)
 })
 
-test('宽屏详情顶部与轨迹卡片对齐，不遮挡上方运行状态', async () => {
+test('宽屏轨迹与详情占据同一容器的两栏，全局滚动时一起移动', async () => {
   await page.evaluate(() => {
     const root = document.getElementById('root')
     root.classList.add('card')
@@ -258,6 +390,10 @@ test('宽屏详情顶部与轨迹卡片对齐，不遮挡上方运行状态', as
     head.dataset.testid = 'mock-run-head'
     head.style.height = '140px'
     document.body.prepend(head)
+    const footer = document.createElement('div')
+    footer.dataset.testid = 'mock-footer'
+    footer.style.height = '600px'
+    document.body.append(footer)
     window.dispatchEvent(new Event('resize'))
   })
   try {
@@ -278,25 +414,60 @@ test('宽屏详情顶部与轨迹卡片对齐，不遮挡上方运行状态', as
       inspectorBorderRight: getComputedStyle(document.querySelector('[data-testid="trace-inspector"]')).borderRightWidth,
       inspectorShadow: getComputedStyle(document.querySelector('[data-testid="trace-inspector"]')).boxShadow,
       inspectorTopRadius: getComputedStyle(document.querySelector('[data-testid="trace-inspector"]')).borderTopRightRadius,
+      view: document.querySelector('[data-testid="trace-view"]').getBoundingClientRect().toJSON(),
+      workspace: document.querySelector('.trace-workspace').getBoundingClientRect().toJSON(),
+      inspectorBottom: document.querySelector('[data-testid="trace-inspector"]').getBoundingClientRect().bottom,
     }))
-    assert.ok(Math.abs(layout.inspectorTop - layout.cardTop) <= 1, JSON.stringify(layout))
-    assert.ok(Math.abs(layout.inspectorRight - layout.cardRight) <= 1, JSON.stringify(layout))
+    assert.ok(Math.abs(layout.inspectorTop - layout.view.top) <= 1, JSON.stringify(layout))
+    assert.ok(Math.abs(layout.inspectorRight - layout.view.right) <= 1, JSON.stringify(layout))
+    assert.ok(layout.inspectorBottom <= layout.view.bottom + 1, JSON.stringify(layout))
+    assert.ok(layout.workspace.right <= layout.inspectorLeft + 1, JSON.stringify(layout))
     assert.ok(layout.inspectorTop >= layout.headBottom, JSON.stringify(layout))
     assert.ok(layout.searchRight <= layout.inspectorLeft + 1, JSON.stringify(layout))
     assert.equal(layout.inspectorBackground, layout.cardBackground, JSON.stringify(layout))
-    assert.equal(layout.inspectorBorderTop, '1px', JSON.stringify(layout))
-    assert.equal(layout.inspectorBorderRight, '1px', JSON.stringify(layout))
+    assert.equal(layout.inspectorBorderTop, '0px', JSON.stringify(layout))
+    assert.equal(layout.inspectorBorderRight, '0px', JSON.stringify(layout))
     assert.equal(layout.inspectorShadow, 'none', JSON.stringify(layout))
     assert.ok(parseFloat(layout.inspectorTopRadius) > 0, JSON.stringify(layout))
+    await page.evaluate(() => window.scrollTo(0, 100))
+    await page.waitForFunction(() => scrollY === 100)
+    const moved = await inspector.boundingBox()
+    const view = await page.getByTestId('trace-view').boundingBox()
+    assert.ok(Math.abs(moved.y - view.y) <= 1, JSON.stringify({ moved, view }))
+    assert.ok(Math.abs(moved.y - (layout.inspectorTop - 100)) <= 1, JSON.stringify({ moved, layout }))
+    assert.ok(moved.y + moved.height <= view.y + view.height + 1, JSON.stringify({ moved, view }))
   } finally {
     await page.evaluate(() => {
       const root = document.getElementById('root')
       root.classList.remove('card')
       root.style.padding = ''
       document.querySelector('[data-testid="mock-run-head"]')?.remove()
+      document.querySelector('[data-testid="mock-footer"]')?.remove()
+      window.scrollTo(0, 0)
       window.dispatchEvent(new Event('resize'))
     })
   }
+})
+
+test('分栏中的截断提示与搜索结果保持在左栏顶部，不覆盖事件和详情', async () => {
+  await page.goto(`${ORIGIN}/run`)
+  await page.getByTestId('trace-view').waitFor()
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await page.evaluate(() => window.__renderTrace({ truncated: true }))
+  await page.locator('[data-trace-event$="-tool1"]').click()
+  await page.getByTestId('trace-search').fill('signature mismatch')
+  const layout = await page.evaluate(() => {
+    const box = (selector) => document.querySelector(selector).getBoundingClientRect().toJSON()
+    return {
+      view: box('.trace-view'), panel: box('.trace-inspector'), workspace: box('.trace-workspace'),
+      notice: box('.trace-notice'), result: box('.trace-result-count'), search: box('.trace-search'),
+    }
+  })
+  assert.ok(layout.notice.right <= layout.panel.left + 1, JSON.stringify(layout))
+  assert.ok(layout.result.right <= layout.panel.left + 1, JSON.stringify(layout))
+  assert.ok(layout.result.bottom <= layout.workspace.top + 1, JSON.stringify(layout))
+  assert.ok(layout.search.bottom <= layout.workspace.top + 1, JSON.stringify(layout))
+  assert.ok(layout.panel.bottom <= layout.view.bottom + 1, JSON.stringify(layout))
 })
 
 test('详情事实字段单列左对齐', async () => {
@@ -372,22 +543,26 @@ test('搜索只过滤事件流，并可清除查询', async () => {
   await page.getByText('没有匹配的轨迹内容').waitFor()
 })
 
-test('窄屏详情使用模态底部覆盖层，页面没有横向溢出', async () => {
+test('窄屏轨迹与详情在容器内上下排列，页面没有横向溢出', async () => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('[data-trace-event$="-tool1"]').click()
   const inspector = page.getByTestId('trace-inspector')
   await inspector.waitFor({ state: 'visible' })
-  assert.equal(await inspector.evaluate((el) => el.matches(':modal')), true)
+  assert.equal(await inspector.evaluate((el) => el.matches(':modal')), false)
   const dimensions = await page.evaluate(() => ({
     pageWidth: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
     panel: document.querySelector('[data-testid="trace-inspector"]').getBoundingClientRect().toJSON(),
+    workspace: document.querySelector('.trace-workspace').getBoundingClientRect().toJSON(),
+    view: document.querySelector('.trace-view').getBoundingClientRect().toJSON(),
   }))
   assert.ok(dimensions.pageWidth <= dimensions.viewport + 1, JSON.stringify(dimensions))
   assert.ok(dimensions.panel.width <= dimensions.viewport + 1)
+  assert.ok(dimensions.panel.top >= dimensions.workspace.bottom - 1, JSON.stringify(dimensions))
+  assert.ok(dimensions.panel.bottom <= dimensions.view.bottom + 1, JSON.stringify(dimensions))
 })
 
-test('轨迹容器较窄时使用底部模态，不预留 400px，并随容器宽度切换', async () => {
+test('轨迹按容器宽度切换左右与上下排列，两栏始终占据实际布局空间', async () => {
   const sidebarStyle = await page.addStyleTag({ content: '#root{max-width:none;inline-size:calc(100% - 264px);margin:0}' })
   await page.locator('[data-trace-event$="-tool1"]').click()
   const inspector = page.getByTestId('trace-inspector')
@@ -396,21 +571,168 @@ test('轨迹容器较窄时使用底部模态，不预留 400px，并随容器�
   await page.setViewportSize({ width: 900, height: 844 })
   await page.waitForFunction(() => {
     const inspector = document.querySelector('[data-testid="trace-inspector"]')
-    return inspector.matches(':modal') && getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd === '0px'
+    const workspace = document.querySelector('.trace-workspace')
+    return inspector.getBoundingClientRect().top >= workspace.getBoundingClientRect().bottom - 1
   })
   const dimensions = await page.evaluate(() => ({
     container: document.querySelector('[data-testid="trace-view"]').getBoundingClientRect().width,
-    padding: getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd,
+    workspace: document.querySelector('.trace-workspace').getBoundingClientRect().toJSON(),
     panel: document.querySelector('[data-testid="trace-inspector"]').getBoundingClientRect().toJSON(),
     viewport: window.innerWidth,
   }))
   assert.ok(dimensions.container < 640, JSON.stringify(dimensions))
-  assert.equal(dimensions.padding, '0px')
+  assert.ok(Math.abs(dimensions.workspace.width - dimensions.panel.width) <= 1, JSON.stringify(dimensions))
+  assert.equal(await inspector.evaluate((el) => el.matches(':modal')), false)
   assert.ok(dimensions.panel.width <= dimensions.viewport + 1)
   await page.setViewportSize({ width: 861, height: 844 })
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.trace-workspace')).paddingInlineEnd === '0px')
-  assert.equal(await page.locator('.trace-workspace').evaluate((el) => getComputedStyle(el).paddingInlineEnd), '0px')
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.trace-view')).gridTemplateColumns.split(' ').length === 1)
   await sidebarStyle.evaluate((el) => el.remove())
+})
+
+test('页面滚动模式：轨迹容器触顶后使用内部滚动', async () => {
+  await page.evaluate(() => window.__renderTrace({ className: 'trace-view-page' }))
+  await page.locator('[data-trace-event$="-tool1"]').click()
+  const inspector = page.getByTestId('trace-inspector')
+  await inspector.waitFor({ state: 'visible' })
+  const style = await inspector.evaluate((el) => {
+    const computed = getComputedStyle(el)
+    const workspace = getComputedStyle(document.querySelector('.trace-workspace'))
+    return { position: computed.position, bodyOverflowY: getComputedStyle(el.querySelector('.trace-inspector-body')).overflowY, workspaceOverflowY: workspace.overflowY, modal: el.matches(':modal') }
+  })
+  assert.equal(style.position, 'static', JSON.stringify(style))
+  assert.equal(style.bodyOverflowY, 'auto', JSON.stringify(style))
+  assert.equal(style.workspaceOverflowY, 'auto', JSON.stringify(style))
+  assert.equal(style.modal, false, JSON.stringify(style))
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const narrow = await inspector.evaluate((el) => ({
+    position: getComputedStyle(el).position,
+    modal: el.matches(':modal'),
+    width: el.getBoundingClientRect().width,
+    viewport: window.innerWidth,
+  }))
+  assert.equal(narrow.position, 'static', JSON.stringify(narrow))
+  assert.equal(narrow.modal, false, JSON.stringify(narrow))
+  assert.ok(narrow.width <= narrow.viewport + 1, JSON.stringify(narrow))
+})
+
+test('运行详情在页头可见时即可滚动到底，长命令不会占满详情标题', async () => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openLongRunDetail()
+  const inspector = page.getByTestId('trace-inspector')
+  const layout = await inspector.evaluate((el) => {
+    const body = el.querySelector('.trace-inspector-body')
+    const title = el.querySelector('h2')
+    return {
+      top: el.getBoundingClientRect().top,
+      bottom: el.getBoundingClientRect().bottom,
+      viewport: innerHeight,
+      titleHeight: title.getBoundingClientRect().height,
+      titleLineHeight: parseFloat(getComputedStyle(title).lineHeight),
+      bodyHeight: body.clientHeight,
+      bodyScrollHeight: body.scrollHeight,
+    }
+  })
+  assert.ok(layout.top > 150, JSON.stringify(layout))
+  assert.ok(layout.bottom <= layout.viewport + 1, '详情滚动区域的底部应位于视口内：' + JSON.stringify(layout))
+  assert.ok(layout.titleHeight <= layout.titleLineHeight * 2 + 1, JSON.stringify(layout))
+  assert.ok(layout.bodyHeight >= 200 && layout.bodyScrollHeight > layout.bodyHeight, JSON.stringify(layout))
+  const windowY = await page.evaluate(() => scrollY)
+  await inspector.locator('.trace-inspector-body').evaluate((el) => { el.scrollTop = el.scrollHeight })
+  const lastSection = inspector.locator('.trace-inspector-section').last()
+  const lastBox = await lastSection.boundingBox()
+  assert.ok(lastBox.y >= layout.top && lastBox.y + lastBox.height <= layout.viewport + 1, JSON.stringify(lastBox))
+  assert.equal(await page.evaluate(() => scrollY), windowY)
+  await page.evaluate(() => window.scrollTo(0, document.querySelector('.card').getBoundingClientRect().top + scrollY))
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.trace-inspector').getBoundingClientRect()
+    return box.top <= 2 && box.bottom >= innerHeight - 2
+  })
+  const expanded = await inspector.boundingBox()
+  assert.ok(expanded.height > layout.bottom - layout.top + 150, JSON.stringify(expanded))
+  assert.ok(expanded.y + expanded.height <= layout.viewport + 1, JSON.stringify(expanded))
+})
+
+test('详情长代码只使用正文滚动条，滚轮和键盘不会带动页面或事件列表', async () => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openLongRunDetail()
+  await page.evaluate(() => window.scrollTo(0, document.querySelector('.card').getBoundingClientRect().top + scrollY))
+  const inspector = page.getByTestId('trace-inspector')
+  const body = inspector.locator('.trace-inspector-body')
+  const nestedScrollers = await body.evaluate((el) => [...el.querySelectorAll('*')].filter((child) => {
+    const style = getComputedStyle(child)
+    return /auto|scroll/.test(style.overflowY) && child.scrollHeight > child.clientHeight + 1
+  }).map((el) => el.className))
+  assert.deepEqual(nestedScrollers, [], '正文不应出现第二层垂直滚动区域')
+  const titleY = (await inspector.locator('.trace-inspector-head').boundingBox()).y
+  const windowY = await page.evaluate(() => scrollY)
+  const code = inspector.locator('.trace-pre').first()
+  await code.hover()
+  await page.mouse.wheel(0, 500)
+  await page.waitForFunction(() => document.querySelector('.trace-inspector-body').scrollTop > 0)
+  assert.equal(await page.evaluate(() => scrollY), windowY)
+  assert.equal(await page.locator('.trace-workspace').evaluate((el) => el.scrollTop), 0)
+  assert.equal((await inspector.locator('.trace-inspector-head').boundingBox()).y, titleY)
+  await body.evaluate((el) => { el.scrollTop = 0 })
+  await body.focus()
+  await page.keyboard.press('PageDown')
+  await page.waitForFunction(() => document.querySelector('.trace-inspector-body').scrollTop > 0)
+  assert.equal(await page.evaluate(() => scrollY), windowY)
+  await body.evaluate((el) => { el.scrollTop = el.scrollHeight })
+  await body.hover()
+  await page.mouse.wheel(0, 700)
+  await page.waitForTimeout(100)
+  assert.equal(await page.evaluate(() => scrollY), windowY)
+})
+
+test('详情切换事件回到正文顶部，同一事件实时刷新保留阅读位置', async () => {
+  await page.setViewportSize({ width: 1600, height: 900 })
+  await openLongRunDetail()
+  const body = page.locator('.trace-inspector-body')
+  await body.evaluate((el) => { el.scrollTop = 240 })
+  assert.equal(await body.evaluate((el) => el.scrollTop), 240)
+  await page.evaluate(() => {
+    const turns = structuredClone(window.__longTraceTurns)
+    turns[0].events.find((event) => event.id === 'tool1').tool.output += '\n最新日志'
+    window.__renderTrace({ turns })
+  })
+  await page.getByTestId('trace-inspector').getByText(/最新日志/).waitFor({ state: 'attached' })
+  assert.equal(await body.evaluate((el) => el.scrollTop), 240)
+  await page.locator('[data-trace-event$="-long-tool-0"]').click()
+  await page.waitForFunction(() => document.querySelector('.trace-inspector-body').scrollTop === 0)
+  assert.equal(await body.evaluate((el) => el.scrollTop), 0)
+})
+
+test('运行详情根据实际内容宽度排列，窄容器和手机均可滚动正文', async () => {
+  await page.setViewportSize({ width: 1100, height: 900 })
+  await openLongRunDetail()
+  const inspector = page.getByTestId('trace-inspector')
+  const layout = await page.evaluate(() => ({
+    panel: document.querySelector('.trace-inspector').getBoundingClientRect().toJSON(),
+    workspace: document.querySelector('.trace-workspace').getBoundingClientRect().toJSON(),
+    width: document.documentElement.scrollWidth,
+    viewport: innerWidth,
+  }))
+  assert.ok(layout.panel.y >= layout.workspace.y + layout.workspace.height - 1, JSON.stringify(layout))
+  assert.ok(layout.width <= layout.viewport + 1, JSON.stringify(layout))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => window.scrollTo(0, document.querySelector('.card').getBoundingClientRect().top + scrollY))
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.trace-view').getBoundingClientRect()
+    return box.top <= 2 && box.height >= innerHeight - 3
+  })
+  const narrow = await inspector.evaluate((el) => ({
+    modal: el.matches(':modal'),
+    panel: el.getBoundingClientRect().toJSON(),
+    body: el.querySelector('.trace-inspector-body').clientHeight,
+    pageWidth: document.documentElement.scrollWidth,
+    viewportWidth: innerWidth,
+    viewportHeight: innerHeight,
+  }))
+  assert.equal(narrow.modal, false)
+  assert.ok(narrow.body > 100, JSON.stringify(narrow))
+  assert.ok(narrow.panel.y + narrow.panel.height <= narrow.viewportHeight + 1, JSON.stringify(narrow))
+  assert.ok(narrow.pageWidth <= narrow.viewportWidth + 1, JSON.stringify(narrow))
 })
 
 test('旧运行可以传入降级内容，API 封装使用契约地址与游标', async () => {

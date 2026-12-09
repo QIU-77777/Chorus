@@ -639,12 +639,12 @@ export class FeishuTransport {
   }
 
   /**
-   * 发送消息。replyTo 有值就进话题（reply_in_thread），否则发到会话主聊天流。
+   * 发送消息。replyTo 有值就回复该消息；replyInThread 为 true 时沿用话题模式，否则使用引用回复。
    * 群里的所有输出都应该带 replyTo，否则卡片会散落在主群、和话题对不上。
    */
-  async _send(chatId, msgType, content, replyTo, { uuid, requireMessageId = false, attemptedAt, receiveIdType = 'chat_id' } = {}) {
+  async _send(chatId, msgType, content, replyTo, { uuid, requireMessageId = false, attemptedAt, receiveIdType = 'chat_id', replyInThread = true } = {}) {
     const send = () => replyTo
-      ? this.client.im.v1.message.reply({ path: { message_id: replyTo }, data: { msg_type: msgType, content, reply_in_thread: true, ...(uuid ? { uuid } : {}) } })
+      ? this.client.im.v1.message.reply({ path: { message_id: replyTo }, data: { msg_type: msgType, content, reply_in_thread: replyInThread, ...(uuid ? { uuid } : {}) } })
       : this.client.im.v1.message.create({ params: { receive_id_type: receiveIdType }, data: { receive_id: chatId, msg_type: msgType, content, ...(uuid ? { uuid } : {}) } })
     const res = await this._taskRequest(send, replyTo ? 'reply' : 'create', {
       retry: Boolean(uuid), attemptedAt,

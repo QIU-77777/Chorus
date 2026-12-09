@@ -80,7 +80,8 @@ test('M01 M02 M03 M04 M10 M16: accepted source, silent execution, final segment,
   const sent = replies(h)
   assert.equal(sent.length, 1)
   assert.equal(sent[0].body.msg_type, 'text')
-  assert.equal(sent[0].path, '/open-apis/im/v1/messages/root/reply')
+  assert.equal(sent[0].path, '/open-apis/im/v1/messages/q1/reply')
+  assert.equal(sent[0].body.reply_in_thread, false, '最终答复应引用原消息')
   const text = JSON.parse(sent[0].body.content).text
   assert.equal(text, '最终\n```js\nconst a = 1\n```\nhttps://example.com')
   assert.doesNotMatch(text, /先检查|工具结果|推理|迟到|<at/)
@@ -500,7 +501,8 @@ test('纯文本 mention：成功最终答复在分片前解析，失败系统文
   h.emit('text', { delta: '@Lil_O 请检查' }); h.emit('done', { stopReason: 'end_turn' }); await h.settle()
   assert.deepEqual(seen, [{ chatId: 'oc_1', text: '@Lil_O 请检查' }])
   assert.equal(JSON.parse(replies(h)[0].body.content).text, '<at user_id="ou_lil"></at> 请检查')
-  assert.equal(replies(h)[0].path, '/open-apis/im/v1/messages/root/reply')
+  assert.equal(replies(h)[0].path, '/open-apis/im/v1/messages/mention/reply')
+  assert.equal(replies(h)[0].body.reply_in_thread, false)
 
   await h.query('failed', { rootId: 'failed-root' })
   h.emit('text', { delta: '@Lil_O 不发送' }); h.emit('error', { message: '@Lil_O 失败' }); await h.settle()

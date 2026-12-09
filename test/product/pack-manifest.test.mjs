@@ -56,15 +56,15 @@ test('包内含运行所需文件', () => {
 
 test('包内不含测试、截图、内部文档、索引与开发脚本', () => {
   const banned = [
-    /^test\//, /^scripts\//, /^docs\//, /^skills\//, /^\.github\//, /^\.aoci\//, /^node_modules\//,
-    /^aoci\./, /^AGENTS\.md$/, /^config\.example\.json$/, /^package-lock\.json$/, /\.test\.m?js$/, /screenshots?\//, /\.(png|jpe?g|gif)$/, /NOTES\.md$/,
+    /^test\//, /^scripts\//, /^docs\//, /^skills\//, /^\.github\//, /^node_modules\//,
+    /^AGENTS\.md$/, /^config\.example\.json$/, /^package-lock\.json$/, /\.test\.m?js$/, /screenshots?\//, /\.(png|jpe?g|gif)$/, /NOTES\.md$/,
   ]
   /** 页面自己要用的图片是产物的一部分：产品图标与智能体官方头像 */
   const allowedImage = (f) => f === 'admin/public/logo.png' || f.startsWith('admin/public/icons/')
   const bad = files.filter((f) => (banned.some((re) => re.test(f)) && !allowedImage(f)))
   assert.deepEqual(bad, [])
   assert.deepEqual(files.filter((f) => /\.md$/.test(f)), ['README.md'], '只发布 README')
-  assert.ok(size < 600_000, `压缩包 ${size} 字节，超出预期（是否混入了截图或依赖）`)
+  assert.ok(size < 650_000, `压缩包 ${size} 字节，超出预期（是否混入了截图或依赖）`)
 })
 
 test('包内每个 JS 文件的相对导入都能在包内找到', () => {

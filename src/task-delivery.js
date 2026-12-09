@@ -121,7 +121,14 @@ export class TaskDelivery {
         piece.unknown = true
         this.store.saveDelivery(record)
         try {
-          const options = { replyTo: record.fallback ? null : record.replyTo, uuid: piece.uuid, requireMessageId: true, attemptedAt: piece.attemptedAt }
+          const quoteOriginal = !record.fallback && record.receiveIdType === 'chat_id' && Boolean(record.messageId)
+          const options = {
+            replyTo: record.fallback ? null : (quoteOriginal ? record.messageId : record.replyTo),
+            replyInThread: !quoteOriginal,
+            uuid: piece.uuid,
+            requireMessageId: true,
+            attemptedAt: piece.attemptedAt,
+          }
           const messageId = record.receiveIdType === 'open_id'
             ? await this.t.sendDirectText(record.chatId, piece.text, options)
             : await this.t.sendText(record.chatId, piece.text, options)

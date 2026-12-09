@@ -20,6 +20,7 @@ function setup(t, fakeEnv = {}, driverOpts = {}) {
     resolveLaunch: () => launch,
     probeCwd: join(t.dir, 'probe'),
     baseEnv: () => env,
+    followupIdleMs: 20,
     ...driverOpts,
   })
   const events = []
@@ -27,6 +28,32 @@ function setup(t, fakeEnv = {}, driverOpts = {}) {
   const member = { id: 'm1', agent: { registryId: 'fake-acp', cwd: t.dir, model: null, extraArgs: [] } }
   const calls = () => (existsSync(env.FAKE_LOG) ? readFileSync(env.FAKE_LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
   return { driver, env, launch, events, member, calls, types: (key) => events.filter((e) => !key || e.sessionId === key).map((e) => e.type) }
+}
+
+function waitForEvent(driver, predicate, timeoutMs = 2000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      driver.events.off('event', listener)
+      reject(new Error('等待驱动事件超时'))
+    }, timeoutMs)
+    const listener = (event) => {
+      if (!predicate(event)) return
+      clearTimeout(timer)
+      driver.events.off('event', listener)
+      resolve(event)
+    }
+    driver.events.on('event', listener)
+  })
+}
+
+function withTimeout(promise, timeoutMs = 2000) {
+  let timer
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('等待逻辑运行结束超时')), timeoutMs)
+    }),
+  ]).finally(() => clearTimeout(timer))
 }
 
 test('probe：已登录的智能体返回 ready、版本、登录方式与模型清单', async () => {
@@ -77,7 +104,7 @@ test('prompt：新会话、流式文本、用量与终态；协议外的横幅�
     assert.ok(r.acpSessionId.startsWith('fake-'))
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, 'echo: 你好')
-    assert.deepEqual(s.types('k1').filter((x) => x !== 'model'), ['turn_started', 'session', 'text', 'text', 'usage', 'done'])
+    assert.deepEqual(s.types('k1').filter((x) => x !== 'model' && x !== 'turn_state'), ['turn_started', 'session', 'text', 'text', 'usage', 'done'])
     const usage = s.events.find((e) => e.type === 'usage')
     assert.deepEqual([usage.data.tokens.input, usage.data.tokens.output], [10, 5])
     assert.equal(s.calls().find((c) => c.m === 'newSession').cwd, t.dir)
@@ -100,7 +127,135 @@ test('prompt：end_turn 无文字后接住智能体自动续接的工具更新�
     assert.equal(r.stopReason, 'end_turn')
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, 'empty-followup final')
-    assert.deepEqual(s.types('empty-followup').filter((x) => x !== 'model'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
+    assert.deepEqual(s.types('empty-followup').filter((x) => x !== 'model' && x !== 'turn_state'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：end_turn 后等待后台续接，并在最终文字后的宽限期收尾', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { emptyAnswerIdleMs: 20, backgroundWaitMs: 1000, followupIdleMs: 30 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'bg-followup', text: 'background-followup', cwd: t.dir }).then((r) => {
+      settled = true
+      return r
+    })
+    await waiting
+    assert.equal(settled, false, '后台任务等待期间不能结束逻辑运行')
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'background-followup final')
+    assert.deepEqual(
+      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
+      ['running', 'waiting_background', 'running', 'finishing'],
+    )
+    assert.equal(s.events.at(-1).type, 'done')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：prompt_only 后等待后台任务，pending 子代理不会阻塞最终文字收尾', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { promptOnlyIdleMs: 20, backgroundWaitMs: 1000, followupIdleMs: 30 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
+    const pending = s.driver.prompt({ sessionKey: 'bg-pending', text: 'background-pending', cwd: t.dir })
+    await waiting
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'background-pending final')
+    assert.deepEqual(
+      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
+      ['running', 'waiting_background', 'running', 'finishing'],
+    )
+    assert.equal(s.events.some((e) => e.type === 'tool_update' && e.data.id === 'ses_fake:call_pending'), false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：后台工具启动完成更新不能提前清除后台等待', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { promptOnlyIdleMs: 20, backgroundWaitMs: 1000, followupIdleMs: 30 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
+    const pending = s.driver.prompt({ sessionKey: 'bg-update', text: 'background-update', cwd: t.dir })
+    await waiting
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'background-update final')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：后台等待超时以 background_timeout 收尾', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '1000' }, { promptOnlyIdleMs: 10, emptyAnswerIdleMs: 10, backgroundWaitMs: 50, followupIdleMs: 10 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const started = Date.now()
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'bg-timeout', text: 'background-pending', cwd: t.dir }), 500)
+    assert.equal(r.stopReason, 'background_timeout')
+    assert.ok(Date.now() - started < 500)
+    assert.deepEqual(
+      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
+      ['running', 'waiting_background'],
+    )
+    assert.deepEqual(s.events.at(-1).data, { stopReason: 'background_timeout' })
+    assert.equal(s.events.some((e) => e.type === 'text'), false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：普通长工具在空闲超时前继续等待', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { promptOnlyIdleMs: 100, pendingToolIdleMs: 500, followupIdleMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'long-tool', text: 'prompt-only', cwd: t.dir }).then((r) => {
+      settled = true
+      return r
+    })
+    await new Promise((r) => setTimeout(r, 80))
+    assert.equal(settled, false, '普通工具尚未完成时不能收尾')
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'prompt-only final')
+    assert.deepEqual(
+      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
+      ['running', 'finishing'],
+    )
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：普通工具长时间无更新会被清理并记录警告', async () => {
+  const t = tempHome()
+  const warnings = []
+  const s = setup(t, {}, { promptOnlyIdleMs: 20, pendingToolIdleMs: 30, followupIdleMs: 20, logger: { warn: (message) => warnings.push(message) } })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const started = Date.now()
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'stale-tool', text: 'prompt-only', cwd: t.dir }), 500)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.ok(Date.now() - started < 200, '过期工具不能永久阻塞逻辑运行')
+    assert.ok(warnings.some((message) => /po1/.test(message)))
+    assert.equal(s.events.some((e) => e.type === 'text'), false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('逻辑运行：后台等待期间可以取消', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '1000' }, { promptOnlyIdleMs: 20, backgroundWaitMs: 2000, followupIdleMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
+    const pending = s.driver.prompt({ sessionKey: 'bg-cancel', text: 'background-pending', cwd: t.dir })
+    await waiting
+    assert.equal(await s.driver.cancel('bg-cancel'), true)
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'cancelled')
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.stopReason, 'cancelled')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
@@ -120,7 +275,7 @@ test('prompt_only：消息并入当前回合，等待工具与最终文字后再
     assert.equal(r.stopReason, 'end_turn')
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, 'prompt-only final')
-    assert.deepEqual(s.types('po').filter((x) => x !== 'model'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
+    assert.deepEqual(s.types('po').filter((x) => x !== 'model' && x !== 'turn_state'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
@@ -143,6 +298,10 @@ test('prompt_only：等待权限期间不结束，授权后继续接收最终文
     assert.equal(r.stopReason, 'end_turn')
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, '已授权:allow-once')
+    assert.deepEqual(
+      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
+      ['running', 'finishing'],
+    )
   } finally { await s.driver.stop(); t.cleanup() }
 })
 

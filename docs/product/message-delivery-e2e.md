@@ -82,4 +82,4 @@ OCB-CLI-8deb3e92 CONTEXT=OCB-E2E-8683319f
 - `/tmp/ocb-cli-implementation.n0gisW/parent-product-full.log`
 - `/tmp/ocb-cli-implementation.n0gisW/parent-bridge-full.log`
 
-本次通过结论覆盖应用发起 query 和智体之间的 CLI mention。真人 CLI 代发入口、Windows 原生执行与真实故障恢复未实机验收。系统安装的 skill、其他 MCP 配置与飞书应用密钥未修改。AOCI 工具接口未提供，索引维护尚未执行。
+本次通过结论覆盖应用发起 query 和智体之间的 CLI mention。真人 CLI 代发入口、Windows 原生执行与真实故障恢复未实机验收。系统安装的 skill、其他 MCP 配置与飞书应用密钥未修改。

@@ -248,6 +248,8 @@ const zh = {
     permission: '权限内容',
     decisionTitle: '权限决定',
     startedAt: '开始时间',
+    sender: '发送者',
+    sentAt: '发送时间',
     endedAt: '结束时间',
     duration: '耗时',
     totalTokens: '总 Token',

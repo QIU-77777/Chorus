@@ -318,12 +318,12 @@ test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续
     ;({ api, d } = await s.boot())
     await waitFor(async () => (await api('GET', '/api/members/alice/status')).json.state === 'running', { timeout: 15_000, what: '重启后自动运行' })
     const aborted = await waitFor(() => s.outbound().replies().find((x) => x.text.startsWith('执行已中止。')), { what: '中止说明' })
-    assert.equal(aborted.replyTo, 'om_r0')
+    assert.equal(aborted.replyTo, 'om_r1')
     assert.ok(!s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && ['Get', 'DONE'].includes(x.reaction_type.emoji_type)))
 
     // 会话仍在，新消息接着用同一个话题会话
     await s.say('alice', 'cli_a1', 'om_r2', 'whoami', { root: 'om_r0' })
-    const again = await waitFor(() => s.outbound().replies().find((x) => x.replyTo === 'om_r0' && x.id !== first.id && x.id !== aborted.id), { timeout: 15_000, what: '重启后最终文字' })
+    const again = await waitFor(() => s.outbound().replies().find((x) => x.replyTo === 'om_r2' && x.id !== first.id && x.id !== aborted.id), { timeout: 15_000, what: '重启后最终文字' })
     s.agentPids.add(whoami(again.text).pid)
     const after = (await api('GET', '/api/members/alice/sessions')).json.sessions
     assert.equal(after.length, before.length, '没有因为重启多出会话')

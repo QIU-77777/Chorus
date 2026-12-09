@@ -15,7 +15,7 @@
  * @property {string|null} error
  *
  * @typedef {object} AgentEvent  driver.events 上的事件（EventEmitter 'event'）
- * @property {'turn_started'|'session'|'model'|'text'|'thought'|'tool_call'|'tool_update'|'plan'|'usage'|'done'|'error'|'permission_request'} type
+ * @property {'turn_started'|'turn_state'|'session'|'model'|'text'|'thought'|'tool_call'|'tool_update'|'plan'|'usage'|'done'|'error'|'permission_request'} type
  *   model 每回合一条：{model, thoughtLevel} 是这一回合实际生效的取值
  * @property {string} sessionId  桥接会话 id（prompt 的 sessionKey）
  * @property {object} data
@@ -97,9 +97,12 @@ export function buildRedactor(env = {}, extra = []) {
  * @param {string} [o.clientVersion]
  * @param {number} [o.promptOnlyIdleMs] prompt_only 后等待会话闲置的时长
  * @param {number} [o.emptyAnswerIdleMs] end_turn 没有文字时等待智能体自动续接的闲置时长
+ * @param {number} [o.followupIdleMs] 最终文字出现后的收尾宽限期
+ * @param {number} [o.backgroundWaitMs] 后台任务最长等待时间
+ * @param {number} [o.pendingToolIdleMs] 普通工具调用未更新超时
  * @returns {AgentDriver}
  */
-export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 5_000 }) {
+export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 5_000, followupIdleMs = 5_000, backgroundWaitMs = 600_000, pendingToolIdleMs = 180_000 }) {
   const log = logger || console
   const events = new EventEmitter()
   events.setMaxListeners(50)
@@ -126,29 +129,113 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   const emit = (type, sessionId, data = {}, turn = turns.get(sessionId)) =>
     events.emit('event', { type, sessionId, data, ...(turn?.turnId ? { turnId: turn.turnId } : {}), ...(turn?.runId ? { runId: turn.runId } : {}) })
 
-  function clearPromptOnlyIdle(turn) {
+  function clearIdleTimer(turn) {
     if (!turn?.idleTimer) return
     clearTimeout(turn.idleTimer)
     turn.idleTimer = null
   }
 
-  function schedulePromptOnlyIdle(turn) {
-    if (!turn?.promptOnly || turn.ended || turn.cancelled) return
-    clearPromptOnlyIdle(turn)
-    const remaining = Math.max(0, (turn.idleMs || promptOnlyIdleMs) - (Date.now() - turn.lastActivityAt))
+  function setTurnState(turn, state, reason) {
+    if (!turn || turn.ended || turn.cancelled || (turn.state === state && !reason)) return
+    turn.state = state
+    emit('turn_state', turn.sessionKey, reason ? { state, reason } : { state }, turn)
+  }
+
+  function finishTurn(turn, stopReason) {
+    if (!turn || turn.ended) return
+    turn.ended = true
+    clearIdleTimer(turn)
+    turn.backgroundUntil = null
+    turn.finish({ stopReason })
+  }
+
+  function hasPendingOrdinaryTools(turn) {
+    for (const id of turn.pendingTools.keys()) if (!turn.backgroundToolIds.has(id)) return true
+    return false
+  }
+
+  function nextPendingToolExpiry(turn) {
+    let earliest = null
+    for (const [id, updatedAt] of turn.pendingTools) {
+      if (turn.backgroundToolIds.has(id)) continue
+      const expiry = updatedAt + pendingToolIdleMs
+      if (earliest === null || expiry < earliest) earliest = expiry
+    }
+    return earliest
+  }
+
+  function cleanupExpiredTools(turn) {
+    const now = Date.now()
+    for (const [id, updatedAt] of turn.pendingTools) {
+      if (turn.backgroundToolIds.has(id) || now - updatedAt < pendingToolIdleMs) continue
+      turn.pendingTools.delete(id)
+      log.warn?.(`普通工具 ${id} 长时间无更新，已清理`)
+    }
+  }
+
+  function enterFinishing(turn) {
+    turn.promptOnly = false
+    turn.promptOnlyUntil = null
+    turn.emptyUntil = null
+    turn.finishAt = Date.now() + followupIdleMs
+    setTurnState(turn, 'finishing')
+  }
+
+  function resumeFromBackground(turn) {
+    if (turn.backgroundUntil === null) return
+    turn.backgroundUntil = null
+    setTurnState(turn, 'running')
+    if (turn.promptOnly && !turn.sawAgentText) turn.promptOnlyUntil = Date.now() + turn.idleMs
+  }
+
+  function scheduleIdle(turn) {
+    clearIdleTimer(turn)
+    if (!turn || turn.ended || turn.cancelled) return
+    const now = Date.now()
+    const deadlines = []
+    if (turn.backgroundUntil !== null && !turn.pendingPermissions.size) {
+      deadlines.push({ at: turn.backgroundUntil, run: () => finishTurn(turn, 'background_timeout') })
+    }
+    const toolExpiry = nextPendingToolExpiry(turn)
+    if (toolExpiry !== null) {
+      deadlines.push({ at: toolExpiry, run: () => { cleanupExpiredTools(turn); scheduleIdle(turn) } })
+    }
+    if (!turn.pendingPermissions.size && turn.backgroundUntil === null) {
+      if (turn.promptOnly) {
+        if (!hasPendingOrdinaryTools(turn)) deadlines.push({ at: turn.promptOnlyUntil, run: () => finishTurn(turn, 'end_turn') })
+      } else if (turn.promptDone) {
+        if (!hasPendingOrdinaryTools(turn)) {
+          if (turn.state === 'finishing' || turn.sawAgentText) deadlines.push({ at: turn.finishAt ?? now + followupIdleMs, run: () => finishTurn(turn, 'end_turn') })
+          else if (turn.emptyUntil !== null) deadlines.push({ at: turn.emptyUntil, run: () => finishTurn(turn, 'end_turn') })
+        }
+      }
+    }
+    if (!deadlines.length) return
+    deadlines.sort((a, b) => a.at - b.at)
     turn.idleTimer = setTimeout(() => {
       turn.idleTimer = null
-      if (turn.ended || turn.cancelled || turn.pendingTools.size || turn.pendingPermissions.size) return
-      turn.promptOnly = false
-      turn.finishPromptOnly('end_turn')
-    }, remaining)
+      if (turn.ended || turn.cancelled) return
+      deadlines[0].run()
+    }, Math.max(0, deadlines[0].at - now))
     turn.idleTimer.unref?.()
   }
 
   function noteTurnActivity(turn) {
     if (!turn || turn.ended) return
     turn.lastActivityAt = Date.now()
-    schedulePromptOnlyIdle(turn)
+    scheduleIdle(turn)
+  }
+
+  function isBackgroundTool(u) {
+    const label = `${u.kind || ''} ${u.title || ''}`.toLowerCase()
+    return /subagent|background|子代理|后台/.test(label) || /^ses_[^:]+:call_/.test(String(u.toolCallId || ''))
+  }
+
+  function markBackground(turn) {
+    turn.backgroundUntil = Date.now() + backgroundWaitMs
+    turn.finishAt = null
+    turn.emptyUntil = null
+    setTurnState(turn, 'waiting_background')
   }
 
   // ---------- 来自智能体的通知与请求 ----------
@@ -159,8 +246,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     const turn = turns.get(key)
     // 恢复会话时智能体会重放历史：那不是新内容，丢弃
     if (!s || s.loading || !turn || turn.ended) return
-    noteTurnActivity(turn)
     const u = n.update || {}
+    const terminalTool = u.status === 'completed' || u.status === 'failed'
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         if (u.content?.type === 'text' && u.content.text) {
@@ -171,19 +258,59 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           // 可能落在回合第一块之后，按位置判断会漏。
           if (s.startupText && u.content.text === s.startupText) break
           turn.sawAgentText = true
+          turn.lastTextAt = Date.now()
+          resumeFromBackground(turn)
+          if (turn.promptDone && !hasPendingOrdinaryTools(turn) && !turn.pendingPermissions.size) enterFinishing(turn)
           emit('text', key, { delta: u.content.text, messageId: u.messageId || null })
         }
         break
       case 'agent_thought_chunk':
         if (u.content?.type === 'text' && u.content.text) emit('thought', key, { delta: u.content.text })
         break
-      case 'tool_call':
-        if (u.status !== 'completed' && u.status !== 'failed') turn.pendingTools.add(u.toolCallId)
+      case 'tool_call': {
+        const background = isBackgroundTool(u)
+        turn.lastToolAt = Date.now()
+        if (!terminalTool) turn.pendingTools.set(u.toolCallId, Date.now())
+        if (background) {
+          turn.backgroundToolIds.add(u.toolCallId)
+          markBackground(turn)
+        } else {
+          resumeFromBackground(turn)
+          turn.finishAt = null
+          if (turn.state === 'finishing') setTurnState(turn, 'running')
+        }
         emit('tool_call', key, toolData(u))
         break
-      case 'tool_call_update':
-        if (u.status === 'completed' || u.status === 'failed') turn.pendingTools.delete(u.toolCallId)
+      }
+      case 'tool_call_update': {
+        const wasBackground = turn.backgroundToolIds.has(u.toolCallId)
+        turn.lastToolAt = Date.now()
+        if (terminalTool) {
+          turn.pendingTools.delete(u.toolCallId)
+          turn.backgroundToolIds.delete(u.toolCallId)
+        } else if (turn.pendingTools.has(u.toolCallId)) {
+          turn.pendingTools.set(u.toolCallId, Date.now())
+        }
+        if (!wasBackground) resumeFromBackground(turn)
+        if (turn.promptDone && !hasPendingOrdinaryTools(turn) && !turn.pendingPermissions.size) {
+          if (turn.sawAgentText) enterFinishing(turn)
+          else if (turn.promptOnly) {
+            turn.promptOnlyUntil = Date.now() + turn.idleMs
+            setTurnState(turn, 'running')
+          } else {
+            turn.emptyUntil = Date.now() + emptyAnswerIdleMs
+            setTurnState(turn, 'running')
+          }
+        }
         emit('tool_update', key, toolData(u))
+        break
+      }
+      case 'subagent_update':
+        markBackground(turn)
+        break
+      case 'state_update':
+        if (/waiting_background|background|waiting/i.test(String(u.state || ''))) markBackground(turn)
+        else resumeFromBackground(turn)
         break
       case 'plan':
         emit('plan', key, { entries: u.entries || [] })
@@ -194,6 +321,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       default:
         break
     }
+    noteTurnActivity(turn)
   }
 
   function toolData(u) {
@@ -215,7 +343,11 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     return new Promise((resolve) => {
       const turn = turns.get(key)
       perms.set(id, { resolve, sessionKey: key, turn })
-      if (turn && !turn.ended) turn.pendingPermissions.add(id)
+      if (turn && !turn.ended) {
+        turn.pendingPermissions.add(id)
+        resumeFromBackground(turn)
+        noteTurnActivity(turn)
+      }
       const tc = req.toolCall || {}
       emit('permission_request', key, {
         id,
@@ -395,42 +527,55 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   async function runTurn(req, turn) {
     const { sessionKey, text } = req
     emit('turn_started', sessionKey, {})
+    setTurnState(turn, 'running')
     try {
       const p = await ensureProc()
       const { s, resumed } = await ensureSession(p, { ...req, cwd: req.cwd || member?.agent?.cwd })
       // 档案改了下一条消息生效：每回合都把模型与思考强度对齐到当前档案
       await syncConfig(p, s, sessionKey)
-      let res = await Promise.race([p.prompt({ sessionId: s.acpId, prompt: [{ type: 'text', text }] }), turn.aborted])
-      if (res.stopReason === 'prompt_only') {
-        turn.promptOnly = true
-        turn.idleMs = promptOnlyIdleMs
-        turn.lastActivityAt = Date.now()
-        schedulePromptOnlyIdle(turn)
-        const stopReason = await Promise.race([turn.promptOnlyDone, turn.aborted])
-        res = { ...res, stopReason }
-      } else if (res.stopReason === 'end_turn' && !turn.sawAgentText && emptyAnswerIdleMs > 0) {
-        // 某些 ACP 适配器会在 end_turn 后自动处理后台通知并续接输出；空回答时保留回合，避免后续文字被丢弃。
-        turn.promptOnly = true
-        turn.idleMs = emptyAnswerIdleMs
-        turn.lastActivityAt = Date.now()
-        schedulePromptOnlyIdle(turn)
-        const stopReason = await Promise.race([turn.promptOnlyDone, turn.aborted])
-        res = { ...res, stopReason }
+      const outcome = await Promise.race([
+        p.prompt({ sessionId: s.acpId, prompt: [{ type: 'text', text }] }).then((res) => ({ kind: 'prompt', res })),
+        turn.finished.then((result) => ({ kind: 'finished', result })),
+        turn.aborted,
+      ])
+      if (outcome.kind === 'prompt') {
+        const res = outcome.res
+        turn.promptDone = true
+        const u = res.usage
+        if (u) {
+          emit('usage', sessionKey, {
+            tokens: { input: u.inputTokens || 0, output: u.outputTokens || 0, reasoning: u.thoughtTokens || 0, cacheRead: u.cachedReadTokens || 0 },
+          })
+        }
+        if (res.stopReason === 'prompt_only') {
+          turn.promptOnly = !turn.sawAgentText
+          turn.idleMs = promptOnlyIdleMs
+          turn.promptOnlyUntil = Date.now() + promptOnlyIdleMs
+        }
+        if (res.stopReason !== 'end_turn' && res.stopReason !== 'prompt_only') {
+          finishTurn(turn, res.stopReason)
+        } else {
+          if (turn.backgroundUntil === null && res.stopReason === 'end_turn' && !turn.sawAgentText && emptyAnswerIdleMs > 0) {
+            turn.emptyUntil = Date.now() + emptyAnswerIdleMs
+          }
+          if (turn.backgroundUntil === null && !turn.promptOnly && turn.emptyUntil === null) {
+            if (turn.sawAgentText) enterFinishing(turn)
+            else finishTurn(turn, res.stopReason)
+          } else if (turn.backgroundUntil !== null) {
+            setTurnState(turn, 'waiting_background')
+          }
+        }
+        scheduleIdle(turn)
       }
-      clearPromptOnlyIdle(turn)
+      const result = await Promise.race([turn.finished, turn.aborted])
+      clearIdleTimer(turn)
       cancelPermissions(sessionKey)
-      const u = res.usage
-      if (u) {
-        emit('usage', sessionKey, {
-          tokens: { input: u.inputTokens || 0, output: u.outputTokens || 0, reasoning: u.thoughtTokens || 0, cacheRead: u.cachedReadTokens || 0 },
-        })
-      }
-      const stopReason = turn.cancelled ? 'cancelled' : res.stopReason
+      const stopReason = turn.cancelled ? 'cancelled' : result.stopReason
       turn.ended = true
       emit('done', sessionKey, { stopReason }, turn)
       return { stopReason, acpSessionId: s.acpId, resumed }
     } catch (rawErr) {
-      clearPromptOnlyIdle(turn)
+      clearIdleTimer(turn)
       cancelPermissions(sessionKey)
       // 进程退出时连接先于退出事件关闭，SDK 报的是「连接已关闭」；统一成进程退出的说明
       const closed = /connection closed/i.test(rawErr.message || '')
@@ -486,7 +631,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       stopping = true
       for (const [key, t] of turns) {
         t.cancelled = true
-        clearPromptOnlyIdle(t)
+        clearIdleTimer(t)
         t.abort(Object.assign(new Error('成员已停止'), { code: 'stopped' }))
         void key
       }
@@ -505,23 +650,33 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         await cur.done.catch(() => {})
       }
       let abort
-      let finishPromptOnly
-      const promptOnlyDone = new Promise((resolve) => { finishPromptOnly = resolve })
+      let finish
+      const finished = new Promise((resolve) => { finish = resolve })
       const turn = {
+        sessionKey: req.sessionKey,
         cancelled: false,
         turnId: req.turnId,
         runId: req.runId,
         ended: false,
         done: null,
+        state: null,
+        promptDone: false,
         promptOnly: false,
         idleMs: promptOnlyIdleMs,
+        promptOnlyUntil: null,
+        emptyUntil: null,
+        finishAt: null,
+        backgroundUntil: null,
+        backgroundToolIds: new Set(),
         sawAgentText: false,
+        lastTextAt: 0,
+        lastToolAt: 0,
         lastActivityAt: Date.now(),
-        pendingTools: new Set(),
+        pendingTools: new Map(),
         pendingPermissions: new Set(),
         idleTimer: null,
-        promptOnlyDone,
-        finishPromptOnly,
+        finished,
+        finish,
         aborted: new Promise((_, reject) => {
           abort = reject
         }),
@@ -548,6 +703,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           log.warn?.(`发送取消失败: ${err.message}`)
         }
       }
+      turn.abort(Object.assign(new Error('已取消'), { code: 'cancelled' }))
       // 智能体不响应取消：强制结束进程，回合以 cancelled 收尾，下次 prompt 自动重启
       const t = setTimeout(() => {
         if (turns.get(sessionKey) === turn && proc) {
@@ -565,6 +721,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       if (!p) return false
       perms.delete(id)
       p.turn?.pendingPermissions.delete(id)
+      if (p.turn?.promptOnly) p.turn.promptOnlyUntil = Date.now() + p.turn.idleMs
       noteTurnActivity(p.turn)
       p.resolve({ outcome: optionId ? { outcome: 'selected', optionId } : { outcome: 'cancelled' } })
       return true

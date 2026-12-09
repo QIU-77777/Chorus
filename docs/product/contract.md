@@ -713,12 +713,12 @@ Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任�
 
 | 智体 | 说明 |
 |---|---|
-| `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
+| `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage turn_state done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
 | `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult` |
 | `login({methodId, signal, onInteraction})` | 走 ACP `authenticate`；`onInteraction({url?, code?, message?})` 回调给 flow 展示 |
 | `start(member, {env, redactions?, vars?})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd`（环境主目录）。启动时先把档案里 MCP 的 `{{env.KEY}}` 用 `vars` 解析一遍，缺变量抛 `mcp_env_missing` |
 | `stop()` | 终止子进程（经 `platform.process.terminate`） |
-| `prompt({sessionKey, text, cwd?, resume?})` | 一轮对话，resolve 时 `{stopReason}`；忙时按「排队，或取消当前回合后重发」处理（决策 4）。每轮开始前把当前档案的 `model` 与 `thoughtLevel` 与该会话上次已知值比较，不同则 `session/set_config_option`（`category:"model"` / `"thought_level"`）；失败只记日志，不中断任务。实际生效的取值经 `model` 事件报给上层（`{model, thoughtLevel}`） |
+| `prompt({sessionKey, text, cwd?, resume?})` | 一次逻辑运行，resolve 时 `{stopReason}`；可覆盖多个 ACP prompt 回合和智能体自动续接。忙时按「排队，或取消当前回合后重发」处理（决策 4）。每轮开始前把当前档案的 `model` 与 `thoughtLevel` 与该会话上次已知值比较，不同则 `session/set_config_option`（`category:"model"` / `"thought_level"`）；失败只记日志，不中断任务。实际生效的取值经 `model` 事件报给上层（`{model, thoughtLevel}`）。后台任务续接见 [agent-followup.md](agent-followup.md) |
 | `cancel(sessionKey)` | 取消当前回合 |
 | `answerPermission(permissionRequestId, optionId\|null)` | 回答 `session/request_permission`；`null` 表示取消 |
 
@@ -764,6 +764,7 @@ Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任�
 
 - `AgentDriver.start(member, {env, redactions?})`：`redactions` 可选，来自 `IdentityEnv.buildEnv`，用于从智能体 stderr 日志里抹掉明文；另外名字含 TOKEN / SECRET / PASSWORD / PRIVATE / API_KEY 的环境变量值也会被抹掉。
 - `AgentDriver.prompt` 额外接受 `acpSessionId`、`model`、`onBusy`、`turnId`，resolve 值额外带 `acpSessionId`、`resumed`。`turnId` 由普通任务身份生成，随驱动和桥接事件传递；旧回合的事件不能更改新回合。`login` 的 `onInteraction` 额外带 `command`（终端类登录要用户在终端运行的整行命令）。
+- `turn_state` 事件报告逻辑运行状态 `running`、`waiting_background`、`finishing`。后台任务等待期间继续接收同一会话的续接更新，最终文字交付前不发送空回答占位文字。状态机、超时与 ACP v1/v2 兼容规则见 [agent-followup.md](agent-followup.md)。
 - 智能体进程意外退出：进行中的回合以 `error` 事件收尾，`events` 触发 `'exit'`；下一次 `prompt` 自动重启进程并恢复会话。智体状态不因此变为 `error`（只有 `start` 失败才会）。
 - 登录 flow（kind `agent.login`）的 `data`：`{message?:string, url?:string, code?:string, command?:string}`，`awaiting_user` 状态下前端把 `command` 显示成可复制的终端命令，flow 每 4 秒自动检测登录是否完成，10 分钟超时（`login_timeout`）。
 - SSE `agents.updated` 除逐个智能体的 `{registryId, state}` 外，整轮扫描结束时再发一条 `{registryId:'*', state:'scanned', scanId}`。

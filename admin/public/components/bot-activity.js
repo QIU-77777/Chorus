@@ -316,7 +316,7 @@ export function SessionPage({ route }) {
     </div>`
   }
 
-  return html`<div class="page form-page">
+  return html`<div class="page run-page">
     <p style="margin-bottom:12px"><a class="back-link" href=${back} data-testid="session-back"><${IconBack} /> ${m ? m.name : t.sessions.back}</a></p>
     <div class="run-head">
       <div class="row" style="gap:12px">
@@ -333,18 +333,19 @@ export function SessionPage({ route }) {
       </dl>
     </div>
     <section class="card">
-      <div class="section">
+      <div class=${`section ${trace ? 'trace-page-section' : ''}`}>
         ${trace ? null : html`<h2>${t.sessions.timeline}</h2>`}
         ${trace
           ? html`<div data-testid="session-trace">
-              <${TraceView} turns=${trace.turns} />
-              ${trace.nextCursor
-                ? html`<div>
-                    <button class="btn btn-sm" onClick=${loadEarlierTrace} disabled=${traceLoading} data-testid="trace-load-earlier">
+              <${TraceView}
+                turns=${trace.turns}
+                className="trace-view-page"
+                actions=${trace.nextCursor
+                  ? html`<button class="btn btn-sm" onClick=${loadEarlierTrace} disabled=${traceLoading} data-testid="trace-load-earlier">
                       ${traceLoading ? t.common.loading : t.trace.loadEarlier}
-                    </button>
-                  </div>`
-                : null}
+                    </button>`
+                  : null}
+              />
             </div>`
           : error
             ? html`<${ErrorBlock} error=${error} onRetry=${() => loadMessages()} />`

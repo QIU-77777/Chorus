@@ -51,4 +51,4 @@ ACP 创建、load、resume 会话时，标准 `mcpServers` 字段传空数组。
 
 代码未提交。系统已安装的 skill、其他 MCP 配置、环境变量字段与 GitHub 身份未修改。真实测试仅操作已授权测试群和当前 Chorus；旧 app 服务保持停止，lil-o.serve 与旧配置、历史文件保留。
 
-Windows 原生 CLI 子进程、真人 CLI 代发入口与 AOCI 索引维护待验证或处理。
+Windows 原生 CLI 子进程与真人 CLI 代发入口待验证或处理。

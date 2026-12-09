@@ -182,7 +182,7 @@ export function RunPage({ route }) {
     setBusy(false)
   }
 
-  return html`<div class="page form-page">
+  return html`<div class="page run-page">
     <p style="margin-bottom:12px"><a class="back-link" href=${back} data-testid="run-back"><${IconBack} /> ${m ? m.name : t.run.back}</a></p>
     <div class="run-head">
       <div class="row" style="gap:12px">
@@ -206,10 +206,10 @@ export function RunPage({ route }) {
       </dl>
     </div>
     <section class="card">
-      <div class="section">
+      <div class=${`section ${trace ? 'trace-page-section' : ''}`}>
         ${trace ? null : html`<h2>${t.run.timeline}</h2>`}
         ${trace
-          ? html`<div data-testid="run-trace"><${TraceView} turn=${trace.turn} truncated=${trace.truncated} /></div>`
+          ? html`<div data-testid="run-trace"><${TraceView} turn=${trace.turn} truncated=${trace.truncated} className="trace-view-page" /></div>`
           : (data.events || []).length
             ? html`<div class="timeline" data-testid="run-timeline">
                 ${(data.events || []).map((e, i) => html`<${EventRow} key=${i} event=${e} last=${i === data.events.length - 1} />`)}

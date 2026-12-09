@@ -86,6 +86,42 @@ async function assertLocalScroll(page, scrollSelector, fixedSelector) {
   await scroller.evaluate((el) => { el.scrollTop = 0 })
 }
 
+/** 混合滚动：页头随页面滚走，轨迹卡片触顶后固定并内部滚动 */
+async function assertStickyTraceScroll(page, pageSelector, headSelector) {
+  await page.locator(pageSelector).first().waitFor()
+  const card = page.locator('.run-page > section.card')
+  await card.locator('.trace-view').waitFor()
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const head = page.locator(headSelector).first()
+  const sticky = await card.evaluate((el) => ({ position: getComputedStyle(el).position, top: getComputedStyle(el).top, height: el.getBoundingClientRect().height, viewport: innerHeight }))
+  assert.equal(sticky.position, 'sticky', JSON.stringify(sticky))
+  assert.equal(sticky.top, '0px', JSON.stringify(sticky))
+  assert.ok(Math.abs(sticky.height - sticky.viewport) <= 1, JSON.stringify(sticky))
+
+  const beforeY = (await head.boundingBox()).y
+  await page.evaluate(() => window.scrollTo(0, document.querySelector('.run-head').getBoundingClientRect().bottom + 40))
+  await page.waitForFunction(() => document.querySelector('.run-page > section.card').getBoundingClientRect().top <= 1)
+  await page.waitForFunction(() => {
+    const card = document.querySelector('.run-page > section.card')
+    return card.querySelector('.trace-view').getBoundingClientRect().height >= card.clientHeight - 1
+  })
+  const cardBox = await card.boundingBox()
+  assert.ok(Math.abs(cardBox.y) <= 1, `轨迹卡片应触顶固定：${JSON.stringify(cardBox)}`)
+  assert.ok((await head.boundingBox()).y < beforeY, '页头应随页面滚走')
+
+  const workspace = card.locator('.trace-workspace')
+  assert.equal(await workspace.evaluate((el) => getComputedStyle(el).overflowY), 'auto', '轨迹列表应启用内部滚动')
+  const overflow = await workspace.evaluate((el) => el.scrollHeight > el.clientHeight + 1)
+  if (overflow) {
+    const windowY = await page.evaluate(() => window.scrollY)
+    await workspace.evaluate((el) => { el.scrollTop = el.scrollHeight })
+    assert.ok(await workspace.evaluate((el) => el.scrollTop > 0), '轨迹列表应可内部滚动')
+    assert.equal(await page.evaluate(() => window.scrollY), windowY, '内部滚动不应移动页面')
+    await workspace.evaluate((el) => { el.scrollTop = 0 })
+  }
+  await page.evaluate(() => window.scrollTo(0, 0))
+}
+
 /** 页面可见文字里不得出现旧术语，也不得出现缺失文案的占位符、标签源码或对象 */
 async function assertClean(page) {
   const text = await page.locator('body').innerText()
@@ -190,6 +226,40 @@ test('真实后端：创建 Bot 后左栏与 Bot 页按新形态显示，启动�
   await page.getByTestId('inbox-count').waitFor()
   await assertClean(page)
   await page.ctx.close()
+})
+
+test('左上角 Chorus 标题加粗，其他侧栏导航保持常规字重', skip, async () => {
+  const page = await newPage()
+  try {
+    await page.goto(mockUrl('1'))
+    await page.locator('.side-brand').waitFor()
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      for (const width of [1200, 390]) {
+        await page.setViewportSize({ width, height: 800 })
+        const style = await page.locator('.side-brand').evaluate((el) => {
+          const brand = getComputedStyle(el)
+          const nav = getComputedStyle(document.querySelector('.side-nav a'))
+          return {
+            brandWeight: Number(brand.fontWeight),
+            navWeight: Number(nav.fontWeight),
+            brandFamily: brand.fontFamily,
+            navFamily: nav.fontFamily,
+            fontSize: brand.fontSize,
+            fits: el.scrollWidth <= el.clientWidth + 1,
+          }
+        })
+        assert.ok(style.brandWeight >= 600 && style.brandWeight > style.navWeight, JSON.stringify(style))
+        assert.equal(style.navWeight, 400)
+        assert.equal(style.brandFamily, style.navFamily)
+        assert.equal(style.fontSize, '16px')
+        assert.equal(style.fits, true)
+      }
+    }
+    await assertClean(page)
+  } finally {
+    await page.ctx.close()
+  }
 })
 
 test('模拟层：左栏与 Bot 列表——状态字形、一行活动摘要、待处理角标', skip, async () => {
@@ -495,7 +565,7 @@ test('模拟层：工作台右栏三块、运行详情事实头与轨迹、实�
   await page.waitForURL(/#\/runs\/r_live/)
   await page.getByTestId('run-back').locator('svg').waitFor()
   await page.getByTestId('run-facts').waitFor()
-  await assertLocalScroll(page, '.form-page > section.card', '.run-head')
+  await assertStickyTraceScroll(page, '.run-page', '.run-head')
   const facts = await page.getByTestId('run-facts').innerText()
   assert.match(facts, /触发/)
   assert.match(facts, /档案/)
@@ -507,6 +577,9 @@ test('模拟层：工作台右栏三块、运行详情事实头与轨迹、实�
   await page.evaluate(() => window.__chorusMock.advanceRun('r_live', 2))
   await page.waitForFunction((n) => document.querySelectorAll('[data-testid="run-trace"] .trace-event-row').length > n, before)
   assert.match(await trace.innerText(), /run_tests|修改|支付/)
+  await trace.locator('.trace-event-row').filter({ hasText: 'ASSISTANT' }).first().click()
+  await trace.locator('.trace-inspector').waitFor()
+  assert.match(await trace.getByTestId('trace-inspector').innerText(), /ASSISTANT/)
   await shotForDocs(page, '21-run-detail')
   await assertClean(page)
   await page.ctx.close()
@@ -520,9 +593,16 @@ test('模拟层：运行轨迹显示紧凑三泳道，可查看上下文详情�
   assert.equal(await trace.locator('.trace-timeline').count(), 0, '轨迹默认不显示三泳道时间线')
   await trace.getByText(/登录页在深色模式下按钮看不清/).first().waitFor()
 
+  const user = trace.getByRole('button', { name: /USER.*登录页在深色模式下/s })
+  await user.click()
+  const inspector = trace.getByTestId('trace-inspector')
+  assert.match(await inspector.locator('.trace-prose').innerText(), /登录页在深色模式下按钮看不清，能看看吗？/)
+  assert.match(await inspector.locator('.trace-inspector-facts').innerText(), /发送者\s*陈琳/)
+  await inspector.getByRole('button', { name: '关闭详情' }).click()
+  await inspector.waitFor({ state: 'hidden' })
+
   const context = trace.locator('.trace-event-context')
   await context.click()
-  const inspector = trace.getByTestId('trace-inspector')
   await inspector.getByText(/你是小C/).waitFor()
   await inspector.getByRole('button', { name: '关闭详情' }).click()
 
@@ -550,7 +630,7 @@ test('模拟层：会话详情使用多轮轨迹，用户消息分隔轮次，�
   await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
   await page.waitForURL(/#\/m\/atlas\/sessions\//)
   await page.getByTestId('session-back').locator('svg').waitFor()
-  await assertLocalScroll(page, '.form-page > section.card', '.run-head')
+  await assertStickyTraceScroll(page, '.run-page', '.run-head')
   const facts = await page.getByTestId('session-facts').innerText()
   assert.match(facts, /来源/)
   assert.match(facts, /时间/)
@@ -561,6 +641,14 @@ test('模拟层：会话详情使用多轮轨迹，用户消息分隔轮次，�
   await trace.getByText(/登录页在深色模式下按钮看不清/).first().waitFor()
   await trace.getByText(/好的，改完跑一下测试/).first().waitFor()
   await trace.getByText(/按钮的文字颜色写死了/).first().waitFor()
+  const user = trace.getByRole('button', { name: /USER.*好的，改完跑一下测试/s })
+  await user.click()
+  const inspector = trace.getByTestId('trace-inspector')
+  assert.equal(await inspector.locator('.trace-prose').innerText(), '好的，改完跑一下测试。')
+  await inspector.getByRole('button', { name: '关闭详情' }).click()
+  await inspector.waitFor({ state: 'hidden' })
+  await trace.locator('.trace-event-row').filter({ hasText: 'Read · src/login.css' }).first().click()
+  await inspector.getByText(/src\/login\.css/).waitFor()
   const link = page.getByTestId('session-open-chat')
   assert.match(await link.getAttribute('href'), /applink\.feishu\.cn\/client\/chat\/open\?openChatId=oc_1/)
   await shotForDocs(page, '22-session-detail')
@@ -568,6 +656,52 @@ test('模拟层：会话详情使用多轮轨迹，用户消息分隔轮次，�
   await page.waitForURL(/#\/m\/atlas\/workspace$/)
   await assertClean(page)
   await page.ctx.close()
+})
+
+test('运行和会话详情共用容器内的两栏，全局滚动与关闭详情保持容器边界', skip, async () => {
+  const page = await newPage({ viewport: { width: 1600, height: 900 } })
+  try {
+    for (const mode of ['run', 'session']) {
+      if (mode === 'run') await page.goto(mockUrl('1', '#/runs/r_done_1?m=atlas'))
+      else {
+        await page.goto(mockUrl('1', '#/m/atlas/workspace'))
+        await page.getByTestId('session-list').getByText('修复登录页的样式回归').click()
+      }
+      const trace = page.getByTestId(mode === 'run' ? 'run-trace' : 'session-trace')
+      await trace.waitFor()
+      const workspace = trace.locator('.trace-workspace')
+      const fullWidth = (await workspace.boundingBox()).width
+      await trace.locator('.trace-event-tool_call').first().click()
+      const inspector = trace.getByTestId('trace-inspector')
+      await inspector.waitFor({ state: 'visible' })
+      assert.equal(await inspector.evaluate((el) => getComputedStyle(el).position), 'static', mode)
+      const check = async () => {
+        const layout = await trace.evaluate((el) => {
+          const box = (selector) => el.querySelector(selector).getBoundingClientRect().toJSON()
+          return { view: box('.trace-view'), workspace: box('.trace-workspace'), panel: box('.trace-inspector'), search: box('.trace-search'), card: el.closest('.card').getBoundingClientRect().toJSON() }
+        })
+        assert.ok(layout.workspace.right <= layout.panel.left + 1, JSON.stringify({ mode, layout }))
+        assert.ok(layout.search.right <= layout.panel.left + 1, JSON.stringify({ mode, layout }))
+        assert.ok(Math.abs(layout.view.top - layout.panel.top) <= 1, JSON.stringify({ mode, layout }))
+        assert.ok(Math.abs(layout.view.bottom - layout.panel.bottom) <= 1, JSON.stringify({ mode, layout }))
+        assert.ok(layout.panel.bottom <= layout.card.bottom + 1, JSON.stringify({ mode, layout }))
+        assert.ok(layout.panel.right <= layout.card.right + 1, JSON.stringify({ mode, layout }))
+      }
+      await check()
+      await page.evaluate(() => window.scrollTo(0, 100))
+      await page.waitForFunction(() => scrollY === 100)
+      await check()
+      await page.evaluate(() => window.scrollTo(0, document.querySelector('.run-page > .card').getBoundingClientRect().top + scrollY))
+      await page.waitForFunction(() => document.querySelector('.run-page > .card').getBoundingClientRect().top <= 1)
+      await check()
+      await inspector.getByRole('button', { name: '关闭详情' }).click()
+      await inspector.waitFor({ state: 'hidden' })
+      assert.ok((await workspace.boundingBox()).width >= fullWidth - 1, mode)
+    }
+    await assertClean(page)
+  } finally {
+    await page.ctx.close()
+  }
 })
 
 test('模拟层：会话轨迹分页加载更早轮次，搜索覆盖已加载轮次并按会话过滤刷新', skip, async () => {

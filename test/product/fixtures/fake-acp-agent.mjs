@@ -8,12 +8,16 @@
  *   FAKE_AUTH           agent（默认，authMethods 为 agent 类型）| terminal（终端类型）| none
  *   FAKE_RESUME         =1：声明 sessionCapabilities.resume；否则只声明 loadSession
  *   FAKE_BANNER         =1：启动时往 stdout 打印一行非 JSON 横幅
+ *   FAKE_BACKGROUND_FOLLOWUP_DELAY_MS  后台续接文字延迟（默认 80ms）
  *   FAKE_LOG            把收到的关键请求以 JSON 行追加到这个文件（测试断言用）
  * 提示词关键字
  *   slow     分 20 块慢速输出，期间响应 session/cancel
  *   prompt-only  立即返回 prompt_only，随后继续发送工具更新与最终文字
  *   prompt-only-perm  立即返回 prompt_only，随后请求权限并输出最终文字
  *   empty-followup  立即返回 end_turn 且不输出文字，随后自动发送工具更新与最终文字
+ *   background-followup  发已完成的子代理工具调用后返回 end_turn，随后延迟发送最终文字
+ *   background-pending   发未完成的子代理工具调用后返回 prompt_only，随后延迟发送最终文字
+ *   background-update    发子代理工具调用及启动完成更新后返回 prompt_only，随后延迟发送最终文字
  *   tool     先发 tool_call，再发 tool_call_update(completed)
  *   perm     发 session/request_permission，按用户选择继续或拒绝
  *   crash    直接以退出码 7 退出
@@ -34,6 +38,8 @@ const requireAuth = process.env.FAKE_REQUIRE_AUTH === '1'
 const authMode = process.env.FAKE_AUTH || 'agent'
 const log = (o) => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + '\n')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const configuredBackgroundFollowupDelay = Number(process.env.FAKE_BACKGROUND_FOLLOWUP_DELAY_MS)
+const backgroundFollowupDelayMs = Number.isFinite(configuredBackgroundFollowupDelay) ? configuredBackgroundFollowupDelay : 80
 
 if (process.env.FAKE_BANNER === '1') process.stdout.write('fake-acp-agent starting up (not json)\n')
 
@@ -174,6 +180,41 @@ class FakeAgent {
 
     if (text.includes('crash')) process.exit(7)
     if (text.includes('error')) throw acp.RequestError.internalError(undefined, '假智能体内部错误')
+
+    if (text.includes('background-update')) {
+      setTimeout(() => {
+        this.#say(sessionId, 'background-update final').catch(() => {})
+      }, backgroundFollowupDelayMs)
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_update', title: '启动后台子代理', kind: 'other', status: 'pending', rawInput: { task: 'background' } },
+      })
+      await sleep(10)
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_update', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '子代理已启动' } }] },
+      })
+      return { stopReason: 'prompt_only' }
+    }
+
+    if (text.includes('background-followup') || text.includes('background-pending')) {
+      const pending = text.includes('background-pending')
+      setTimeout(() => {
+        this.#say(sessionId, pending ? 'background-pending final' : 'background-followup final').catch(() => {})
+      }, backgroundFollowupDelayMs)
+      if (pending) {
+        await this.conn.sessionUpdate({
+          sessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_pending', title: '启动后台子代理', kind: 'other', status: 'pending', rawInput: { task: 'background' } },
+        })
+        return { stopReason: 'prompt_only' }
+      }
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_bg', title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { task: 'background' } },
+      })
+      return { stopReason: 'end_turn' }
+    }
 
     if (text.includes('empty-followup')) {
       setTimeout(() => {

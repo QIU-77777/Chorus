@@ -54,6 +54,34 @@ test('端到端：最终文字答复 → 会话与完整消息历史可查', asy
   } finally { await s.d.close() }
 })
 
+test('端到端：后台任务完成后自动续接并交付最终文字', async () => {
+  const s = await setup({ FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '150' })
+  try {
+    await s.say('background-followup')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.equal(s.replies().length, 0)
+    assert.equal(s.d.out.texts.some((x) => x.text.includes('执行已结束，未返回文字答复。')), false)
+
+    const reply = await s.nextReply()
+    assert.equal(reply.text, 'background-followup final')
+    assert.equal(s.replies().length, 1)
+
+    const msgs = await s.d.api('GET', '/api/members/fakebot/sessions/oc_p2p/messages')
+    assert.equal(msgs.status, 200)
+    assert.deepEqual(msgs.json.messages.map((m) => [m.role, m.text]), [
+      ['user', 'background-followup'],
+      ['assistant', 'background-followup final'],
+    ])
+
+    const run = await waitFor(async () => {
+      const list = await s.d.api('GET', '/api/members/fakebot/runs')
+      const row = list.json.runs?.find((x) => x.sessionKey === 'oc_p2p')
+      return row?.endedAt && row.outcome === 'delivered' ? row : null
+    }, { what: '运行记录结束' })
+    assert.equal(run.outcomeDetail, null)
+  } finally { await s.d.close() }
+})
+
 test('端到端：忙时消息排队，/stop 中止后排队消息自动交付', async () => {
   const s = await setup()
   try {
@@ -139,7 +167,7 @@ test('端到端：登录等待期间普通消息进入任务，取消只作用�
     await s.say('选 A', { chatId: 'oc_group', isGroup: true, rootId: 'om_login' })
     const reply = await s.nextReply()
     assert.equal(reply.text, 'echo: 选 A')
-    assert.equal(reply.replyTo, 'om_login')
+    assert.equal(reply.replyTo, 'm2')
     await s.say('/cancel', { chatId: 'oc_group', isGroup: true, rootId: 'om_other' })
     assert.equal(aborted, false)
     assert.ok(s.d.out.texts.some((x) => x.replyTo === 'om_other' && /未知命令/.test(x.text)))
@@ -242,7 +270,7 @@ test('端到端：提示词块保留应用身份、话题 ID、mention 写法与
       message: { chat_id: 'oc_group', chat_type: 'group', message_id: 'om_cli', root_id: 'om_root', thread_id: 'omt_thread', create_time: '1700000000000', message_type: 'text', content: JSON.stringify({ text: `@_user_1 ${command}` }), mentions: [{ key: '@_user_1', id: { open_id: 'ou_me' }, name: 'Fake Bot' }] },
     })
     const reply = await s.nextReply()
-    assert.equal(reply.replyTo, 'om_root')
+    assert.equal(reply.replyTo, 'om_cli')
     assert.equal(received.length, 1)
     const body = received[0]
     for (const token of [
