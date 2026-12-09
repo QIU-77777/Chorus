@@ -697,3 +697,41 @@ test('收活回执：receipt 打 FISTBUMP，结束后不换 DONE 也不清除', 
   await delivery.deliver(record)
   assert.deepEqual(calls, [['set', 'om_result', 'receipt']])
 })
+
+test('排队中的第二个委托回传仍给执行方结果消息添加 FISTBUMP', async (t) => {
+  const h = await env(t)
+  await h.query('first', { rootId: 'root' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+
+  const returnMessage = (messageId, taskId) => ({
+    text: '委托结果',
+    messageId,
+    rootId: 'root',
+    chatId: 'oc_1',
+    isGroup: true,
+    isBot: true,
+    mentionedMe: true,
+    sender: { id: 'ou_bot_child' },
+    delegationReturnId: taskId,
+  })
+  await h.bridge.onMessage(returnMessage('result-1', 'del_1'))
+  await h.bridge.onMessage(returnMessage('result-2', 'del_2'))
+
+  assert.equal(h.store.queueLength('root:root'), 1)
+  assert.deepEqual(
+    additions(h).filter((x) => x.path.includes('/result-')).map((x) => [x.path.match(/\/messages\/([^/]+)\/reactions/)[1], x.body.reaction_type.emoji_type]),
+    [['result-1', 'FISTBUMP'], ['result-2', 'FISTBUMP']],
+  )
+
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await h.bridge.drainQueue('root:root')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+
+  assert.deepEqual(
+    h.mock.state.reactions.filter((x) => ['result-1', 'result-2'].includes(x.message_id)).map((x) => [x.message_id, x.reaction_type.emoji_type]),
+    [['result-1', 'FISTBUMP'], ['result-2', 'FISTBUMP']],
+  )
+})

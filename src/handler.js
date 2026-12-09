@@ -900,7 +900,7 @@ export class Bridge {
         return null
       }
       let qid, position
-      const internal = Boolean(msg.internal || msg.delegationTaskId)
+      const internal = Boolean(msg.internal || msg.delegationTaskId || msg.delegationReturnId)
       await this.delivery.accept(msg, ctx, 'queued', (task) => {
         const item = {
           taskId: task.taskId,
@@ -920,7 +920,11 @@ export class Bridge {
         }
         qid = this.store.qidOf(item)
         position = this.store.enqueue(ctx.key, { ...item, qid })
-      }, { internal })
+      }, {
+        internal,
+        receipt: Boolean(msg.delegationReturnId),
+        reactionMessageId: msg.reactionMessageId || null,
+      })
       if (msg.delegationReturnId) {
         await this.delegationService()?.acknowledgeReturn?.({ taskId: msg.delegationReturnId, memberId: this.memberId(), via: msg.internal ? 'internal' : 'group' })
       }
