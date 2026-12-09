@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto'
 
 const DEDUP_MS = 60 * 60_000
+const CONTINUATION_RETENTION_MS = 60_000
 
 /** 通用任务交付：记录与副作用按顺序执行，失败记录与会话忙闲状态独立。 */
 export class TaskDelivery {
@@ -78,11 +79,37 @@ export class TaskDelivery {
     let body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
       : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
       : '执行已中止。'
-    if (state.status === 'done' && this.t.resolveMentions) {
+    record.pieces = []
+    await this.#appendPieces(record, body, '', state.status === 'done')
+    this.store.saveDelivery(record)
+  }
+
+  /** 追加一条迟到助手消息。同一事件重复到达时保留原片段与 uuid。 */
+  async append(record, text, { messageId = null, originRunId = null, at = Date.now() } = {}) {
+    if (!record || !this.owns(record)) return false
+    const entries = record.continuations || (record.continuations = [])
+    const textHash = createHash('sha256').update(String(text)).digest('hex')
+    // 有消息 ID 时使用稳定键；重复事件的 at 可能变化。
+    const key = messageId ? `${messageId}:${textHash}`
+      : createHash('sha256').update(`${originRunId}:${at}:${text}`).digest('hex')
+    if (entries.some((entry) => entry.key === key)) return false
+    entries.push({ key, text, originRunId, at, ...(messageId ? { messageId } : {}) })
+    record.continuation = true
+    record.phase = 'pending'
+    let added = 0
+    if (record.status === 'done' && String(text).trim().toLowerCase() !== '[pass]') {
+      added = await this.#appendPieces(record, text, `continuation:${key}`)
+    }
+    this.store.saveDelivery(record)
+    return added > 0
+  }
+
+  async #appendPieces(record, body, namespace = '', mentions = true) {
+    if (mentions && this.t.resolveMentions) {
       try {
         body = await this.t.resolveMentions(record.chatId, body)
       } catch (err) {
-        this.log.warn?.(`任务 mention 解析失败 ${record.taskId}: ${err.message}`)
+        this.log.warn?.(`任务 ${record.taskId} mention 解析失败: ${err.message}`)
       }
     }
     let texts
@@ -91,10 +118,15 @@ export class TaskDelivery {
     } catch (err) {
       texts = [body]
       record.deliveryError = err.message
-      this.log.warn?.(`任务答复分片失败 ${record.taskId}: ${err.message}`)
+      this.log.warn?.(`任务 ${record.taskId} 答复分片失败: ${err.message}`)
     }
-    record.pieces = texts.map((text, index) => ({ text, uuid: createHash('sha256').update(`${record.ownerId}:${record.memberId}:${record.taskId}:${index}`).digest('hex').slice(0, 40), ...(record.deliveryError ? { blocked: true, error: record.deliveryError } : {}) }))
-    this.store.saveDelivery(record)
+    const pieces = texts.map((text, index) => ({
+      text,
+      uuid: createHash('sha256').update(`${record.ownerId}:${record.memberId}:${record.taskId}${namespace ? `:${namespace}` : ''}:${index}`).digest('hex').slice(0, 40),
+      ...(record.deliveryError ? { blocked: true, error: record.deliveryError } : {}),
+    }))
+    record.pieces = [...(record.pieces || []), ...pieces]
+    return pieces.length
   }
 
   deliver(record) {
@@ -190,8 +222,10 @@ export class TaskDelivery {
           this.store.saveDelivery(record)
         }
         if (!this.owns(record)) return
-        if (record.status === 'done' || record.status === 'failed') {
+        if (!record.completionPosted && (record.status === 'done' || record.status === 'failed')) {
           await this.t.setTaskStatus?.(record.messageId, record.status)
+          record.completionPosted = true
+          this.store.saveDelivery(record)
         }
       } catch (err) {
         record.sourceGone = Boolean(err.sourceGone)
@@ -202,9 +236,9 @@ export class TaskDelivery {
         if (!record.sourceGone) return
       }
     }
-    // 委托任务保留交付记录：主从回传需要用 messageId 关联群 mention，重启时也要能恢复。
-    if (record.delegationTaskId) {
-      if (this.#expiredDelegation(record)) {
+    // 委托回传和迟到文字都需要保留原投递位置；任一用途未过期就继续保留。
+    if (record.continuation || record.delegationTaskId) {
+      if (!this.#retainRecord(record)) {
         this.store.clearDelivery(record.taskId)
         return
       }
@@ -216,13 +250,16 @@ export class TaskDelivery {
     this.store.clearDelivery(record.taskId)
   }
 
-  #expiredDelegation(record) {
-    return Boolean(record.delegationTaskId && record.returnedAt && Date.now() - record.returnedAt > this.delegationRetentionMs)
+  #retainRecord(record) {
+    if (!record.returnedAt) return true
+    const age = Date.now() - record.returnedAt
+    if (record.continuation && age <= CONTINUATION_RETENTION_MS) return true
+    return Boolean(record.delegationTaskId && age <= this.delegationRetentionMs)
   }
 
   sweepExpiredDelegations() {
     for (const record of Object.values(this.store.data?.deliveries || {})) {
-      if (this.owns(record) && record.phase === 'returned' && this.#expiredDelegation(record)) this.store.clearDelivery(record.taskId)
+      if (this.owns(record) && record.phase === 'returned' && !this.#retainRecord(record)) this.store.clearDelivery(record.taskId)
     }
   }
 
@@ -230,7 +267,7 @@ export class TaskDelivery {
     const queued = new Set(Object.values(this.store.data.queue || {}).flat().map((x) => x.taskId))
     for (const record of Object.values(this.store.data.deliveries || {})) {
       if (!this.owns(record)) continue
-      if (record.phase === 'returned' && this.#expiredDelegation(record)) {
+      if (record.phase === 'returned' && !this.#retainRecord(record)) {
         this.store.clearDelivery(record.taskId)
         continue
       }

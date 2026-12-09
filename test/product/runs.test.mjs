@@ -338,7 +338,7 @@ async function bridgeEnv(t, { withTraces = false } = {}) {
   const settle = () => Promise.all([...bridge.runs.values()].map((r) => r.deliveryPromise))
   const query = (id, extra = {}) => bridge.onMessage({ text: '处理任务', messageId: id, chatId: 'oc_1', chatName: '研发群', isGroup: true, sender: { id: 'ou_u1', name: '张三' }, ...extra })
   t.after(async () => { bridge.stop(); store.close(); await mock.close(); home.cleanup() })
-  return { bridge, runLog, mock, emit, settle, query, emitted, traces }
+  return { bridge, store, runLog, mock, backend, emit, settle, query, emitted, traces }
 }
 
 test('桥接：送达、[PASS]、失败、中止分别写成对应结果，模型与触发者一并记下', async (t) => {
@@ -371,6 +371,53 @@ test('桥接：送达、[PASS]、失败、中止分别写成对应结果，模�
   assert.deepEqual(delivered.trigger, { type: 'user', name: '张三', openId: 'ou_u1' })
   assert.deepEqual(h.emitted.filter((e) => e.type === 'run.ended').map((e) => e.data.run.outcome), ['delivered', 'pass', 'failed', 'cancelled'])
   assert.ok(h.emitted.every((e) => !e.data.run || e.data.id === 'cli_a1'))
+})
+
+test('桥接：迟到文字写回原运行和助手历史，不新增运行记录', async (t) => {
+  const h = await bridgeEnv(t)
+  const assistantMessages = []
+  h.backend.sessions = { appendMessage: (sessionId, message) => assistantMessages.push({ sessionId, ...message }) }
+  await h.query('late-run', { rootId: 'late-root' })
+  const run = [...h.bridge.runs.values()][0]
+  h.emit('text', { messageId: 'answer', delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  h.bridge.runs.delete('s0')
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-message', text: '补充答复', at: Date.now() },
+  })
+  const rec = h.runLog.get(run.runId)
+  assert.equal(rec.outcome, 'delivered')
+  const continuation = rec.delivery.continuations[0]
+  assert.equal(continuation.messageId, 'late-message')
+  assert.equal(continuation.text, '补充答复')
+  assert.equal(continuation.originRunId, run.runId)
+  assert.equal(continuation.at, new Date(continuation.at).toISOString())
+  assert.equal(h.runLog.list().runs.length, 1)
+  assert.deepEqual(assistantMessages, [{ sessionId: 's0', role: 'assistant', text: '补充答复', runId: run.runId }])
+  const sent = h.mock.log.filter((x) => x.method === 'POST' && x.path.endsWith('/late-root/reply'))
+  assert.equal(JSON.parse(sent.at(-1).body.content).text, '补充答复')
+})
+
+test('桥接：后台与状态超时写失败，空回答写交付，driver finalText 决定交付正文', async (t) => {
+  const h = await bridgeEnv(t)
+  const cases = [
+    ['timeout-background', 'background_timeout', undefined, 'failed', /后台.*超时/],
+    ['timeout-unknown', 'unknown_timeout', undefined, 'failed', /状态.*超时/],
+    ['empty', 'empty_answer', undefined, 'delivered', /未返回文字答复/],
+    ['final', 'end_turn', 'driver final', 'delivered', /^driver final$/],
+  ]
+  for (const [id, stopReason, finalText, outcome, pattern] of cases) {
+    await h.query(id)
+    h.emit('text', { messageId: `${id}-progress`, delta: '后台进度文字' })
+    h.emit('done', { stopReason, ...(finalText !== undefined ? { finalText } : {}) })
+    await h.settle()
+    const rec = h.runLog.list({ limit: 1 }).runs[0]
+    assert.equal(rec.outcome, outcome, id)
+    const sent = h.mock.log.filter((x) => x.method === 'POST' && (x.path.endsWith('/reply') || x.path === '/open-apis/im/v1/messages')).at(-1)
+    assert.match(JSON.parse(sent.body.content).text, pattern, id)
+  }
 })
 
 test('桥接：统一轨迹记录完整提示词和工具执行，无最终答复也保存', async (t) => {

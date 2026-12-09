@@ -124,7 +124,7 @@ export class AcpProcess extends EventEmitter {
     )
     const initP = this.conn.initialize({
       protocolVersion: acp.PROTOCOL_VERSION,
-      clientCapabilities: { auth: { terminal: true } },
+      clientCapabilities: { auth: { terminal: true }, subagents: {} },
       clientInfo: this.clientInfo,
     })
     let timer

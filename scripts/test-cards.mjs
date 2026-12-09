@@ -510,7 +510,7 @@ if (process.argv.includes('--live')) {
   const self = await t.resolveSelf()
 
   ok(self.open_id === null, '取不到 open_id 时降级为 null，不抛异常挡住启动')
-  ok(warns.some((w) => /botOpenId/.test(w)), '降级时明确提示去配 feishu.botOpenId')
+  ok(warns.some((w) => /无法取得机器人身份/.test(w)), '降级时明确提示机器人身份不可用')
 
   await t.handleImMessage({
     message: {

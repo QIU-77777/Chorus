@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Bridge } from '../../src/handler.js'
 import { TaskDelivery } from '../../src/task-delivery.js'
+import { RunState } from '../../src/render.js'
 import { Store } from '../../src/store.js'
 import { FeishuTransport } from '../../src/feishu.js'
 import { createEventTranslator } from '../../src/agent/events.js'
@@ -36,6 +37,157 @@ async function env(t, { appId = 'cli_a1', mock: shared, storePath } = {}) {
 }
 const replies = (h) => h.mock.log.filter((x) => x.method === 'POST' && (x.path.endsWith('/reply') || x.path === '/open-apis/im/v1/messages'))
 const additions = (h) => h.mock.log.filter((x) => x.method === 'POST' && x.path.endsWith('/reactions'))
+
+test('迟到助手文字：运行结束后按原会话追加，保持顺序并且 messageId 幂等', async (t) => {
+  const h = await env(t)
+  await h.query('origin', { rootId: 'old-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { messageId: 'answer', delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const event = (messageId, text, at = Date.now()) => h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId, text, at },
+  })
+  const firstAt = Date.now()
+  await Promise.all([event('late-1', '第一段', firstAt), event('late-2', '第二段', firstAt)])
+  await event('late-1', '第一段', firstAt)
+  assert.equal(h.prompts.length, 1)
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['原始答复', '第一段', '第二段'])
+  assert.ok(replies(h).every((x) => x.path.endsWith('/old-root/reply')))
+  assert.equal(new Set(replies(h).map((x) => x.body.uuid)).size, 3)
+
+  // 原运行对象已经清理时，仍从持久化的投递位置恢复。
+  h.bridge.runs.delete('s0')
+  await event('late-3', '第三段')
+  assert.equal(replies(h).at(-1).path, '/open-apis/im/v1/messages/old-root/reply')
+  assert.equal(JSON.parse(replies(h).at(-1).body.content).text, '第三段')
+  assert.equal(h.prompts.length, 1)
+})
+
+test('迟到文字交付异常被记录，后续 continuation 继续发送', async (t) => {
+  const h = await env(t)
+  await h.query('origin', { rootId: 'root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const warnings = []
+  h.bridge.log.warn = (message) => warnings.push(message)
+  const append = h.bridge.delivery.append.bind(h.bridge.delivery)
+  let fail = true
+  t.mock.method(h.bridge.delivery, 'append', async (...args) => {
+    if (fail) {
+      fail = false
+      throw new Error('追加失败')
+    }
+    return append(...args)
+  })
+  const event = (messageId, text) => h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId, text, at: Date.now() },
+  })
+  await event('failed-late', '失败片段')
+  await event('next-late', '后续片段')
+  assert.ok(warnings.some((message) => message.includes('追加失败')))
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。', '后续片段'])
+})
+
+test('重复迟到消息不重复交付，新片段使用稳定 UUID', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-followup-delivery-'))
+  const store = new Store(join(dir, 'state.json'))
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const sent = []
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    splitText: (text) => [text],
+    sendText: async (_chatId, text, options) => { sent.push({ text, options }); return `om_${sent.length}` },
+  }
+  const delivery = new TaskDelivery(store, transport, { warn() {} })
+  const record = await delivery.accept({ messageId: null }, { chatId: 'oc_1', replyTo: 'root' })
+  record.status = 'done'
+  record.phase = 'returned'
+  const first = await delivery.append(record, '后续文字', { messageId: 'late-1', originRunId: 'r_1', at: 1 })
+  const uuid = record.pieces[0].uuid
+  const second = await delivery.append(record, '后续文字', { messageId: 'late-1', originRunId: 'r_1', at: 1 })
+  assert.equal(first, true)
+  assert.equal(second, false)
+  assert.equal(await delivery.append(record, '后续文字', { messageId: 'late-1', originRunId: 'r_1', at: 999 }), false)
+  assert.equal(record.pieces.length, 1)
+  assert.equal(record.pieces[0].uuid, uuid)
+  await delivery.deliver(record)
+  assert.deepEqual(sent.map((x) => x.text), ['后续文字'])
+  assert.equal(sent[0].options.uuid, uuid)
+  assert.equal(sent[0].options.replyTo, 'root')
+  assert.equal(record.phase, 'returned')
+  assert.equal(record.continuations[0].messageId, 'late-1')
+  assert.equal(await delivery.append(record, '后续文字第二块', { messageId: 'late-1', originRunId: 'r_1', at: 1 }), true)
+  await delivery.deliver(record)
+  assert.deepEqual(sent.map((x) => x.text), ['后续文字', '后续文字第二块'])
+  assert.equal(new Set(sent.map((x) => x.options.uuid)).size, 2)
+})
+
+test('最终文字只取最后一条助手消息，旧消息 ended 不能覆盖新消息', () => {
+  const state = new RunState('s')
+  const apply = (type, data = {}) => state.apply({ type, data: { sessionID: 's', ...data } })
+  apply('session.step.started', { assistantMessageID: 'a' })
+  apply('session.text.delta', { delta: '旧消息' })
+  apply('session.step.started', { assistantMessageID: 'b' })
+  apply('session.text.delta', { delta: '新消息第一段' })
+  apply('session.text.segment.started')
+  apply('session.text.delta', { delta: '新消息第二段' })
+  apply('session.text.ended', { text: '旧消息' })
+  assert.equal(state.finalText, '新消息第一段新消息第二段')
+  apply('session.text.ended', { text: '新消息第二段权威全文' })
+  assert.equal(state.finalText, '新消息第一段新消息第二段权威全文')
+  apply('session.step.started', { assistantMessageID: 'c' })
+  assert.equal(state.finalText, '')
+  apply('session.text.delta', { delta: '同一消息工具前' })
+  apply('session.tool.input.started', { id: 'tool', name: 'read' })
+  apply('session.text.delta', { delta: '同一消息工具后' })
+  assert.equal(state.finalText, '同一消息工具前同一消息工具后')
+
+  const passed = new RunState('s')
+  passed.apply({ type: 'session.step.started', data: { sessionID: 's', assistantMessageID: 'pass' } })
+  passed.apply({ type: 'session.text.delta', data: { sessionID: 's', delta: '[' } })
+  passed.apply({ type: 'session.text.delta', data: { sessionID: 's', delta: 'PASS]' } })
+  assert.equal(passed.finalText, '[PASS]')
+})
+
+test('无助手消息 ID 的旧分段在纯 text.ended 时仍保留空行', () => {
+  const state = new RunState('s')
+  state.apply({ type: 'session.text.segment.started', data: { sessionID: 's' } })
+  state.apply({ type: 'session.text.ended', data: { sessionID: 's', text: '第一段。' } })
+  state.apply({ type: 'session.text.segment.started', data: { sessionID: 's' } })
+  state.apply({ type: 'session.text.ended', data: { sessionID: 's', text: '第二段。' } })
+  assert.equal(state.text, '第一段。\n\n第二段。')
+})
+
+test('驱动终态映射：后台与状态超时失败，空回答和 finalText 覆盖进度文字', async (t) => {
+  const tr = createEventTranslator()
+  const translate = (stopReason, finalText) => tr({ type: 'done', sessionId: 's', data: { stopReason, ...(finalText !== undefined ? { finalText } : {}) } })
+  for (const [reason, pattern] of [['background_timeout', /后台.*超时/], ['unknown_timeout', /状态.*超时/]]) {
+    const [event] = translate(reason)
+    assert.equal(event.type, 'session.execution.failed')
+    assert.match(event.data.error.message, pattern)
+  }
+  const [empty] = translate('empty_answer')
+  assert.equal(empty.type, 'session.execution.succeeded')
+  assert.equal(empty.data.finalText, '')
+  const [ordinary] = translate('end_turn', '驱动最终文字')
+  assert.equal(ordinary.data.finalText, '驱动最终文字')
+  const limited = translate('max_tokens', '部分答复').at(-1)
+  assert.equal(limited.data.finalText, '部分答复\n\n_（输出长度达到上限，回答可能不完整）_')
+
+  const state = new RunState('s')
+  state.apply({ type: 'session.text.delta', data: { sessionID: 's', delta: '后台进度' } })
+  state.apply(empty)
+  assert.equal(state.status, 'done')
+  assert.equal(state.finalText, '')
+  const overridden = new RunState('s')
+  overridden.apply({ type: 'session.text.delta', data: { sessionID: 's', delta: '后台进度' } })
+  overridden.apply(ordinary)
+  assert.equal(overridden.finalText, '驱动最终文字')
+})
 
 test('委托交付记录超过保留期后在重启恢复时清理', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'chorus-delegation-delivery-'))

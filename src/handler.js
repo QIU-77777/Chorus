@@ -11,6 +11,7 @@ import { triggerOf } from './runs.js'
 import { renderInstruction, DIRECT_RECEIVE_TYPE } from './routines.js'
 
 const MAX_PROMPT_CHARS = 20000
+const LATE_FOLLOWUP_MS = 60_000
 
 /** 本地时区的 YYYYMMDD，用于会话默认名 */
 export function dayStamp(d = new Date()) {
@@ -65,6 +66,7 @@ export class Bridge {
     this.runs = new Map()
     this.draining = new Set()
     this.admitting = new Map()
+    this.followupQueues = new Map()
     /** @type {Map<string, {sessions: any[], expires: number}>} */
     this.sessionCache = new Map()
     this.seenMessages = new Map()
@@ -95,6 +97,8 @@ export class Bridge {
     this.serverInfo = await this.oc.health().catch((e) => ({ ok: false, error: e.message }))
     this.lastEnv = await this.oc.location().catch(() => null)
     this.oc.setDriverEventSink?.((ev) => {
+      // continuation 是桥接层事件，不经过 ACP 事件翻译器。
+      if (ev.type === 'followup_text') return this.onEvent(ev)
       const run = ev.runId ? [...this.runs.values()].find((item) => item.runId === ev.runId) : this.runs.get(ev.sessionId)
       run?.trace?.recordDriverEvent(ev)
     })
@@ -195,6 +199,7 @@ export class Bridge {
    */
   checkIdle(idleMs) {
     this.delivery.sweepExpiredDelegations()
+    this._pruneFollowupRoutes()
     const now = Date.now()
     if (idleMs > 0) {
       for (const [sid, run] of this.runs) {
@@ -254,6 +259,7 @@ export class Bridge {
   // ---------- 事件 ----------
 
   onEvent(ev) {
+    if (ev?.type === 'followup_text') return this.onFollowupText(ev)
     const sid = ev?.data?.sessionID
     if (!sid) return
     const current = this.runs.get(sid)
@@ -325,6 +331,97 @@ export class Bridge {
       return
     }
     this.scheduleFlush(sid)
+  }
+
+  /** 已结束运行的迟到文字：恢复原投递位置，只追加交付，不调用模型。 */
+  async onFollowupText(ev) {
+    const data = ev.data || {}
+    const originRunId = data.originRunId || ev.runId || null
+    const key = originRunId || data.sessionID
+    const prior = this.followupQueues.get(key) || Promise.resolve()
+    const pending = prior.catch(() => {}).then(() => this._deliverFollowupText(data, originRunId)).catch((err) => {
+      this.log.warn?.(`迟到文字交付失败 run=${originRunId || data.sessionID} message=${data.messageId || ''}: ${err.message}`)
+    })
+    this.followupQueues.set(key, pending)
+    try {
+      return await pending
+    } finally {
+      if (this.followupQueues.get(key) === pending) this.followupQueues.delete(key)
+    }
+  }
+
+  async _deliverFollowupText(data, originRunId) {
+    const sid = data.sessionID
+    const run = originRunId
+      ? [...this.runs.values()].find((item) => item.runId === originRunId && item.state.sessionId === sid)
+      : this.runs.get(sid)
+    const rec = originRunId ? this.runLog?.get?.(originRunId) : null
+    if (originRunId && rec && rec.sessionId !== sid) {
+      this.log.warn(`迟到文字会话不匹配，跳过 run=${originRunId} session=${sid}`)
+      return
+    }
+    const route = run?.task?.taskId && this.store.data?.followupRoutes?.[run.task.taskId]
+    const savedRecord = Object.values(this.store.data?.deliveries || {})
+      .find((item) => item.sessionId === sid && (!originRunId || item.runId === originRunId))
+    const taskId = route?.task?.taskId || savedRecord?.taskId || [...Object.values(this.store.data?.followupRoutes || {})]
+      .find((item) => (item.runId || null) === (originRunId || null) && item.sessionId === sid)?.task?.taskId
+    if (!taskId) {
+      this.log.warn(`迟到文字找不到原运行投递位置，跳过 run=${originRunId} session=${sid}`)
+      return
+    }
+    const deliveryRoute = route || this.store.data?.followupRoutes?.[taskId]
+    const endedAt = Date.parse(deliveryRoute?.endedAt || rec?.endedAt || '') || run?.state?.endedAt || run?.terminalAt || savedRecord?.endedAt
+    const at = typeof data.at === 'number' ? data.at : Date.parse(data.at) || Date.now()
+    if (!endedAt || at - endedAt > LATE_FOLLOWUP_MS || Date.now() - endedAt > LATE_FOLLOWUP_MS) {
+      this.log.warn(`迟到文字已超过保留期，跳过 run=${originRunId} message=${data.messageId || ''}`)
+      return
+    }
+    if (run?.deliveryPromise) await run.deliveryPromise.catch(() => {})
+    let record = this.store.data?.deliveries?.[taskId]
+    if (!record) {
+      record = deliveryRoute?.task ? structuredClone(deliveryRoute.task) : null
+      if (!record) {
+        this.log.warn(`迟到文字找不到交付记录，跳过 run=${originRunId}`)
+        return
+      }
+      record.pieces = []
+      record.continuations ||= []
+      record.phase = 'pending'
+      record.deliveryError = null
+      this.store.saveDelivery(record)
+    }
+    const previous = record.continuations?.length || 0
+    const atIso = new Date(at).toISOString()
+    await this.delivery.append(record, String(data.text || ''), { messageId: data.messageId || null, originRunId, at: atIso })
+    await this.delivery.deliver(record)
+    const continuations = record.continuations || []
+    if (continuations.length === previous) return
+    if (run) run.delivery = record
+    // 原回合已经结束，后端不会再把这段文字写进助手消息历史。
+    try {
+      this.oc.sessions?.appendMessage?.(sid, { role: 'assistant', text: String(data.text || ''), runId: originRunId || run?.runId || null })
+    } catch (err) {
+      this.log.warn?.(`迟到文字会话历史写入失败 run=${originRunId || sid}: ${err.message}`)
+    }
+    if (this.runLog && originRunId) {
+      const latest = this.runLog.get(originRunId)
+      if (latest) this.runLog.append({ ...latest, delivery: { ...(latest.delivery || {}), continuations } })
+      this.emitEvent('run.updated', { id: this.memberId(), channel: run?.channel || rec?.channel, run: this.runLog.summary(originRunId) })
+    }
+  }
+
+  _pruneFollowupRoutes() {
+    const routes = this.store.data?.followupRoutes
+    if (!routes) return
+    const now = Date.now()
+    let changed = false
+    for (const [taskId, route] of Object.entries(routes)) {
+      if (now - (Date.parse(route.endedAt) || 0) > LATE_FOLLOWUP_MS) {
+        delete routes[taskId]
+        changed = true
+      }
+    }
+    if (changed) this.store.flush?.()
   }
 
   onPermissionEvent(ev) {
@@ -490,11 +587,21 @@ export class Bridge {
     }
     // 仅清除属于本任务的在途记录，不影响同会话后续任务。
     this.store.clearInflight?.(sid, run.task?.taskId)
+    if (run.task) {
+      const routes = this.store.data.followupRoutes || (this.store.data.followupRoutes = {})
+      routes[run.task.taskId] = {
+        task: { ...run.task, pieces: [], continuations: run.delivery?.continuations || [] },
+        runId: run.runId || null,
+        sessionId: run.state.sessionId,
+        endedAt: new Date(run.state.endedAt || run.terminalAt || Date.now()).toISOString(),
+      }
+      this._pruneFollowupRoutes()
+    }
     this.store.flush?.()
     // 清理定时器只删除同一个运行对象。
     const cleanup = setTimeout(() => {
       if (this.runs.get(sid) === run) this.runs.delete(sid)
-    }, 60_000)
+    }, LATE_FOLLOWUP_MS)
     cleanup.unref?.()
     // 本轮结束后继续处理同一会话的队列。
     const qk = run.meta?.key

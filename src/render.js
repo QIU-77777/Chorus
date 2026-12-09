@@ -35,6 +35,12 @@ export class RunState {
     this.seg = ''
     // 下一段文本要另起一段：前面已有内容就先空一行
     this.pendingBreak = false
+    // 最终文字只属于最新边界。旧消息的 ended 事件不能覆盖新消息。
+    this.boundary = 0
+    this.segmentBoundary = null
+    this.segmentFinalOffset = 0
+    this.messageText = ''
+    this.messageSegOffset = 0
     this.tools = []
     this.status = 'running'
     this.error = null
@@ -60,13 +66,34 @@ export class RunState {
     if (this.text) this.text += '\n\n'
   }
 
+  /** 新助手消息、新文本段或工具调用都建立新的最终文字边界。 */
+  _newBoundary() {
+    this.boundary += 1
+    this.segmentBoundary = null
+    this.finalText = ''
+  }
+
+  /** 开始当前边界的一段文字；只有 text.ended 时也要应用分段空行。 */
+  _startSegment() {
+    this._breakLine()
+    this.seg = ''
+    this.segmentBoundary = this.boundary
+    this.segmentFinalOffset = this.finalText.length
+    this.messageSegOffset = this.messageText.length
+  }
+
   /** 文本增量：累加进当前这一段 */
   _pushText(s) {
     if (!s) return
-    this._breakLine()
+    if (this.segmentBoundary !== this.boundary) this._startSegment()
     this.seg += s
     this.text += s
-    this.finalText += s
+    if (this.assistantMessageID) {
+      this.messageText += s
+      this.finalText = this.messageText
+    } else {
+      this.finalText += s
+    }
   }
 
   /**
@@ -76,11 +103,15 @@ export class RunState {
    * 比当前段还短的全文忽略：那是残包，覆盖上去会丢内容。
    */
   _endSegment(full) {
-    this._breakLine()
-    if (full.length < this.seg.length) return
+    if (this.segmentBoundary !== this.boundary || full.length < this.seg.length) return
     this.text = this.text.slice(0, this.text.length - this.seg.length) + full
     this.seg = full
-    this.finalText = full
+    if (this.assistantMessageID) {
+      this.messageText = this.messageText.slice(0, this.messageSegOffset) + full
+      this.finalText = this.messageText
+    } else {
+      this.finalText = this.finalText.slice(0, this.segmentFinalOffset) + full
+    }
   }
 
   /** 只处理属于本 session 的事件，返回是否命中 */
@@ -103,15 +134,19 @@ export class RunState {
         // 显示，开了也截断到尾部，攒起来没有意义
         if (d.assistantMessageID && d.assistantMessageID !== this.assistantMessageID) {
           this.assistantMessageID = d.assistantMessageID
+          this.messageText = ''
           this.pendingBreak = true
-          this.finalText = ''
+          this._newBoundary()
           this.reasoning = ''
         }
         break
 
       case 'session.text.segment.started':
         this.pendingBreak = true
-        this.finalText = ''
+        this.boundary += 1
+        this.segmentBoundary = null
+        // 有消息 ID 时，工具后的文本段仍属于同一条助手消息。
+        if (!this.assistantMessageID) this.finalText = ''
         break
 
       case 'session.reasoning.delta':
@@ -123,12 +158,16 @@ export class RunState {
         break
 
       case 'session.text.ended':
-        if (typeof d.text === 'string') this._endSegment(d.text)
+        if (typeof d.text === 'string') {
+          if (this.segmentBoundary !== this.boundary) this._startSegment()
+          this._endSegment(d.text)
+        }
         break
 
       // 工具名在 input.started 里给，参数在 called 里给，要分两步拼
       case 'session.tool.input.started': {
-        this.finalText = ''
+        this._newBoundary()
+        if (this.assistantMessageID) this.finalText = this.messageText
         if (d.id && !this.tools.some((t) => t.id === d.id)) {
           this.tools.push({ id: d.id, name: d.name || 'tool', input: null, status: 'running', output: '' })
         }
@@ -188,6 +227,7 @@ export class RunState {
         break
 
       case 'session.execution.succeeded':
+        if (typeof d.finalText === 'string') this.finalText = d.finalText
         this.status = 'done'
         break
 

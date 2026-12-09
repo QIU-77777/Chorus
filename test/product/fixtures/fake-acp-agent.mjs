@@ -18,6 +18,16 @@
  *   background-followup  发已完成的子代理工具调用后返回 end_turn，随后延迟发送最终文字
  *   background-pending   发未完成的子代理工具调用后返回 prompt_only，随后延迟发送最终文字
  *   background-update    发子代理工具调用及启动完成更新后返回 prompt_only，随后延迟发送最终文字
+ *   lifecycle-progress   v2 后台子代理启动，父会话输出进度，子代理完成后输出最终汇总
+ *   lifecycle-pass        v2 后台子代理启动，父会话分块输出 [PASS]，子代理完成后输出最终汇总
+ *   lifecycle-multi       v2 两个后台子代理乱序完成，全部完成后输出最终汇总
+ *   lifecycle-late        v2 父会话 idle 后延迟输出迟到文字
+ *   lifecycle-unknown     v2 父会话报告 unknown，用于验证有界超时
+ *   lifecycle-requires-action  v2 父会话报告 requires_action，随后恢复 running
+ *   lifecycle-stagger     v2 两个后台子代理错峰启动、错峰完成
+ *   plain-pass           分块输出恰好 [PASS] 的普通最终文字；任务正文恰好为 [PASS] 时同样生效
+ *   FAKE_V1_BACKGROUND=1  强制 lifecycle-* 使用 ACP v1 工具状态，不发送状态更新
+ *   FAKE_LIFECYCLE_LATE_DELAY_MS  迟到文字延迟（默认 150ms）
  *   tool     先发 tool_call，再发 tool_call_update(completed)
  *   perm     发 session/request_permission，按用户选择继续或拒绝
  *   crash    直接以退出码 7 退出
@@ -38,6 +48,7 @@ const requireAuth = process.env.FAKE_REQUIRE_AUTH === '1'
 const authMode = process.env.FAKE_AUTH || 'agent'
 const log = (o) => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(o) + '\n')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const later = (ms, fn) => { setTimeout(() => { fn().catch(() => {}) }, ms) }
 const configuredBackgroundFollowupDelay = Number(process.env.FAKE_BACKGROUND_FOLLOWUP_DELAY_MS)
 const backgroundFollowupDelayMs = Number.isFinite(configuredBackgroundFollowupDelay) ? configuredBackgroundFollowupDelay : 80
 
@@ -63,7 +74,8 @@ class FakeAgent {
     this.seq = 0
   }
 
-  async initialize() {
+  async initialize(params) {
+    log({ m: 'initialize', params })
     const authMethods =
       authMode === 'none'
         ? []
@@ -167,6 +179,149 @@ class FakeAgent {
     return this.conn.sessionUpdate({ sessionId, update: { sessionUpdate: kind, content: { type: 'text', text }, ...(messageId ? { messageId } : {}) } })
   }
 
+  #state(sessionId, state) {
+    return this.conn.sessionUpdate({ sessionId, update: { sessionUpdate: 'state_update', state: { state } } })
+  }
+
+  #subagent(sessionId, childSessionId, state) {
+    return this.conn.sessionUpdate({ sessionId, update: { sessionUpdate: 'subagent_update', sessionId: childSessionId, state: state ? { state } : null } })
+  }
+
+  #legacyBackgroundTerminal(sessionId, toolCallId, finalText, messageId) {
+    setTimeout(() => {
+      Promise.resolve().then(async () => {
+        await this.conn.sessionUpdate({
+          sessionId,
+          update: { sessionUpdate: 'tool_call_update', toolCallId, status: 'completed', _meta: { backgroundTaskTerminal: true } },
+        })
+        await this.#say(sessionId, finalText, 'agent_message_chunk', messageId)
+      }).catch(() => {})
+    }, backgroundFollowupDelayMs)
+  }
+
+  async #lifecycle(sessionId, text) {
+    const v1 = process.env.FAKE_V1_BACKGROUND === '1'
+    if (text.includes('lifecycle-late')) {
+      if (!v1) await this.#state(sessionId, 'running')
+      if (!v1) await this.#state(sessionId, 'idle')
+      const delay = Number(process.env.FAKE_LIFECYCLE_LATE_DELAY_MS)
+      const messageId = process.env.FAKE_LIFECYCLE_LATE_OMIT_MESSAGE_IDS === '1' ? null : 'late-final'
+      later(Number.isFinite(delay) ? delay : 150, async () => {
+        await this.#say(sessionId, 'lifecycle-late ', 'agent_message_chunk', messageId)
+        await sleep(10)
+        await this.#say(sessionId, 'final', 'agent_message_chunk', messageId)
+      })
+      return { stopReason: 'end_turn' }
+    }
+
+    if (text.includes('lifecycle-unknown')) {
+      await this.#state(sessionId, 'running')
+      await this.#state(sessionId, 'unknown')
+      return { stopReason: 'end_turn' }
+    }
+
+    if (text.includes('lifecycle-requires-action')) {
+      await this.#state(sessionId, 'running')
+      await this.#state(sessionId, 'requires_action')
+      later(80, async () => {
+        await this.#state(sessionId, 'running')
+        await this.#say(sessionId, 'lifecycle-requires-action final', 'agent_message_chunk', 'requires-action-final')
+        await this.#state(sessionId, 'idle')
+      })
+      return { stopReason: 'prompt_only' }
+    }
+
+    if (text.includes('lifecycle-stagger')) {
+      const first = `${sessionId}:stagger-a`
+      const second = `${sessionId}:stagger-b`
+      await this.#state(sessionId, 'running')
+      for (const [index, child] of [first, second].entries()) {
+        if (index) await sleep(50)
+        await this.conn.sessionUpdate({
+          sessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: `ses_fake:call_stagger_${index}`, title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { childSessionId: child } },
+        })
+        await this.#subagent(sessionId, child, 'running')
+      }
+      await this.#state(sessionId, 'idle')
+      later(0, async () => {
+        await sleep(40)
+        await this.#subagent(sessionId, first, 'idle')
+        await sleep(30)
+        await this.#subagent(sessionId, second, 'idle')
+        await this.#state(sessionId, 'running')
+        await this.#say(sessionId, 'lifecycle-stagger final', 'agent_message_chunk', 'stagger-final')
+        await this.#state(sessionId, 'idle')
+      })
+      return { stopReason: 'prompt_only' }
+    }
+
+    if (v1) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_v1', title: 'Agent', kind: 'other', status: 'pending' },
+      })
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_v1', status: 'in_progress', rawInput: { task: 'background', run_in_background: true } },
+      })
+      if (process.env.FAKE_V1_LAUNCH_COMPLETED === '1') {
+        await this.conn.sessionUpdate({
+          sessionId,
+          update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_v1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '子代理已启动' } }] },
+        })
+      }
+      const omitMessageIds = process.env.FAKE_V1_OMIT_MESSAGE_IDS === '1'
+      if (text.includes('lifecycle-pass')) {
+        await this.#say(sessionId, '[', 'agent_message_chunk', omitMessageIds ? null : 'v1-pass')
+        await this.#say(sessionId, 'PASS]', 'agent_message_chunk', omitMessageIds ? null : 'v1-pass')
+      } else await this.#say(sessionId, '正在检查后台结果。', 'agent_message_chunk', omitMessageIds ? null : 'v1-progress')
+      later(backgroundFollowupDelayMs, async () => {
+        if (process.env.FAKE_V1_USAGE_END !== '1') {
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_v1', status: 'completed', _meta: { backgroundTaskTerminal: true } },
+          })
+        }
+        if (process.env.FAKE_V1_SUPPRESS_FINAL !== '1') {
+          await this.#say(sessionId, `${text} final`, 'agent_message_chunk', omitMessageIds ? null : 'v1-final')
+          if (process.env.FAKE_V1_USAGE_END === '1') {
+            await this.conn.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 100000 } })
+          }
+        }
+      })
+      return { stopReason: 'end_turn' }
+    }
+
+    await this.#state(sessionId, 'running')
+    const children = text.includes('lifecycle-multi') ? [`${sessionId}:child-a`, `${sessionId}:child-b`] : [`${sessionId}:child`]
+    for (const child of children) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: `ses_fake:call_${children.indexOf(child) + 1}`, title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { childSessionId: child } },
+      })
+      await this.#subagent(sessionId, child, 'running')
+    }
+    await this.#state(sessionId, 'idle')
+    if (text.includes('lifecycle-pass')) {
+      await this.#say(sessionId, '[', 'agent_message_chunk', 'lifecycle-pass-progress')
+      await this.#say(sessionId, 'PASS]', 'agent_message_chunk', 'lifecycle-pass-progress')
+    } else if (!text.includes('lifecycle-multi')) await this.#say(sessionId, '正在检查后台结果。', 'agent_message_chunk', 'lifecycle-progress')
+    later(text.includes('lifecycle-multi') ? 120 : 70, async () => {
+      // 第二个子代理先完成，验证多个后台任务必须全部结束。
+      for (const child of [...children].reverse()) {
+        if (children.length > 1) {
+          await this.conn.sessionUpdate({ sessionId: child, update: { sessionUpdate: 'state_update', state: { state: 'idle' } } })
+        } else await this.#subagent(sessionId, child, 'idle')
+      }
+      await this.#state(sessionId, 'running')
+      if (children.length > 1) await this.#say(sessionId, '中间整理', 'agent_message_chunk', 'multi-intermediate')
+      await this.#say(sessionId, `${text} final`, 'agent_message_chunk', `${text}-final`)
+      await this.#state(sessionId, 'idle')
+    })
+    return { stopReason: 'prompt_only' }
+  }
+
   async prompt({ sessionId, prompt }) {
     const s = this.sessions.get(sessionId)
     if (!s) throw acp.RequestError.resourceNotFound(sessionId)
@@ -180,11 +335,15 @@ class FakeAgent {
 
     if (text.includes('crash')) process.exit(7)
     if (text.includes('error')) throw acp.RequestError.internalError(undefined, '假智能体内部错误')
+    if (/^lifecycle-(progress|pass|multi|late|unknown|requires-action|stagger)$/.test(text)) return this.#lifecycle(sessionId, text)
+    if (text.includes('plain-pass') || text.trim() === '[PASS]') {
+      await this.#say(sessionId, '[', 'agent_message_chunk', 'plain-pass')
+      await this.#say(sessionId, 'PASS]', 'agent_message_chunk', 'plain-pass')
+      return { stopReason: 'end_turn', usage }
+    }
 
     if (text.includes('background-update')) {
-      setTimeout(() => {
-        this.#say(sessionId, 'background-update final').catch(() => {})
-      }, backgroundFollowupDelayMs)
+      this.#legacyBackgroundTerminal(sessionId, 'ses_fake:call_update', 'background-update final', 'bg-update-final')
       await this.conn.sessionUpdate({
         sessionId,
         update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_update', title: '启动后台子代理', kind: 'other', status: 'pending', rawInput: { task: 'background' } },
@@ -197,11 +356,20 @@ class FakeAgent {
       return { stopReason: 'prompt_only' }
     }
 
+    if (text.includes('background-pass-followup')) {
+      this.#legacyBackgroundTerminal(sessionId, 'ses_fake:call_pass', 'background-pass-followup final', 'bg-pass-final')
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_pass', title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { task: 'background' } },
+      })
+      await this.#say(sessionId, '[', 'agent_message_chunk', 'bg-pass')
+      await this.#say(sessionId, 'PASS]', 'agent_message_chunk', 'bg-pass')
+      return { stopReason: 'end_turn' }
+    }
+
     if (text.includes('background-followup') || text.includes('background-pending')) {
       const pending = text.includes('background-pending')
-      setTimeout(() => {
-        this.#say(sessionId, pending ? 'background-pending final' : 'background-followup final').catch(() => {})
-      }, backgroundFollowupDelayMs)
+      this.#legacyBackgroundTerminal(sessionId, pending ? 'ses_fake:call_pending' : 'ses_fake:call_bg', pending ? 'background-pending final' : 'background-followup final', 'bg-followup-final')
       if (pending) {
         await this.conn.sessionUpdate({
           sessionId,
@@ -232,6 +400,14 @@ class FakeAgent {
         }).catch(() => {})
       }, 10)
       return { stopReason: 'end_turn' }
+    }
+
+    if (text.includes('stale-tool')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'po1', title: '继续执行', kind: 'execute', status: 'in_progress', rawInput: { command: 'continue' } },
+      })
+      return { stopReason: 'prompt_only' }
     }
 
     if (text.includes('prompt-only-perm')) {

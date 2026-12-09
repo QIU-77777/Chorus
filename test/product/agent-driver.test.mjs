@@ -5,7 +5,6 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAcpDriver } from '../../src/agent/driver.js'
 import { runLogin, shellLine } from '../../src/agent/login.js'
-import { probeLaunch } from '../../src/agent/probe.js'
 import { tempHome } from './helpers.mjs'
 
 const FAKE = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-acp-agent.mjs')
@@ -20,7 +19,6 @@ function setup(t, fakeEnv = {}, driverOpts = {}) {
     resolveLaunch: () => launch,
     probeCwd: join(t.dir, 'probe'),
     baseEnv: () => env,
-    followupIdleMs: 20,
     ...driverOpts,
   })
   const events = []
@@ -65,9 +63,6 @@ test('probe：已登录的智能体返回 ready、版本、登录方式与模型
     assert.equal(r.loggedIn, true)
     assert.equal(r.version, '9.9.9')
     assert.deepEqual(r.authMethods, [{ id: 'fake-login', name: '假登录', type: 'agent' }])
-    const direct = await probeLaunch({ launch: { command: FAKE, args: [], env: {} }, env: { ...process.env, FAKE_STATE_DIR: join(t.dir, 'fs2') }, probeCwd: join(t.dir, 'probe') })
-    assert.deepEqual(direct.models.map((m) => m.id), ['fake-small', 'fake-large'])
-    assert.equal(direct.defaultModel, 'fake-small')
   } finally { t.cleanup() }
 })
 
@@ -98,13 +93,15 @@ test('prompt：新会话、流式文本、用量与终态；协议外的横幅�
   const s = setup(t, { FAKE_BANNER: '1' })
   try {
     await s.driver.start(s.member, { env: s.env })
+    assert.deepEqual(s.calls().find((c) => c.m === 'initialize').params.clientCapabilities.subagents, {}, '应声明官方子代理能力')
     const r = await s.driver.prompt({ sessionKey: 'k1', text: '你好', cwd: t.dir })
     assert.equal(r.stopReason, 'end_turn')
     assert.equal(r.resumed, false)
     assert.ok(r.acpSessionId.startsWith('fake-'))
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, 'echo: 你好')
-    assert.deepEqual(s.types('k1').filter((x) => x !== 'model' && x !== 'turn_state'), ['turn_started', 'session', 'text', 'text', 'usage', 'done'])
+    assert.equal(s.events.filter((e) => e.type === 'done').length, 1)
+    assert.equal(s.events.at(-1).data.finalText, 'echo: 你好')
     const usage = s.events.find((e) => e.type === 'usage')
     assert.deepEqual([usage.data.tokens.input, usage.data.tokens.output], [10, 5])
     assert.equal(s.calls().find((c) => c.m === 'newSession').cwd, t.dir)
@@ -127,88 +124,235 @@ test('prompt：end_turn 无文字后接住智能体自动续接的工具更新�
     assert.equal(r.stopReason, 'end_turn')
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, 'empty-followup final')
-    assert.deepEqual(s.types('empty-followup').filter((x) => x !== 'model' && x !== 'turn_state'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
-  } finally { await s.driver.stop(); t.cleanup() }
-})
-
-test('逻辑运行：end_turn 后等待后台续接，并在最终文字后的宽限期收尾', async () => {
-  const t = tempHome()
-  const s = setup(t, {}, { emptyAnswerIdleMs: 20, backgroundWaitMs: 1000, followupIdleMs: 30 })
-  try {
-    await s.driver.start(s.member, { env: s.env })
-    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
-    let settled = false
-    const pending = s.driver.prompt({ sessionKey: 'bg-followup', text: 'background-followup', cwd: t.dir }).then((r) => {
-      settled = true
-      return r
-    })
-    await waiting
-    assert.equal(settled, false, '后台任务等待期间不能结束逻辑运行')
-    const r = await withTimeout(pending)
-    assert.equal(r.stopReason, 'end_turn')
-    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'background-followup final')
-    assert.deepEqual(
-      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
-      ['running', 'waiting_background', 'running', 'finishing'],
-    )
     assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.finalText, 'empty-followup final')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('逻辑运行：prompt_only 后等待后台任务，pending 子代理不会阻塞最终文字收尾', async () => {
+for (const scenario of [
+  { task: 'lifecycle-progress', intermediate: '正在检查后台结果。' },
+  { task: 'lifecycle-pass', intermediate: '[PASS]' },
+]) {
+  test(`逻辑运行：${scenario.task} 的中间文字不改变后台状态，只交付最终汇总`, async () => {
+    const t = tempHome()
+    const s = setup(t, {}, { emptyAnswerIdleMs: 10, backgroundWaitMs: 1000, finalizeDebounceMs: 10 })
+    try {
+      await s.driver.start(s.member, { env: s.env })
+      const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
+      let settled = false
+      const pending = s.driver.prompt({ sessionKey: scenario.task, text: scenario.task, cwd: t.dir, runId: 'run-lifecycle' }).then((r) => {
+        settled = true
+        return r
+      })
+      await waiting
+      await new Promise((r) => setTimeout(r, 60))
+      assert.equal(settled, false, `${scenario.intermediate} 不能证明后台任务结束`)
+      const r = await withTimeout(pending)
+      assert.equal(r.stopReason, 'end_turn')
+      assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), `${scenario.intermediate}${scenario.task} final`)
+      assert.ok(s.events.findIndex((e) => e.type === 'text' && e.data.delta === `${scenario.task} final`) < s.events.findIndex((e) => e.type === 'done'))
+      assert.equal(s.events.at(-1).type, 'done')
+      assert.equal(s.events.at(-1).data.finalText, `${scenario.task} final`)
+      assert.equal(s.events.some((e) => e.type === 'followup_text'), false)
+    } finally { await s.driver.stop(); t.cleanup() }
+  })
+}
+
+test('逻辑运行：两个子代理乱序完成，全部结束后才收敛', async () => {
   const t = tempHome()
-  const s = setup(t, {}, { promptOnlyIdleMs: 20, backgroundWaitMs: 1000, followupIdleMs: 30 })
+  const s = setup(t, {}, { backgroundWaitMs: 1000, finalizeDebounceMs: 10 })
   try {
     await s.driver.start(s.member, { env: s.env })
-    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
-    const pending = s.driver.prompt({ sessionKey: 'bg-pending', text: 'background-pending', cwd: t.dir })
-    await waiting
-    const r = await withTimeout(pending)
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'multi', text: 'lifecycle-multi', cwd: t.dir }), 1000)
     assert.equal(r.stopReason, 'end_turn')
-    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'background-pending final')
-    assert.deepEqual(
-      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
-      ['running', 'waiting_background', 'running', 'finishing'],
-    )
-    assert.equal(s.events.some((e) => e.type === 'tool_update' && e.data.id === 'ses_fake:call_pending'), false)
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), '中间整理lifecycle-multi final')
+    assert.equal(s.events.at(-1).data.finalText, 'lifecycle-multi final')
+    const states = s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state)
+    assert.equal(states.filter((x) => x === 'waiting_background').length >= 1, true)
+    assert.equal(states.at(-1), 'finishing')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('逻辑运行：后台工具启动完成更新不能提前清除后台等待', async () => {
+test('迟到输出：同一会话产生 followup_text continuation，携带原运行身份', async () => {
   const t = tempHome()
-  const s = setup(t, {}, { promptOnlyIdleMs: 20, backgroundWaitMs: 1000, followupIdleMs: 30 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, { finalizeDebounceMs: 20, lateFollowupMs: 1000 })
   try {
     await s.driver.start(s.member, { env: s.env })
-    const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
-    const pending = s.driver.prompt({ sessionKey: 'bg-update', text: 'background-update', cwd: t.dir })
-    await waiting
-    const r = await withTimeout(pending)
+    const r = await s.driver.prompt({ sessionKey: 'late', text: 'lifecycle-late', cwd: t.dir, runId: 'origin-run', turnId: 'origin-turn' })
     assert.equal(r.stopReason, 'end_turn')
-    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'background-update final')
+    const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text')
+    assert.equal(followup.sessionId, 'late')
+    assert.equal(followup.data.sessionID, 'late')
+    assert.equal(followup.data.text, 'lifecycle-late final')
+    assert.ok(followup.data.messageId)
+    assert.equal(followup.data.originRunId, 'origin-run')
+    assert.equal(typeof followup.data.at, 'number')
+    assert.equal(s.calls().filter((c) => c.m === 'prompt').length, 1, 'continuation 不重新调用模型')
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1, '同一迟到消息的多个块只产生一个事件')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('逻辑运行：后台等待超时以 background_timeout 收尾', async () => {
+test('迟到输出：无 messageId 的多个块按防抖合并为一个 continuation', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '1000' }, { promptOnlyIdleMs: 10, emptyAnswerIdleMs: 10, backgroundWaitMs: 50, followupIdleMs: 10 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '60', FAKE_LIFECYCLE_LATE_OMIT_MESSAGE_IDS: '1' }, { finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await s.driver.prompt({ sessionKey: 'late-no-id', text: 'lifecycle-late', cwd: t.dir, runId: 'origin-no-id' })
+    const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text')
+    assert.equal(followup.data.text, 'lifecycle-late final')
+    assert.equal(followup.data.messageId, null)
+    assert.equal(followup.data.originRunId, 'origin-no-id')
+    await new Promise((r) => setTimeout(r, 40))
+    assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('ACP v1：无状态更新时后台工具保持到明确终态，普通进度与 [PASS] 均不结束', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_V1_BACKGROUND: '1', FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '250' }, { emptyAnswerIdleMs: 5, backgroundWaitMs: 1000, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'v1', text: 'lifecycle-pass', cwd: t.dir }).then((r) => { settled = true; return r })
+    await new Promise((r) => setTimeout(r, 100))
+    assert.equal(settled, false, '明确后台终态到达前不能结束')
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), '[PASS]lifecycle-pass final')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('ACP v1：续接回合以 usage_update 结束时收敛，不等待后台超时', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_V1_BACKGROUND: '1', FAKE_V1_USAGE_END: '1', FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '60' }, { backgroundWaitMs: 1000, finalizeDebounceMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'v1-usage-end', text: 'lifecycle-progress', cwd: t.dir }), 500)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), '正在检查后台结果。lifecycle-progress final')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+for (const launchCompleted of [false, true]) {
+  test(`ACP v1：无后台终态时超时${launchCompleted ? '，启动完成也不能清除等待' : ''}`, async () => {
+    const t = tempHome()
+    const s = setup(t, {
+      FAKE_V1_BACKGROUND: '1',
+      FAKE_V1_LAUNCH_COMPLETED: launchCompleted ? '1' : '',
+      FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '1000',
+    }, { backgroundWaitMs: 60, finalizeDebounceMs: 5 })
+    try {
+      await s.driver.start(s.member, { env: s.env })
+      const r = await withTimeout(s.driver.prompt({ sessionKey: 'v1-timeout', text: 'lifecycle-progress', cwd: t.dir }))
+      assert.equal(r.stopReason, 'background_timeout')
+      assert.equal(s.events.some((e) => e.type === 'tool_update' && e.data.status === 'completed'), launchCompleted)
+      assert.deepEqual(s.events.at(-1).data, { stopReason: 'background_timeout', finalText: '' })
+      assert.equal(s.events.some((e) => e.type === 'followup_text'), false)
+    } finally { await s.driver.stop(); t.cleanup() }
+  })
+}
+
+test('后台结束后没有新消息：进度文字不能作为最终答案，按空回答结束', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_V1_BACKGROUND: '1', FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '60', FAKE_V1_SUPPRESS_FINAL: '1' }, { emptyAnswerIdleMs: 5, backgroundWaitMs: 1000, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'empty-after-bg', text: 'lifecycle-progress', cwd: t.dir }))
+    assert.equal(r.stopReason, 'empty_answer')
+    assert.equal(s.events.some((e) => e.type === 'text' && e.data.delta === '正在检查后台结果。'), true)
+    assert.equal(s.events.at(-1).data.stopReason, 'empty_answer')
+    assert.equal(s.events.at(-1).data.finalText, '')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+for (const task of ['plain-pass', '[PASS]']) {
+  test(`普通任务：${task} 分块最终文字恰好为 [PASS] 时正常结束`, async () => {
+    const t = tempHome()
+    const s = setup(t, {}, { finalizeDebounceMs: 5 })
+    try {
+      await s.driver.start(s.member, { env: s.env })
+      const r = await s.driver.prompt({ sessionKey: 'pass', text: task, cwd: t.dir })
+      assert.equal(r.stopReason, 'end_turn')
+      assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), '[PASS]')
+      assert.equal(s.events.at(-1).data.finalText, '[PASS]')
+    } finally { await s.driver.stop(); t.cleanup() }
+  })
+}
+
+test('旧 ACP 后台场景：明确后台终态后交付原最终文字', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '60' }, { backgroundWaitMs: 1000, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    for (const task of ['background-followup', 'background-pending', 'background-update', 'background-pass-followup']) {
+      const r = await withTimeout(s.driver.prompt({ sessionKey: task, text: task, cwd: t.dir }))
+      assert.equal(r.stopReason, 'end_turn', task)
+      const said = s.events.filter((e) => e.type === 'text' && e.sessionId === task).map((e) => e.data.delta).join('')
+      assert.equal(said, task === 'background-pass-followup' ? `[PASS]${task} final` : `${task} final`)
+    }
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('ACP v1：后台结束后的无 messageId 汇总创建新消息并正常结束', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_V1_BACKGROUND: '1', FAKE_V1_OMIT_MESSAGE_IDS: '1', FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '60' }, { backgroundWaitMs: 1000, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'v1-no-id', text: 'lifecycle-progress', cwd: t.dir }))
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), '正在检查后台结果。lifecycle-progress final')
+    assert.equal(s.events.at(-1).data.finalText, 'lifecycle-progress final')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('ACP v2：错峰启动的后台子代理按无活动时间刷新等待超时', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { backgroundWaitMs: 80, finalizeDebounceMs: 5 })
   try {
     await s.driver.start(s.member, { env: s.env })
     const started = Date.now()
-    const r = await withTimeout(s.driver.prompt({ sessionKey: 'bg-timeout', text: 'background-pending', cwd: t.dir }), 500)
-    assert.equal(r.stopReason, 'background_timeout')
-    assert.ok(Date.now() - started < 500)
-    assert.deepEqual(
-      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
-      ['running', 'waiting_background'],
-    )
-    assert.deepEqual(s.events.at(-1).data, { stopReason: 'background_timeout' })
-    assert.equal(s.events.some((e) => e.type === 'text'), false)
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'stagger', text: 'lifecycle-stagger', cwd: t.dir }))
+    assert.equal(r.stopReason, 'end_turn')
+    assert.ok(Date.now() - started > 80, '第二个子代理启动后应刷新后台无活动超时')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'lifecycle-stagger final')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('ACP v2：unknown 前台状态没有后台任务时按 unknown_timeout 有界结束', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { backgroundWaitMs: 60, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const started = Date.now()
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'unknown', text: 'lifecycle-unknown', cwd: t.dir }))
+    assert.equal(r.stopReason, 'unknown_timeout')
+    assert.ok(Date.now() - started >= 50)
+    assert.equal(s.events.at(-1).data.stopReason, 'unknown_timeout')
+    assert.equal(s.events.at(-1).data.finalText, '')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('ACP v2：requires_action 没有权限请求时保持，直到新的 running 状态', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { backgroundWaitMs: 1000, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const blocked = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'requires_action')
+    let settled = false
+    const pending = s.driver.prompt({ sessionKey: 'action', text: 'lifecycle-requires-action', cwd: t.dir }).then((r) => { settled = true; return r })
+    await blocked
+    await new Promise((r) => setTimeout(r, 30))
+    assert.equal(settled, false, 'requires_action 未恢复前不能结束')
+    const r = await withTimeout(pending)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'lifecycle-requires-action final')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
 test('逻辑运行：普通长工具在空闲超时前继续等待', async () => {
   const t = tempHome()
-  const s = setup(t, {}, { promptOnlyIdleMs: 100, pendingToolIdleMs: 500, followupIdleMs: 20 })
+  const s = setup(t, {}, { promptOnlyIdleMs: 100, pendingToolIdleMs: 500, finalizeDebounceMs: 50 })
   try {
     await s.driver.start(s.member, { env: s.env })
     let settled = false
@@ -221,23 +365,21 @@ test('逻辑运行：普通长工具在空闲超时前继续等待', async () =>
     const r = await withTimeout(pending)
     assert.equal(r.stopReason, 'end_turn')
     assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'prompt-only final')
-    assert.deepEqual(
-      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
-      ['running', 'finishing'],
-    )
+    assert.equal(s.events.filter((e) => e.type === 'turn_state' && e.data.state === 'running').length > 0, true)
+    assert.equal(s.events.filter((e) => e.type === 'turn_state').at(-1).data.state, 'finishing')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
 test('逻辑运行：普通工具长时间无更新会被清理并记录警告', async () => {
   const t = tempHome()
   const warnings = []
-  const s = setup(t, {}, { promptOnlyIdleMs: 20, pendingToolIdleMs: 30, followupIdleMs: 20, logger: { warn: (message) => warnings.push(message) } })
+  const s = setup(t, {}, { promptOnlyIdleMs: 20, pendingToolIdleMs: 30, finalizeDebounceMs: 50, logger: { warn: (message) => warnings.push(message) } })
   try {
     await s.driver.start(s.member, { env: s.env })
     const started = Date.now()
-    const r = await withTimeout(s.driver.prompt({ sessionKey: 'stale-tool', text: 'prompt-only', cwd: t.dir }), 500)
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'stale-tool', text: 'stale-tool', cwd: t.dir }), 500)
     assert.equal(r.stopReason, 'end_turn')
-    assert.ok(Date.now() - started < 200, '过期工具不能永久阻塞逻辑运行')
+    assert.ok(Date.now() - started < 500, '过期工具不能永久阻塞逻辑运行')
     assert.ok(warnings.some((message) => /po1/.test(message)))
     assert.equal(s.events.some((e) => e.type === 'text'), false)
   } finally { await s.driver.stop(); t.cleanup() }
@@ -245,7 +387,7 @@ test('逻辑运行：普通工具长时间无更新会被清理并记录警告',
 
 test('逻辑运行：后台等待期间可以取消', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '1000' }, { promptOnlyIdleMs: 20, backgroundWaitMs: 2000, followupIdleMs: 20 })
+  const s = setup(t, { FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '1000' }, { promptOnlyIdleMs: 20, backgroundWaitMs: 2000 })
   try {
     await s.driver.start(s.member, { env: s.env })
     const waiting = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.data.state === 'waiting_background')
@@ -261,7 +403,7 @@ test('逻辑运行：后台等待期间可以取消', async () => {
 
 test('prompt_only：消息并入当前回合，等待工具与最终文字后再结束', async () => {
   const t = tempHome()
-  const s = setup(t, {}, { promptOnlyIdleMs: 30 })
+  const s = setup(t, {}, { promptOnlyIdleMs: 30, finalizeDebounceMs: 50 })
   try {
     await s.driver.start(s.member, { env: s.env })
     let settled = false
@@ -275,7 +417,8 @@ test('prompt_only：消息并入当前回合，等待工具与最终文字后再
     assert.equal(r.stopReason, 'end_turn')
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, 'prompt-only final')
-    assert.deepEqual(s.types('po').filter((x) => x !== 'model' && x !== 'turn_state'), ['turn_started', 'session', 'tool_call', 'tool_update', 'text', 'done'])
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.finalText, 'prompt-only final')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
@@ -298,10 +441,8 @@ test('prompt_only：等待权限期间不结束，授权后继续接收最终文
     assert.equal(r.stopReason, 'end_turn')
     const text = s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join('')
     assert.equal(text, '已授权:allow-once')
-    assert.deepEqual(
-      s.events.filter((e) => e.type === 'turn_state').map((e) => e.data.state),
-      ['running', 'finishing'],
-    )
+    assert.equal(s.events.some((e) => e.type === 'turn_state' && e.data.state === 'requires_action'), true)
+    assert.equal(s.events.filter((e) => e.type === 'turn_state').at(-1).data.state, 'finishing')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 

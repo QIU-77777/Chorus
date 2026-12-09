@@ -130,12 +130,17 @@ export function createEventTranslator() {
         const reason = d.stopReason
         if (reason === 'cancelled') return [{ type: 'session.execution.aborted', data: base }]
         if (reason === 'refusal') return [{ type: 'session.execution.failed', data: { ...base, error: { message: '模型拒绝了这次请求（refusal）' } } }]
+        if (reason === 'background_timeout') return [{ type: 'session.execution.failed', data: { ...base, error: { message: '后台任务等待超时，未能确认最终输出。' } } }]
+        if (reason === 'unknown_timeout') return [{ type: 'session.execution.failed', data: { ...base, error: { message: '会话状态等待超时，未能确认最终输出。' } } }]
         const out = []
+        let notice = ''
         if (reason === 'max_tokens' || reason === 'max_turn_requests') {
           const why = reason === 'max_tokens' ? '输出长度达到上限' : '步数达到上限'
-          out.push({ type: 'session.text.delta', data: { ...base, delta: `\n\n_（${why}，回答可能不完整）_` } })
+          notice = `\n\n_（${why}，回答可能不完整）_`
+          out.push({ type: 'session.text.delta', data: { ...base, delta: notice } })
         }
-        out.push({ type: 'session.execution.succeeded', data: base })
+        const finalText = reason === 'empty_answer' ? '' : typeof d.finalText === 'string' ? d.finalText + notice : undefined
+        out.push({ type: 'session.execution.succeeded', data: { ...base, ...(finalText !== undefined ? { finalText } : {}) } })
         return out
       }
 

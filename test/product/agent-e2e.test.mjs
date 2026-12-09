@@ -4,6 +4,13 @@ import { startAgentDaemon, waitFor, titleOf, cardText } from './agent-helpers.mj
 import { FeishuTransport } from '../../src/feishu.js'
 import { TOOL_KINDS } from '../../src/daemon/member-schema.js'
 
+async function endedRun(s, sessionKey) {
+  return waitFor(async () => {
+    const list = await s.d.api('GET', '/api/members/fakebot/runs')
+    return list.json.runs?.find((x) => x.sessionKey === sessionKey && x.endedAt) || null
+  }, { what: '运行记录结束' })
+}
+
 async function setup(fakeEnv = {}, memberOver = {}) {
   const d = await startAgentDaemon({ fakeEnv })
   const cwd = d.mkdir('work')
@@ -79,6 +86,87 @@ test('端到端：后台任务完成后自动续接并交付最终文字', async
       return row?.endedAt && row.outcome === 'delivered' ? row : null
     }, { what: '运行记录结束' })
     assert.equal(run.outcomeDetail, null)
+  } finally { await s.d.close() }
+})
+
+for (const task of ['lifecycle-progress', 'lifecycle-pass', 'lifecycle-multi']) {
+  test(`端到端：${task} 只投递一次最终汇总`, async () => {
+    const s = await setup()
+    try {
+      await s.say(task)
+      const reply = await s.nextReply()
+      assert.equal(reply.text, `${task} final`)
+      assert.deepEqual(s.d.out.texts.map((x) => x.text), [`${task} final`])
+      assert.equal(s.replies().length, 1)
+      assert.equal((await endedRun(s, 'oc_p2p')).outcome, 'delivered')
+    } finally { await s.d.close() }
+  })
+}
+
+test('端到端：ACP v1 后台明确结束且无最终文字时只投递空回答说明', async () => {
+  const s = await setup({
+    FAKE_V1_BACKGROUND: '1',
+    FAKE_V1_SUPPRESS_FINAL: '1',
+    FAKE_BACKGROUND_FOLLOWUP_DELAY_MS: '80',
+  })
+  try {
+    await s.say('lifecycle-progress')
+    const reply = await s.nextReply()
+    assert.equal(reply.text, '执行已结束，未返回文字答复。')
+    assert.deepEqual(s.d.out.texts.map((x) => x.text), ['执行已结束，未返回文字答复。'])
+    assert.equal(s.replies().length, 1)
+    assert.equal((await endedRun(s, 'oc_p2p')).outcome, 'delivered')
+  } finally { await s.d.close() }
+})
+
+test('端到端：生命周期迟到文字追加到原会话且不重复执行模型', async () => {
+  const s = await setup({ FAKE_LIFECYCLE_LATE_DELAY_MS: '400' })
+  try {
+    const backend = s.d.service().liveOf('fakebot').backend
+    const prompt = backend.prompt.bind(backend)
+    let promptCalls = 0
+    backend.prompt = (...args) => { promptCalls++; return prompt(...args) }
+
+    const rootId = 'om_lifecycle_late'
+    await s.say('lifecycle-late', { chatId: 'oc_group', isGroup: true, rootId })
+    await endedRun(s, `root:${rootId}`)
+    const repliesBeforeLate = s.replies().length
+
+    const late = await waitFor(() => s.replies().slice(repliesBeforeLate).find((x) => x.text === 'lifecycle-late final'), { what: '迟到文字追加交付' })
+    assert.equal(late.chatId, 'oc_group')
+    assert.equal(late.replyTo, rootId)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.equal(promptCalls, 1)
+    assert.equal(s.replies().filter((x) => x.text === 'lifecycle-late final').length, 1)
+
+    const runs = (await s.d.api('GET', '/api/members/fakebot/runs')).json.runs
+    assert.equal(runs.filter((x) => x.sessionKey === `root:${rootId}`).length, 1)
+    const sessions = (await s.d.api('GET', '/api/members/fakebot/sessions')).json.sessions
+    const session = sessions.find((x) => x.threadId === rootId)
+    assert.ok(session)
+    const messages = await s.d.api('GET', `/api/members/fakebot/sessions/${encodeURIComponent(session.key)}/messages`)
+    assert.equal(messages.status, 200)
+    const last = messages.json.messages.at(-1)
+    assert.equal(last.role, 'assistant')
+    assert.equal(last.text, 'lifecycle-late final')
+  } finally { await s.d.close() }
+})
+
+test('端到端：普通任务最终文字恰好为 [PASS] 时静音并正常结束', async () => {
+  const s = await setup()
+  try {
+    await s.say('[PASS]')
+    const run = await endedRun(s, 'oc_p2p')
+    assert.equal(run.outcome, 'pass')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    assert.equal(s.replies().length, 0)
+    assert.equal(s.d.out.texts.some((x) => x.text.includes('[PASS]')), false)
+    assert.ok(s.d.out.reactions.some((x) => x.messageId === 'm1' && x.status === 'done'))
+    const messages = await s.d.api('GET', '/api/members/fakebot/sessions/oc_p2p/messages')
+    assert.deepEqual(messages.json.messages.map((m) => [m.role, m.text]), [
+      ['user', '[PASS]'],
+      ['assistant', '[PASS]'],
+    ])
   } finally { await s.d.close() }
 })
 
