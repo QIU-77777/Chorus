@@ -96,6 +96,27 @@ test('冷启动：没有 threadId 或回填失败时不回填，行为与改动�
   assert.equal(calls, 1)
 })
 
+test('冷启动：同一话题并发到达的多条消息共用一次历史读取', async () => {
+  const a = new HandoffArbiter()
+  let calls = 0
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const reader = {
+    ...readerFor({}, []),
+    lastBotInThread: async () => {
+      calls++
+      await gate // 卡住第一次请求，让第二、三条消息都撞进「缓存为空」的窗口
+      return 'cli_a1'
+    },
+  }
+  const pending = ['om_1', 'om_2', 'om_3'].map((messageId) =>
+    a.choose({ messageId, chatId: 'oc_1', threadKey: 'root:om_root', threadId: 'omt_1', reader }))
+  release()
+  const results = await Promise.all(pending)
+  assert.equal(calls, 1, '同一话题的并发裁决只应读取一次历史')
+  for (const r of results) assert.deepEqual(r, { appId: 'cli_a1', source: 'history', cached: false })
+})
+
 async function hubEnv() {
   const mock = await startFeishuMock({
     pins: { oc_1: [{ message_id: 'pin_human', create_time: '300' }, { message_id: 'pin_bot', create_time: '200' }] },

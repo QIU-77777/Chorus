@@ -140,13 +140,23 @@ export class HandoffArbiter {
 
   /**
    * 冷启动回填：表里没有就按话题拉一次历史，找最后一条 Bot 发言并写回表里。
+   * 缓存的是**进行中的 Promise**，不是结果：重启后同一话题的多条未 @ 消息往往同时
+   * 到达，逐个等请求回来再写缓存会让它们各发一次历史请求，白白放大接口限频。
    * 回填不到也缓存一会儿，避免每条未 @ 消息都去翻一次历史。读失败按「没有」处理。
    */
-  async #recoverSpeaker({ chatId, threadKey, threadId, reader }) {
-    if (!threadId || typeof reader?.lastBotInThread !== 'function') return ''
+  #recoverSpeaker({ chatId, threadKey, threadId, reader }) {
+    if (!threadId || typeof reader?.lastBotInThread !== 'function') return Promise.resolve('')
     const key = HandoffArbiter.keyOf(chatId, threadKey)
     const hit = this.recoveries.get(key)
-    if (hit && this.now() - hit.at < this.recoveryTtlMs) return hit.appId || ''
+    if (hit && this.now() - hit.at < this.recoveryTtlMs) return hit.promise
+    const promise = this.#readLastBotInThread({ chatId, threadKey, threadId, reader })
+    this.recoveries.set(key, { at: this.now(), promise })
+    while (this.recoveries.size > 2000) this.recoveries.delete(this.recoveries.keys().next().value)
+    return promise
+  }
+
+  /** 真正去读一次历史，并把结果写回 speaker 表。同话题的并发调用共用这一次请求 */
+  async #readLastBotInThread({ chatId, threadKey, threadId, reader }) {
     let appId = ''
     try {
       appId = (await reader.lastBotInThread({ chatId, threadId })) || ''
@@ -154,8 +164,6 @@ export class HandoffArbiter {
       this.log?.warn?.(`回填话题 ${threadId} 的最后发言 Bot 失败，按没有处理：${err?.message || err}`)
       appId = ''
     }
-    this.recoveries.set(key, { at: this.now(), appId: appId || null })
-    while (this.recoveries.size > 2000) this.recoveries.delete(this.recoveries.keys().next().value)
     if (appId) this.noteSpeaker({ chatId, threadKey, appId })
     return appId
   }
