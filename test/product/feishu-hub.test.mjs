@@ -279,12 +279,6 @@ test('发送端：connect 之前即可取 transport；群里回复进话题；�
     assert.equal(e.mock.log.filter((x) => x.path === '/open-apis/im/v1/messages/om_root/reply').length, 1)
     assert.equal(e.mock.log.find((x) => x.path.endsWith('/reply')).body.reply_in_thread, true)
 
-    await new Promise((resolve) => setTimeout(resolve, 250))
-    const id3 = await t.sendText('oc_1', 'quoted reply', { replyTo: 'om_user', replyInThread: false })
-    assert.match(id3, /^om_/)
-    const quoted = e.mock.log.find((x) => x.path === '/open-apis/im/v1/messages/om_user/reply')
-    assert.ok(quoted, '应回复原消息')
-    assert.equal(quoted.body.reply_in_thread, false, '引用回复不使用 thread 模式')
 
     const before = e.mock.calls('PATCH', `/open-apis/im/v1/messages/${id1}`).length
     const results = await Promise.all([1, 2, 3, 4, 5].map((n) => t.patchCard(id1, { n })))

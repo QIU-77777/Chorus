@@ -4,6 +4,12 @@ import { FeishuTransport } from '../../src/feishu.js'
 
 const ME = 'ou_me'
 
+function deferred() {
+  let resolve
+  const promise = new Promise((done) => { resolve = done })
+  return { promise, resolve }
+}
+
 function transport() {
   const messages = []
   const replies = []
@@ -138,6 +144,27 @@ test('post 消息的命令剥离开头的 @ 姓名', async () => {
   assert.equal(messages.length, 1)
   assert.equal(messages[0].text, '@Lil_P /help')
   assert.equal(messages[0].cmdText, '/help')
+})
+
+test('群消息元数据并行获取，避免串行阻塞接收', async () => {
+  const messages = []
+  const t = new FeishuTransport(
+    { feishu: { appId: 'cli_test', appSecret: 'secret', botOpenId: ME, requireMention: true }, behavior: { topicContext: true } },
+    { client: {}, logger: { info() {}, warn() {}, error() {} }, onMessage: async (message) => messages.push(message) },
+  )
+  t.self = { open_id: ME, name: 'Lil_P' }
+  const started = []
+  const gates = [deferred(), deferred(), deferred()]
+  t.resolveChatName = async () => { started.push('chat'); await gates[0].promise; return '测试群' }
+  t.resolveSenderName = async () => { started.push('sender'); await gates[1].promise; return '邱琪光' }
+  t.backfillTopic = async () => { started.push('history'); await gates[2].promise }
+  const handling = t.handleImMessage(event({ content: { content: [[{ tag: 'text', text: '并行测试' }]] } }))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(started, ['chat', 'sender', 'history'], '群名、发送者与历史应同时开始获取')
+  assert.equal(messages.length, 0, '元数据就绪前不交付消息')
+  for (const gate of gates) gate.resolve()
+  await handling
+  assert.equal(messages.length, 1)
 })
 
 test('独立 image 消息仍返回暂不支持提示', async () => {

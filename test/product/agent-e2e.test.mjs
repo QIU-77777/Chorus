@@ -167,7 +167,7 @@ test('端到端：登录等待期间普通消息进入任务，取消只作用�
     await s.say('选 A', { chatId: 'oc_group', isGroup: true, rootId: 'om_login' })
     const reply = await s.nextReply()
     assert.equal(reply.text, 'echo: 选 A')
-    assert.equal(reply.replyTo, 'm2')
+    assert.equal(reply.replyTo, 'om_login')
     await s.say('/cancel', { chatId: 'oc_group', isGroup: true, rootId: 'om_other' })
     assert.equal(aborted, false)
     assert.ok(s.d.out.texts.some((x) => x.replyTo === 'om_other' && /未知命令/.test(x.text)))
@@ -270,7 +270,7 @@ test('端到端：提示词块保留应用身份、话题 ID、mention 写法与
       message: { chat_id: 'oc_group', chat_type: 'group', message_id: 'om_cli', root_id: 'om_root', thread_id: 'omt_thread', create_time: '1700000000000', message_type: 'text', content: JSON.stringify({ text: `@_user_1 ${command}` }), mentions: [{ key: '@_user_1', id: { open_id: 'ou_me' }, name: 'Fake Bot' }] },
     })
     const reply = await s.nextReply()
-    assert.equal(reply.replyTo, 'om_cli')
+    assert.equal(reply.replyTo, 'om_root')
     assert.equal(received.length, 1)
     const body = received[0]
     for (const token of [
