@@ -398,8 +398,11 @@ export class DelegationManager {
       return
     }
     const reason = task.error ? '委托任务执行失败，桥接层自动回传错误。' : '执行方未在群内 @ 你，桥接层自动回传结果。'
+    // 收活回执打在执行方最后一条结果消息上（碰拳）；没有可见结果消息时跳过
+    const lastReturnMessageId = [...(task.returnMessageIds || [])].filter(Boolean).pop() || null
     const msg = {
       messageId: null,
+      reactionMessageId: lastReturnMessageId,
       text: [
         '【委托任务结果】',
         `taskId: ${task.id}`,

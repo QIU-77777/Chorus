@@ -416,3 +416,18 @@ test('没有 transport 或没有源消息时不因表情报错', async (t) => {
   await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '完成', messageIds: [] })
   assert.equal((await manager.getTask(task.id)).executionState, 'completed')
 })
+
+test('内部回传唤醒会带上结果消息 id，供收活表情（碰拳）使用', async (t) => {
+  const { manager, lives } = await fixture(t)
+  const childCalls = []
+  const parentCalls = []
+  lives.set('lil-o', { bridge: fakeBridge(manager, 'lil-o', childCalls) })
+  lives.set('lil-k', { bridge: fakeBridge(manager, 'lil-k', parentCalls) })
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  await manager.onChildDelivery({ taskId: task.id, memberId: 'lil-o', status: 'done', finalText: '最终结果', messageIds: ['om_result_1'] })
+  await sleep(40)
+  assert.equal(parentCalls.length, 1)
+  assert.equal(parentCalls[0].msg.internal, true)
+  assert.equal(parentCalls[0].msg.reactionMessageId, 'om_result_1')
+})

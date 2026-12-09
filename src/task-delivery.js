@@ -27,9 +27,12 @@ export class TaskDelivery {
     let record = msg.taskId && this.store.data.deliveries?.[msg.taskId]
     if (record) return record
     const internal = Boolean(options.internal || msg.internal || msg.delegationTaskId)
+    // receipt：收活回执。表情打在对方那条结果消息上（碰拳），不参与 Get/DONE 状态机
+    const receipt = Boolean(options.receipt || msg.receipt)
     record = { taskId: randomUUID(), ...this.t.taskIdentity?.(), messageId: msg.messageId,
       chatId: ctx.chatId, receiveIdType: ctx.receiveIdType || 'chat_id', fallbackChatId: ctx.fallbackChatId || null,
-      routineId: ctx.routineId || null, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now(), internal }
+      routineId: ctx.routineId || null, replyTo: ctx.replyTo, key: ctx.key, phase, startedAt: Date.now(), internal,
+      receipt, reactionMessageId: options.reactionMessageId || msg.reactionMessageId || null }
     if (record.messageId && !internal) {
       const accepted = this.store.data.acceptedMessages || (this.store.data.acceptedMessages = [])
       accepted.push({ messageId: record.messageId, ownerId: record.ownerId, memberId: record.memberId })
@@ -38,12 +41,13 @@ export class TaskDelivery {
     // 入队内容与接收记录一起原子保存，表情请求开始前原消息已经可以恢复。
     onAccepted?.(record)
     this.store.saveDelivery(record)
-    if (record.messageId && !internal && this.t.setTaskStatus) {
+    const reactionTarget = record.reactionMessageId || record.messageId
+    if (reactionTarget && this.t.setTaskStatus && (record.receipt || !internal)) {
       record.getAttempted = true
       record.getUnknown = true
       this.store.saveDelivery(record)
       try {
-        record.reactionId = await this.t.setTaskStatus(record.messageId, 'accepted')
+        record.reactionId = await this.t.setTaskStatus(reactionTarget, record.receipt ? 'receipt' : 'accepted')
         record.getUnknown = false
       } catch (err) {
         record.sourceGone = Boolean(err.sourceGone)
@@ -171,7 +175,8 @@ export class TaskDelivery {
 
   async cleanup(record) {
     if (!this.owns(record) || record.reactionBlocked) return
-    if (record.messageId && !record.sourceGone) {
+    // 收活回执（碰拳）是「已收到结果」的标记，不进入任务状态机，保留不清理
+    if (!record.receipt && record.messageId && !record.sourceGone) {
       try {
         if (!record.getCleared) {
           // 添加请求结果不明时，查询本应用的 Get；已知 ID 直接删除。

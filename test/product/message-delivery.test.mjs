@@ -519,3 +519,29 @@ test('M17: [PASS] 不区分大小写，三种写法都不发文本，只换完�
     assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), ['Get', 'DONE'], text)
   }
 })
+
+test('收活回执：receipt 打 FISTBUMP，结束后不换 DONE 也不清除', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-receipt-'))
+  const store = new Store(join(dir, 'state.json'))
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const calls = []
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    sendText: async () => 'om_sent',
+    setTaskStatus: async (id, status) => { calls.push(['set', id, status]); return `r_${status}` },
+    clearTaskStatus: async (id, rid) => { calls.push(['clear', id, rid]) },
+    findTaskStatus: async () => null,
+  }
+  const delivery = new TaskDelivery(store, transport, { warn() {} })
+  const record = await delivery.accept(
+    { messageId: null, reactionMessageId: 'om_result', internal: true },
+    { chatId: 'oc_1' },
+    'running',
+    null,
+    { internal: true, receipt: true, reactionMessageId: 'om_result' },
+  )
+  assert.deepEqual(calls, [['set', 'om_result', 'receipt']])
+  await delivery.finish(record, { status: 'done', finalText: '已转达', endedAt: Date.now() })
+  await delivery.deliver(record)
+  assert.deepEqual(calls, [['set', 'om_result', 'receipt']])
+})

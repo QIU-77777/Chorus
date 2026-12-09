@@ -706,7 +706,7 @@ export class FeishuTransport {
   }
 
   async setTaskStatus(messageId, status) {
-    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark' }[status]
+    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark', receipt: 'FISTBUMP' }[status]
     if (!emoji) return null
     const res = await this._taskRequest(() => this.client.im.v1.messageReaction.create({
       path: { message_id: messageId }, data: { reaction_type: { emoji_type: emoji } },
@@ -719,7 +719,7 @@ export class FeishuTransport {
   }
 
   async findTaskStatus(messageId, status) {
-    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark' }[status]
+    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark', receipt: 'FISTBUMP' }[status]
     let pageToken
     // 获取本应用的表情，只取有界页数；页数耗尽时保留待清理记录。
     for (let page = 0; page < 10; page++) {

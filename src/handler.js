@@ -884,7 +884,11 @@ export class Bridge {
       body = composeBody(rendered)
       routineMarks = rendered.marks
     }
-    const task = await this.delivery.accept(msg, ctx, 'running', null, { internal: Boolean(msg.internal || msg.delegationTaskId) })
+    const task = await this.delivery.accept(msg, ctx, 'running', null, {
+      internal: Boolean(msg.internal || msg.delegationTaskId),
+      receipt: Boolean(msg.delegationReturnId),
+      reactionMessageId: msg.reactionMessageId || null,
+    })
     if (msg.delegationTaskId) task.delegationTaskId = msg.delegationTaskId
     if (msg.delegationReturnId) task.delegationReturnId = msg.delegationReturnId
     task.phase = 'running'
