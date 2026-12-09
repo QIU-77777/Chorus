@@ -1,3 +1,5 @@
+![Chorus：让本地 Agent 组成团队。](docs/images/chorus-banner.png)
+
 # Chorus：把本地 coding agent 接入飞书群
 
 Chorus 在你的电脑上运行一个常驻守护进程，并提供一个只在本机打开的浏览器管理页面。你在页面里创建 Bot：每个 Bot 都是一个本地智能体（claude code、codex、opencode 等）加一个飞书应用。绑定好之后，把这个飞书应用拉进群，@ 它就可以让它开始干活了，不仅你能 @ 不同的 Bot，Bot 之间也相互 @ 来实现 Bot Team 的协作效果。所有的任务都在你的本地目录中执行。
