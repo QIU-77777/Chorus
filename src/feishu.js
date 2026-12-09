@@ -396,6 +396,10 @@ export class FeishuTransport {
         this.log.info(
           `[skip] @ 的不是我 names=${mentions.map((x) => x?.name).filter(Boolean).join(',')} msg=${m.message_id}`,
         )
+      } else if (m.thread_id) {
+        // 话题里的纯聊天：正常也是静默丢弃，但排查「没 @ 为什么没回」时这是唯一的线索。
+        // 用 thread_id 判断而不是 root_id：主聊天流里的引用回复也带 root_id，那边不记
+        this.log.info(`[skip] 未 @ 且不接手 thread=${m.thread_id} msg=${m.message_id}`)
       }
       return
     }

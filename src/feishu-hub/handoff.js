@@ -19,14 +19,17 @@
 const DECISION_TTL_MS = 10 * 60_000
 /** 默认接手人按群缓存多久：换人后其他机器最多晚一个缓存周期生效 */
 const PIN_TTL_MS = 60_000
+/** 冷启动回填「本话题最后发言的 Bot」的结果缓存多久（含「回填不到」这个结果） */
+const RECOVERY_TTL_MS = 60_000
 
 export class HandoffArbiter {
   /**
    * @param {{decisionTtlMs?:number, pinTtlMs?:number, now?:() => number, logger?:{warn?:Function, info?:Function}}} [o]
    */
-  constructor({ decisionTtlMs = DECISION_TTL_MS, pinTtlMs = PIN_TTL_MS, now = () => Date.now(), logger = null } = {}) {
+  constructor({ decisionTtlMs = DECISION_TTL_MS, pinTtlMs = PIN_TTL_MS, recoveryTtlMs = RECOVERY_TTL_MS, now = () => Date.now(), logger = null } = {}) {
     this.decisionTtlMs = decisionTtlMs
     this.pinTtlMs = pinTtlMs
+    this.recoveryTtlMs = recoveryTtlMs
     this.now = now
     this.log = logger
     /** message_id -> {at, promise}：同一条消息只裁决一次 */
@@ -35,6 +38,8 @@ export class HandoffArbiter {
     this.speakers = new Map()
     /** chat_id -> {at, promise}：默认接手人 */
     this.defaults = new Map()
+    /** 「群 + 话题键」 -> {at, promise}：冷启动回填结果，空结果也缓存一会儿 */
+    this.recoveries = new Map()
   }
 
   static keyOf(chatId, threadKey) {
@@ -104,14 +109,14 @@ export class HandoffArbiter {
   /**
    * 一条消息该由谁接手：话题里有 Bot 发过言就是它最后发言的那个，否则是本群的默认接手人。
    * 同一条消息只算一次；之后的调用拿同一个结果。
-   * @param {{messageId:string, chatId:string, threadKey:string, reader?:object}} o
-   * @returns {Promise<{appId:string|null, source:'thread'|'pin'|null, cached:boolean}>}
+   * @param {{messageId:string, chatId:string, threadKey:string, threadId?:string|null, reader?:object}} o
+   * @returns {Promise<{appId:string|null, source:'thread'|'history'|'pin'|null, cached:boolean}>}
    */
-  choose({ messageId, chatId, threadKey, reader }) {
+  choose({ messageId, chatId, threadKey, threadId = null, reader }) {
     const id = String(messageId || '')
     const hit = id ? this.decisions.get(id) : null
     if (hit && this.now() - hit.at < this.decisionTtlMs) return hit.promise.then((v) => ({ ...v, cached: true }))
-    const promise = this.#resolve({ chatId, threadKey, reader }).catch(() => ({ appId: null, source: null }))
+    const promise = this.#resolve({ chatId, threadKey, threadId, reader }).catch(() => ({ appId: null, source: null }))
     if (id) {
       this.decisions.set(id, { at: this.now(), promise })
       while (this.decisions.size > 2000) this.decisions.delete(this.decisions.keys().next().value)
@@ -119,14 +124,48 @@ export class HandoffArbiter {
     return promise.then((v) => ({ ...v, cached: false }))
   }
 
-  async #resolve({ chatId, threadKey, reader }) {
+  async #resolve({ chatId, threadKey, threadId, reader }) {
     // 话题内且话题里有 Bot 发过言：本话题最后发言的 Bot 优先于默认接手人
     if (String(threadKey || '').startsWith('root:')) {
       const appId = this.lastSpeaker({ chatId, threadKey })
       if (appId) return { appId, source: 'thread' }
+      // 表是内存的：守护进程重启后它一定是空的，而「本话题最后发言的 Bot」本来就在
+      // 飞书历史里。不回填就会出现「重启后每条未 @ 消息都没人接」，见 handoff 冷启动问题
+      const recovered = await this.#recoverSpeaker({ chatId, threadKey, threadId, reader })
+      if (recovered) return { appId: recovered, source: 'history' }
     }
     const appId = await this.defaultOf(chatId, reader)
     return appId ? { appId, source: 'pin' } : { appId: null, source: null }
+  }
+
+  /**
+   * 冷启动回填：表里没有就按话题拉一次历史，找最后一条 Bot 发言并写回表里。
+   * 缓存的是**进行中的 Promise**，不是结果：重启后同一话题的多条未 @ 消息往往同时
+   * 到达，逐个等请求回来再写缓存会让它们各发一次历史请求，白白放大接口限频。
+   * 回填不到也缓存一会儿，避免每条未 @ 消息都去翻一次历史。读失败按「没有」处理。
+   */
+  #recoverSpeaker({ chatId, threadKey, threadId, reader }) {
+    if (!threadId || typeof reader?.lastBotInThread !== 'function') return Promise.resolve('')
+    const key = HandoffArbiter.keyOf(chatId, threadKey)
+    const hit = this.recoveries.get(key)
+    if (hit && this.now() - hit.at < this.recoveryTtlMs) return hit.promise
+    const promise = this.#readLastBotInThread({ chatId, threadKey, threadId, reader })
+    this.recoveries.set(key, { at: this.now(), promise })
+    while (this.recoveries.size > 2000) this.recoveries.delete(this.recoveries.keys().next().value)
+    return promise
+  }
+
+  /** 真正去读一次历史，并把结果写回 speaker 表。同话题的并发调用共用这一次请求 */
+  async #readLastBotInThread({ chatId, threadKey, threadId, reader }) {
+    let appId = ''
+    try {
+      appId = (await reader.lastBotInThread({ chatId, threadId })) || ''
+    } catch (err) {
+      this.log?.warn?.(`回填话题 ${threadId} 的最后发言 Bot 失败，按没有处理：${err?.message || err}`)
+      appId = ''
+    }
+    if (appId) this.noteSpeaker({ chatId, threadKey, appId })
+    return appId
   }
 
   /** 测试与诊断用：清空全部状态 */
@@ -134,5 +173,6 @@ export class HandoffArbiter {
     this.decisions.clear()
     this.speakers.clear()
     this.defaults.clear()
+    this.recoveries.clear()
   }
 }
