@@ -9,13 +9,15 @@ function statusLabel(status) {
 
 /** 单守护进程内的主从委托与可靠回传。 */
 export class DelegationManager {
-  constructor({ store, getLive, now = () => Date.now(), returnWindowMs = 1500, retryMs = 250, recoveryMs = 30000, maxDepth = 5, maxDelegationsPerWindow = 10, delegationWindowMs = 600000, cleanupIntervalMs = 60000, logger = console }) {
+  constructor({ store, getLive, now = () => Date.now(), returnWindowMs = 1500, retryMs = 250, maxReturnRetryMs = 30000, recoveryMs = 30000, maxDepth = 5, maxDelegationsPerWindow = 10, delegationWindowMs = 600000, cleanupIntervalMs = 60000, logger = console }) {
     if (!store) throw new Error('DelegationManager 需要 store')
     this.store = store
     this.getLive = getLive || (() => null)
     this.now = now
     this.returnWindowMs = Math.max(0, Number(returnWindowMs) || 0)
     this.retryMs = Math.max(10, Number(retryMs) || 250)
+    /** 回传被拒（对方并发满）后的退避上限：每拒一次翻倍，直到这个值 */
+    this.maxReturnRetryMs = Math.max(this.retryMs, Number(maxReturnRetryMs) || 30000)
     this.recoveryMs = Math.max(1000, Number(recoveryMs) || 30000)
     this.maxDepth = Math.max(1, Number(maxDepth) || 5)
     this.maxDelegationsPerWindow = Math.max(1, Number(maxDelegationsPerWindow) || 10)
@@ -253,6 +255,7 @@ export class DelegationManager {
       if (!current || current.returnState !== 'pending') return { type: 'return.claim_ignored', taskId }
       current.returnState = 'group_pending'
       current.groupMessageId = messageId
+      current.returnRetries = 0
       current.updatedAt = this.now()
       return { type: 'return.group_claimed', taskId }
     })
@@ -276,7 +279,11 @@ export class DelegationManager {
       const task = draft.tasks[taskId]
       if (!task || task.returnTo !== memberId || !RETURN_PENDING.has(task.returnState)) return { type: 'return.reject_ignored', taskId }
       task.returnState = 'pending'
-      task.fallbackAt = this.now() + this.retryMs
+      // 对方并发满才会被拒：按指数退避重试，否则每 retryMs（默认 250ms）都会
+      // 唤醒一次 → 撞上限 → 退回，既空转又每次全量重写任务板
+      task.returnRetries = (task.returnRetries || 0) + 1
+      const backoff = this.retryMs * 2 ** Math.min(task.returnRetries - 1, 10)
+      task.fallbackAt = this.now() + Math.min(backoff, this.maxReturnRetryMs)
       task.updatedAt = this.now()
       return { type: 'return.rejected', taskId }
     })
@@ -289,6 +296,8 @@ export class DelegationManager {
       task.returnState = 'acknowledged'
       task.acknowledgedVia = via === 'group' ? 'group' : 'internal'
       task.acknowledgedAt = this.now()
+      // 交付成功，退避计数归零：同一任务后续若再被拒重新从 retryMs 起步
+      task.returnRetries = 0
       task.updatedAt = this.now()
       return { type: 'return.acknowledged', taskId }
     })

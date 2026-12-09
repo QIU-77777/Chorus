@@ -240,6 +240,21 @@ test('委托下发达到 Bot 并行上限时同样不发群提示', async () => 
   } finally { bridge.stop() }
 })
 
+test('运行结束时立刻重试被并行上限挡住的委托回传', async () => {
+  // 并发额度腾出来的那一刻就该重试，不能等调度器下一个退避周期（最长 30s）
+  const { Bridge } = await import('../../src/handler.js')
+  const retried = []
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async () => 'om_x', splitText: (t) => [t] }
+  const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null, clearInflight() {}, flush() {}, queueLength: () => 0 }
+  const delegation = { retryForMember: async (id) => { retried.push(id) } }
+  const bridge = new Bridge({ oc: {}, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: {} }, transport, delegation })
+  try {
+    bridge._finalizeRun('ses_1', { flushed: false, state: { sessionId: 'ses_1', status: 'done' }, meta: {}, task: null })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    assert.deepEqual(retried, ['alice'])
+  } finally { bridge.stop() }
+})
+
 test('单次 token 上限由 usage 累加中止', async () => {
   const { Bridge } = await import('../../src/handler.js')
   const sent = []
