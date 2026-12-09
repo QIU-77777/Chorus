@@ -43,6 +43,92 @@ async function env({ hubDeps = {}, mockOver = {} } = {}) {
 
 const ME = 'ou_bot_a'
 
+test('同伴名单性能：首条入站消息只读取一次成员列表，发送 mention 复用昵称缓存', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({ id: 'om_inbound_counts', text: '介绍同伴', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.match(e.got.messages[0].facts.sender, /张三/)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@张三 请确认'), '<at user_id="ou_u1"></at> 请确认')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+  } finally { await e.close() }
+})
+
+test('同伴名单性能：发送者名字已知时不读取成员列表', async () => {
+  const e = await env({ mockOver: { members: { oc_1: null }, chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_bob_in_a', 'bob', 'BobBot', 'oc_1')
+    await e.ws.emitMessage(groupMsg({ id: 'om_known_sender', from: 'ou_bob_in_a', senderType: 'app', text: '协作', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.match(e.got.messages[0].facts.sender, /BobBot/)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 0)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+  } finally { await e.close() }
+})
+
+test('同伴名单性能：新名字刷新不重复查询刚获取的成员名单', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'OldBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_bob_in_a', 'bob', 'OldBot', 'oc_1')
+    await e.ws.emitMessage(groupMsg({ id: 'om_cached_bots', from: 'ou_bob_in_a', senderType: 'app', text: '协作', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'OldBot')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 0)
+    e.mock.state.chatBots.oc_1[0].bot_name = 'NewBot'
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@NewBot 检查'), '<at user_id="ou_bob_in_a"></at> 检查')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 2)
+  } finally { await e.close() }
+})
+
+test('同伴名单性能：入站 Bot 消息不等待正在进行的成员查询', async () => {
+  let release
+  let started
+  const memberResponse = new Promise((resolve) => { release = resolve })
+  const memberStarted = new Promise((resolve) => { started = resolve })
+  const e = await env({ mockOver: {
+    chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] },
+    beforeResponse: (request) => {
+      if (request.path === '/open-apis/im/v1/chats/oc_1/members') {
+        started()
+        return memberResponse
+      }
+    },
+  } })
+  let outgoing
+  let timer
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_bob_in_a', 'bob', 'BobBot', 'oc_1')
+    outgoing = e.hub.transport('alice').resolveMentions('oc_1', '@BobBot 检查')
+    await memberStarted
+    await e.ws.emitMessage(groupMsg({ id: 'om_pending_members', from: 'ou_bob_in_a', senderType: 'app', text: '协作', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await Promise.race([
+      settle(e),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('入站消息等待了不需要的成员查询')), 1000) }),
+    ])
+    assert.equal(e.got.messages[0].messageId, 'om_pending_members')
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    release()
+    assert.equal(await outgoing, '<at user_id="ou_bob_in_a"></at> 检查')
+  } finally {
+    clearTimeout(timer)
+    release()
+    await outgoing?.catch(() => {})
+    await settle(e)
+    await e.close()
+  }
+})
+
 test('机器人改名：已保存 botOpenId 时连接仍查询最新名字', async () => {
   const e = await env()
   try {

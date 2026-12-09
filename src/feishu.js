@@ -94,11 +94,12 @@ export class FeishuTransport {
    *   client / wsFactory   注入 SDK 客户端与长连接（离线测试用）
    *   patchMinIntervalMs   同一张卡片两次更新的最小间隔，期间的更新合并成最新一份
    *   peersInChat(chatId, self)  当前群同伴名字，由协作空间提供与发送端一致的名单
+   *   membersInChat(chatId)  群成员名单，发送者昵称解析与发送端复用缓存
    */
   constructor(config, {
     onMessage, onCardAction, nameOf, backendType = '', logger = console,
     gate = null, gateAction = null, memberId = '', client = null, wsFactory = null,
-    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null, peersInChat = null,
+    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null, peersInChat = null, membersInChat = null,
   }) {
     /** 每条群/私聊事件在任何闸门之前先过一遍，用来认出同伴机器人（不改变放行结果） */
     this.observe = observe
@@ -107,6 +108,7 @@ export class FeishuTransport {
     /** 本机 Bot 自己的发言：接手判定要算上它 */
     this.onBotSpoke = onBotSpoke
     this.peersInChat = peersInChat
+    this.membersInChat = membersInChat
     /** 长连接状态变化通知（守护进程据此刷新成员状态） */
     this.onState = onState
     this.gate = gate
@@ -270,7 +272,12 @@ export class FeishuTransport {
     const known = this.nameOf?.(openId) || ''
     if (known) return known
 
-    if (!chatId || this.membersDenied) return ''
+    if (!chatId) return ''
+    if (this.membersInChat) {
+      const members = await this.membersInChat(chatId)
+      return members?.find((member) => member.openId === openId)?.name || ''
+    }
+    if (this.membersDenied) return ''
     if (!this.members.has(chatId)) {
       const map = new Map()
       try {

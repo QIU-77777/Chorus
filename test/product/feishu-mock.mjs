@@ -47,6 +47,7 @@ export async function startFeishuMock(over = {}) {
     const rec = { method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), body, auth }
     log.push(rec)
     state.onRequest?.(rec)
+    if (state.beforeResponse) await state.beforeResponse(rec)
     const send = (obj, status = 200) => {
       res.writeHead(status, { 'content-type': 'application/json' })
       res.end(JSON.stringify(obj))

@@ -150,53 +150,63 @@ export function createFeishuHub(ctx, deps = {}) {
     for (const key of mentionChats.keys()) if (key.startsWith(`${id}:`)) mentionChats.delete(key)
   }
 
-  async function readChatNames(id, entry, chatId, refresh = false) {
+  async function readChatList(id, entry, chatId, kind, refresh = false) {
     const key = `${id}:${chatId}`
     const now = Date.now()
     let cached = mentionChats.get(key)
     if (!cached || cached.entry !== entry) {
-      cached = { entry, at: null, refreshAt: null, botsAt: null, membersAt: null, value: { bots: null, members: null }, pending: null }
+      const list = () => ({ at: null, refreshAt: null, successAt: null, value: null, pending: null })
+      cached = { entry, bots: list(), members: list() }
       mentionChats.set(key, cached)
       if (mentionChats.size > 500) mentionChats.delete(mentionChats.keys().next().value)
     }
-    if (cached.pending) return { value: await cached.pending, refreshed: true }
-    cached.value = {
-      bots: cached.botsAt !== null && now - cached.botsAt > MENTION_CHAT_STALE_MS ? null : cached.value.bots,
-      members: cached.membersAt !== null && now - cached.membersAt > MENTION_CHAT_STALE_MS ? null : cached.value.members,
-    }
-    const fresh = cached.at !== null && now - cached.at < MENTION_CHAT_CACHE_MS
-    const limited = refresh && cached.refreshAt !== null && now - cached.refreshAt < MENTION_REFRESH_INTERVAL_MS
-    if ((fresh && !refresh) || limited) return { value: cached.value, refreshed: false }
-    if (refresh) cached.refreshAt = now
-    cached.at = now
-    const bots = entry.conn.listChatBots(chatId).catch((err) => {
-      log(id).warn(`[warn] mention_bot_list_failed chat=${chatId}: ${err.message}`)
+    // Bot 与成员各自缓存、合并请求，Bot 名单注入无需等待成员接口。
+    const slot = cached[kind]
+    if (slot.pending) return { value: await slot.pending, refreshed: true }
+    if (slot.successAt !== null && now - slot.successAt > MENTION_CHAT_STALE_MS) slot.value = null
+    const fresh = slot.at !== null && now - slot.at < MENTION_CHAT_CACHE_MS
+    const limited = refresh && slot.refreshAt !== null && now - slot.refreshAt < MENTION_REFRESH_INTERVAL_MS
+    if ((fresh && !refresh) || limited) return { value: slot.value, refreshed: false }
+    if (refresh) slot.refreshAt = now
+    slot.at = now
+    const request = kind === 'bots' ? entry.conn.listChatBots(chatId) : entry.conn.listChatMembers(chatId)
+    const pending = request.catch((err) => {
+      const label = kind === 'bots' ? 'bot' : 'member'
+      log(id).warn(`[warn] mention_${label}_list_failed chat=${chatId}: ${err.message}`)
       return null
-    })
-    const members = entry.conn.listChatMembers(chatId).catch((err) => {
-      log(id).warn(`[warn] mention_member_list_failed chat=${chatId}: ${err.message}`)
-      return null
-    })
-    const pending = Promise.all([bots, members]).then(([botList, memberList]) => {
+    }).then((list) => {
       const at = Date.now()
-      if (botList !== null) cached.botsAt = at
-      if (memberList !== null) cached.membersAt = at
-      cached.value = {
-        bots: botList ?? (cached.botsAt !== null && at - cached.botsAt <= MENTION_CHAT_STALE_MS ? cached.value.bots : null),
-        members: memberList ?? (cached.membersAt !== null && at - cached.membersAt <= MENTION_CHAT_STALE_MS ? cached.value.members : null),
+      if (list !== null) {
+        slot.successAt = at
+        slot.value = list
+      } else if (slot.successAt === null || at - slot.successAt > MENTION_CHAT_STALE_MS) {
+        slot.value = null
       }
-      return cached.value
+      return slot.value
     })
-    cached.pending = pending
+    slot.pending = pending
     try {
       return { value: await pending, refreshed: true }
     } finally {
-      if (cached.pending === pending) cached.pending = null
+      if (slot.pending === pending) slot.pending = null
+    }
+  }
+
+  async function readChatNames(id, entry, chatId, { refreshBots = false, refreshMembers = false } = {}) {
+    const [bots, members] = await Promise.all([
+      readChatList(id, entry, chatId, 'bots', refreshBots),
+      readChatList(id, entry, chatId, 'members', refreshMembers),
+    ])
+    return {
+      value: { bots: bots.value, members: members.value },
+      botsRefreshed: bots.refreshed,
+      membersRefreshed: members.refreshed,
+      refreshed: bots.refreshed && members.refreshed,
     }
   }
 
   async function peersInChat(id, entry, chatId, self) {
-    const { value: { bots } } = await readChatNames(id, entry, chatId)
+    const { value: bots } = await readChatList(id, entry, chatId, 'bots')
     if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return '（名单暂不可用）'
     if (bots !== null) {
       for (const bot of bots) if (bot.openId && bot.name) entry.botIds.rememberName(bot.openId, bot.name)
@@ -228,7 +238,10 @@ export function createFeishuHub(ctx, deps = {}) {
     let result = resolve()
     // 改名可能发生在缓存有效期内；只重查未匹配名字，代码示例与同名歧义不触发查询。
     if (!lookup.refreshed && warnings.some((warning) => warning.reason === 'unknown_mention')) {
-      lookup = await readChatNames(id, entry, chatId, true)
+      lookup = await readChatNames(id, entry, chatId, {
+        refreshBots: !lookup.botsRefreshed,
+        refreshMembers: !lookup.membersRefreshed,
+      })
       if (entry.appId !== ctx.members.get(id)?.feishu?.appId) return text
       warnings = []
       result = resolve()
@@ -409,6 +422,10 @@ export function createFeishuHub(ctx, deps = {}) {
       // 本机 Bot 自己的发言也是「这个话题最后一次发言的 Bot」的一处来源
       onBotSpoke: ({ chatId, threadKey, appId }) => arbiter.noteSpeaker({ chatId, threadKey, appId }),
       peersInChat: (chatId, self) => peersInChat(id, entry, chatId, self),
+      membersInChat: async (chatId) => {
+        const { value } = await readChatList(id, entry, chatId, 'members')
+        return entry.appId === ctx.members.get(id)?.feishu?.appId ? value : null
+      },
       memberId: id,
       client: deps.clientFactory?.({ appId: feishu.appId, appSecret: secret, domain: feishu.domain }),
       wsFactory: deps.wsFactory,
