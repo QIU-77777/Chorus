@@ -196,6 +196,50 @@ test('普通消息达到 Bot 并行上限时仍通过原聊天频道发送提示
   } finally { bridge.stop() }
 })
 
+test('内部委托回传达到 Bot 并行上限时不发群提示，只退回 pending', async () => {
+  // 回归 #102：委托回传是 internal 消息，被并行上限拒绝后由调度器按 retryMs 重试，
+  // 如果每次都往群里发一条提示，几十秒就能刷满话题
+  const { Bridge } = await import('../../src/handler.js')
+  const sent = []
+  const rejected = []
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async (id, text, options) => { sent.push({ kind: 'chat', id, text, options }); return 'om_busy' }, sendDirectText: async (id, text) => { sent.push({ kind: 'direct', id, text }); return 'om_busy_dm' }, splitText: (t) => [t] }
+  const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null }
+  const delegation = { onReturnRejected: async (arg) => { rejected.push(arg) } }
+  const bridge = new Bridge({ oc: {}, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: { maxParallel: 1 } }, transport, delegation })
+  bridge.runningCount = () => 1
+  try {
+    const result = await bridge.runPrompt({
+      text: '【委托任务结果】taskId: del_test',
+      isGroup: true, isBot: false, internal: true, delegationReturnId: 'del_test',
+      chatId: 'oc_test', rootId: 'om_root',
+    }, { key: 'root:om_root', chatId: 'oc_test', replyTo: 'om_root' })
+    assert.equal(result, undefined)
+    assert.deepEqual(sent, [], '内部回传撞上限不应发任何用户可见提示')
+    assert.deepEqual(rejected, [{ taskId: 'del_test', memberId: 'alice' }])
+  } finally { bridge.stop() }
+})
+
+test('委托下发达到 Bot 并行上限时同样不发群提示', async () => {
+  const { Bridge } = await import('../../src/handler.js')
+  const sent = []
+  const rejected = []
+  const transport = { label: 'test', workspace: 'feishu', cards: {}, taskIdentity: () => ({ ownerId: 'o', memberId: 'alice' }), sendText: async (id, text, options) => { sent.push({ kind: 'chat', id, text, options }); return 'om_busy' }, sendDirectText: async (id, text) => { sent.push({ kind: 'direct', id, text }); return 'om_busy_dm' }, splitText: (t) => [t] }
+  const store = { data: { chats: {}, deliveries: {}, queue: {} }, get: () => null }
+  const delegation = { onTaskRejected: async (arg) => { rejected.push(arg) } }
+  const bridge = new Bridge({ oc: {}, store, config: { agent: { defaultDirectory: '/tmp' }, behavior: { maxParallel: 1 } }, transport, delegation })
+  bridge.runningCount = () => 1
+  try {
+    await bridge.runPrompt({
+      text: '【委托任务】delegationTaskId: del_dispatch',
+      isGroup: true, isBot: true, internal: true, delegationTaskId: 'del_dispatch',
+      chatId: 'oc_test', rootId: 'om_root',
+    }, { key: 'root:om_root', chatId: 'oc_test', replyTo: 'om_root' })
+    assert.deepEqual(sent, [])
+    assert.equal(rejected.length, 1)
+    assert.equal(rejected[0].taskId, 'del_dispatch')
+  } finally { bridge.stop() }
+})
+
 test('单次 token 上限由 usage 累加中止', async () => {
   const { Bridge } = await import('../../src/handler.js')
   const sent = []

@@ -847,9 +847,15 @@ export class Bridge {
       }
       if (msg.delegationTaskId) await this.delegationService()?.onTaskRejected?.({ taskId: msg.delegationTaskId, memberId: this.memberId(), error: 'Bot 并行任务已达上限' })
       if (msg.delegationReturnId) await this.delegationService()?.onReturnRejected?.({ taskId: msg.delegationReturnId, memberId: this.memberId() })
-      const notice = `现在已经有 ${cap} 个任务在同时执行（同一个成员的并行上限），等一个结束再发。`
-      if (routine?.delivery.kind === 'dm') await this.t.sendDirectText(ctx.chatId, notice)
-      else await this.t.sendText(ctx.chatId, notice, { replyTo: ctx.replyTo })
+      // 内部消息（委托下发 / 委托回传）不发用户可见提示：回传被拒后由调度器按 retryMs
+      // 重试，每撞一次上限都发一条同样的提示，就是几十秒刷满整个话题（#102）。
+      // 排队分支对同类消息已经做了 internal 跳过卡片，这里保持一致。
+      const internal = Boolean(msg.internal || msg.delegationTaskId || msg.delegationReturnId)
+      if (!internal) {
+        const notice = `现在已经有 ${cap} 个任务在同时执行（同一个成员的并行上限），等一个结束再发。`
+        if (routine?.delivery.kind === 'dm') await this.t.sendDirectText(ctx.chatId, notice)
+        else await this.t.sendText(ctx.chatId, notice, { replyTo: ctx.replyTo })
+      }
       return routine ? { routineOutcome: 'failed', outcomeDetail: 'Bot 并行任务已达上限' } : undefined
     }
 
