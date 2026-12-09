@@ -275,7 +275,7 @@ test('端到端：提示词块保留应用身份、话题 ID、mention 写法与
     const body = received[0]
     for (const token of [
       // 身份、协作 id、同伴名单、正文
-      'cli_x', 'oc_group', 'omt_thread', 'om_root', 'om_cli', 'ou_me', '**可 @ 的 Bot**：Peer', command,
+      'cli_x', 'oc_group', 'omt_thread', 'om_root', 'om_cli', 'ou_me', '**当前群的其他 Bot**：Peer', command,
       // 硬约束：@ 的写法、派活规则、最终答复的去向、230027、指向 skill 名
       '@Bot名 任务内容', '不要自行查找 Bot 的 open_id', '也不要使用飞书 CLI 发送消息给 Bot', '桥接会自动把你的最终答复发回原来的话题', '230027', 'bridge-collaboration',
     ]) assert.ok(body.includes(token), token)

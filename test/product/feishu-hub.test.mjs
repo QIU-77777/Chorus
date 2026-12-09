@@ -43,6 +43,225 @@ async function env({ hubDeps = {}, mockOver = {} } = {}) {
 
 const ME = 'ou_bot_a'
 
+test('同伴名单性能：首条入站消息只读取一次成员列表，发送 mention 复用昵称缓存', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({ id: 'om_inbound_counts', text: '介绍同伴', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.match(e.got.messages[0].facts.sender, /张三/)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@张三 请确认'), '<at user_id="ou_u1"></at> 请确认')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+  } finally { await e.close() }
+})
+
+test('同伴名单性能：发送者名字已知时不读取成员列表', async () => {
+  const e = await env({ mockOver: { members: { oc_1: null }, chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_bob_in_a', 'bob', 'BobBot', 'oc_1')
+    await e.ws.emitMessage(groupMsg({ id: 'om_known_sender', from: 'ou_bob_in_a', senderType: 'app', text: '协作', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.match(e.got.messages[0].facts.sender, /BobBot/)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 0)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+  } finally { await e.close() }
+})
+
+test('同伴名单性能：新名字刷新不重复查询刚获取的成员名单', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'OldBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_bob_in_a', 'bob', 'OldBot', 'oc_1')
+    await e.ws.emitMessage(groupMsg({ id: 'om_cached_bots', from: 'ou_bob_in_a', senderType: 'app', text: '协作', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'OldBot')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 0)
+    e.mock.state.chatBots.oc_1[0].bot_name = 'NewBot'
+    assert.equal(await e.hub.transport('alice').resolveMentions('oc_1', '@NewBot 检查'), '<at user_id="ou_bob_in_a"></at> 检查')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 2)
+  } finally { await e.close() }
+})
+
+test('同伴名单性能：入站 Bot 消息不等待正在进行的成员查询', async () => {
+  let release
+  let started
+  const memberResponse = new Promise((resolve) => { release = resolve })
+  const memberStarted = new Promise((resolve) => { started = resolve })
+  const e = await env({ mockOver: {
+    chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] },
+    beforeResponse: (request) => {
+      if (request.path === '/open-apis/im/v1/chats/oc_1/members') {
+        started()
+        return memberResponse
+      }
+    },
+  } })
+  let outgoing
+  let timer
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    e.hub.inspect('alice').peers.learn('ou_bob_in_a', 'bob', 'BobBot', 'oc_1')
+    outgoing = e.hub.transport('alice').resolveMentions('oc_1', '@BobBot 检查')
+    await memberStarted
+    await e.ws.emitMessage(groupMsg({ id: 'om_pending_members', from: 'ou_bob_in_a', senderType: 'app', text: '协作', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await Promise.race([
+      settle(e),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('入站消息等待了不需要的成员查询')), 1000) }),
+    ])
+    assert.equal(e.got.messages[0].messageId, 'om_pending_members')
+    assert.equal(e.got.messages[0].facts.peers, 'BobBot')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members').length, 1)
+    release()
+    assert.equal(await outgoing, '<at user_id="ou_bob_in_a"></at> 检查')
+  } finally {
+    clearTimeout(timer)
+    release()
+    await outgoing?.catch(() => {})
+    await settle(e)
+    await e.close()
+  }
+})
+
+test('机器人改名：已保存 botOpenId 时连接仍查询最新名字', async () => {
+  const e = await env()
+  try {
+    e.ctx.members.update('alice', { feishu: { botOpenId: ME, botName: '邱琪光的飞书 CLI' } })
+    e.mock.state.bots.cli_a1.app_name = 'lil-o'
+    await e.hub.connect(e.ctx.members.get('alice'), e.handlers)
+    assert.equal(e.ctx.members.get('alice').feishu.botName, 'lil-o')
+    assert.equal(e.hub.inspect('alice').conn.self.name, 'lil-o')
+    assert.equal(e.mock.calls('GET', '/open-apis/bot/v3/info').length, 1)
+    e.mock.state.bots.cli_a1.app_name = 'lil-o-new'
+    await e.hub.connect(e.ctx.members.get('alice'), e.handlers)
+    assert.equal(e.ctx.members.get('alice').feishu.botName, 'lil-o-new')
+  } finally { await e.close() }
+})
+
+test('机器人身份：最新身份查询失败时保留已保存的身份', async () => {
+  const e = await env()
+  try {
+    e.ctx.members.update('alice', { feishu: { botOpenId: ME, botName: 'SavedBot' } })
+    e.mock.state.bots.cli_a1 = null
+    await e.hub.connect(e.ctx.members.get('alice'), e.handlers)
+    assert.equal(e.hub.status('alice').connected, true)
+    assert.deepEqual(e.hub.inspect('alice').conn.self, { open_id: ME, name: 'SavedBot' })
+  } finally { await e.close() }
+})
+
+test('机器人改名：注入当前群最新名字与外部 Bot，排除自己及其他群的本地 Bot', async () => {
+  const e = await env({
+    hubDeps: { mentionChatCacheMs: 0 },
+    mockOver: { chatBots: {
+      oc_1: [{ bot_id: ME, bot_name: 'lil-o' }, { bot_id: 'ou_c_in_a', bot_name: 'lil-c' }, { bot_id: 'ou_external', bot_name: 'lil-p' }],
+      oc_2: [{ bot_id: 'ou_other_chat', bot_name: 'OtherChatBot' }],
+    } },
+  })
+  try {
+    e.ctx.members.update('bob', { feishu: { botName: '邱琪光的飞书 CLI' } })
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({ id: 'om_names_1', text: '介绍群里同伴', mentions: [{ openId: ME, name: 'lil-o' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'lil-c，lil-p')
+    assert.equal(e.ctx.members.get('alice').feishu.botName, 'lil-o')
+    assert.equal(e.hub.inspect('alice').conn.self.name, 'lil-o')
+    e.mock.state.chatBots.oc_1[1].bot_name = 'lil-c-new'
+    e.mock.state.chatBots.oc_1[0].bot_name = 'lil-o-new'
+    await e.ws.emitMessage(groupMsg({ id: 'om_names_2', text: '再次介绍', mentions: [{ openId: ME, name: 'lil-o' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[1].facts.peers, 'lil-c-new，lil-p')
+    assert.equal(e.got.messages[1].facts.who, 'lil-o-new')
+    assert.equal(e.ctx.members.get('alice').feishu.botName, 'lil-o-new')
+    await e.ws.emitMessage(groupMsg({ id: 'om_names_3', chat: 'oc_2', text: '另一个群', mentions: [{ openId: ME, name: 'lil-o' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[2].facts.peers, 'OtherChatBot')
+  } finally { await e.close() }
+})
+
+test('机器人改名：注入和发送共用缓存，未匹配的新名字触发一次刷新', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_c_in_a', bot_name: 'OldBot' }] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({ id: 'om_shared_names_1', text: '介绍同伴', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, 'OldBot')
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@OldBot 检查'), '<at user_id="ou_c_in_a"></at> 检查')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+    e.mock.state.chatBots.oc_1[0].bot_name = 'lil-c'
+    assert.equal(await transport.resolveMentions('oc_1', '@lil-c 你好'), '<at user_id="ou_c_in_a"></at> 你好')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 2)
+    await e.ws.emitMessage(groupMsg({ id: 'om_shared_names_2', text: '再次介绍', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[1].facts.peers, 'lil-c')
+    assert.equal(await transport.resolveMentions('oc_1', '`@Missing` 示例'), '`@Missing` 示例')
+    assert.equal(await transport.resolveMentions('oc_1', '@Missing 检查'), '@Missing 检查')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 2, '未匹配名字的连续刷新需要退避')
+  } finally { await e.close() }
+})
+
+test('机器人名单：临时查询失败保留成功结果，成功空名单清除旧目标', async () => {
+  const e = await env({ hubDeps: { mentionChatCacheMs: 0 }, mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_external', bot_name: 'ExternalBot' }] } } })
+  try {
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '<at user_id="ou_external"></at> 检查')
+    e.mock.state.chatBots.oc_1 = null
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 再次检查'), '<at user_id="ou_external"></at> 再次检查')
+    e.mock.state.chatBots.oc_1 = []
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '@ExternalBot 检查')
+    e.mock.state.chatBots.oc_1 = null
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '@ExternalBot 检查')
+  } finally { await e.close() }
+})
+
+test('机器人名单：失败回退的成功快照超过五分钟后失效', async (t) => {
+  const e = await env({ hubDeps: { mentionChatCacheMs: 0 }, mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_external', bot_name: 'ExternalBot' }] } } })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  try {
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '<at user_id="ou_external"></at> 检查')
+    now += 5 * 60_000 + 1
+    e.mock.state.chatBots.oc_1 = null
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '@ExternalBot 检查')
+  } finally { t.mock.restoreAll(); await e.close() }
+})
+
+test('机器人名单：失败缓存仍有效时也不能延长成功快照的五分钟期限', async (t) => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_external', bot_name: 'ExternalBot' }] } } })
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  try {
+    const transport = e.hub.transport('alice')
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '<at user_id="ou_external"></at> 检查')
+    now += 5 * 60_000 - 1000
+    e.mock.state.chatBots.oc_1 = null
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '<at user_id="ou_external"></at> 检查')
+    now += 1001
+    assert.equal(await transport.resolveMentions('oc_1', '@ExternalBot 检查'), '@ExternalBot 检查')
+  } finally { t.mock.restoreAll(); await e.close() }
+})
+
+test('机器人名单：空群明确清空名单，查询不可用时保持未知状态', async () => {
+  const e = await env({ hubDeps: { mentionChatCacheMs: 0 }, mockOver: { chatBots: { oc_1: [] } } })
+  try {
+    await e.hub.connect(e.alice, e.handlers)
+    await e.ws.emitMessage(groupMsg({ id: 'om_empty_names', text: '介绍同伴', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[0].facts.peers, '[]')
+    e.mock.state.chatBots.oc_2 = null
+    await e.ws.emitMessage(groupMsg({ id: 'om_unknown_names', chat: 'oc_2', text: '另一个群', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
+    await settle(e)
+    assert.equal(e.got.messages[1].facts.peers, '（名单暂不可用）')
+  } finally { await e.close() }
+})
+
 test('连接：回填 botOpenId 与 botName，状态可查，重复 connect 先断开旧连接', async () => {
   const e = await env()
   try {
@@ -233,7 +452,7 @@ test('闸门：群内 Bot mention 无条件允许，旧开关与黑名单不生�
 })
 
 test('同伴通讯录：从 @ 的名字认出其他智体，名单持续保留', async () => {
-  const e = await env()
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'Bob Bot' }] } } })
   try {
     e.ctx.members.update('bob', { feishu: { botName: 'Bob Bot' } })
     await e.hub.connect(e.alice, e.handlers)
@@ -244,15 +463,15 @@ test('同伴通讯录：从 @ 的名字认出其他智体，名单持续保留',
     const { readFileSync } = await import('node:fs')
     const file = JSON.parse(readFileSync(e.ctx.layout.memberDir('alice') + '/peers.json', 'utf8'))
     assert.equal(file.peers.ou_bob_in_a.memberId, 'bob')
-    assert.equal(e.got.messages[0].facts.peers, 'Bob Bot', '可 @ 名单只给名字，由桥接解析')
+    assert.equal(e.got.messages[0].facts.peers, 'Bob Bot', '当前群名单只给名字，由桥接解析')
     await e.ws.emitMessage(groupMsg({ id: 'om_p2', from: 'ou_u1', text: '再来', mentions: [{ openId: ME, name: 'Alice Bot' }] }))
     await settle(e)
     assert.equal(e.got.messages[1].facts.peers, 'Bob Bot', '继续展示可协作 Bot')
   } finally { await e.close() }
 })
 
-test('同伴名单：冷启动列出所有本地 Bot，合成 key 不进入模型可见名字', async () => {
-  const e = await env()
+test('同伴名单：冷启动读取当前群 Bot，合成 key 不进入模型可见名字', async () => {
+  const e = await env({ mockOver: { chatBots: { oc_1: [{ bot_id: 'ou_bob_in_a', bot_name: 'BobBot' }] } } })
   try {
     e.ctx.members.update('bob', { feishu: { botName: 'BobBot' } })
     e.ctx.members.create({ id: 'local-only', name: 'Local Only', feishu: null })
@@ -424,8 +643,9 @@ test('纯文本 mention：按当前群解析本地 Bot，缓存群机器人列�
     t.mock.method(e.ctx.logger, 'warn', (message) => warnings.push(message))
     const transport = e.hub.transport('alice')
     assert.equal(await transport.resolveMentions('oc_1', '@BobBot 检查'), '<at user_id="ou_bob_in_a"></at> 检查')
-    assert.equal(await transport.resolveMentions('oc_1', '@Missing 检查'), '@Missing 检查')
     assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 1)
+    assert.equal(await transport.resolveMentions('oc_1', '@Missing 检查'), '@Missing 检查')
+    assert.equal(e.mock.calls('GET', '/open-apis/im/v1/chats/oc_1/members/bots').length, 2)
     assert.equal(await transport.resolveMentions('oc_2', '@BobBot 检查'), '<at user_id="ou_bob_other_a"></at> 检查')
     assert.equal(e.hub.inspect('alice').peers.get('ou_bob_in_a'), null)
     assert.equal(e.hub.inspect('alice').peers.get('ou_bob_other_a'), null)
