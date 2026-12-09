@@ -38,7 +38,7 @@ export class HandoffArbiter {
     this.speakers = new Map()
     /** chat_id -> {at, promise}：默认接手人 */
     this.defaults = new Map()
-    /** 「群 + 话题键」 -> {at, appId}：冷启动回填结果，空结果也缓存一会儿 */
+    /** 「群 + 话题键」 -> {at, promise}：冷启动回填结果，空结果也缓存一会儿 */
     this.recoveries = new Map()
   }
 
