@@ -1,4 +1,4 @@
-![Chorus：让本地 Agent 组成团队。](docs/images/chorus-banner.png)
+![Chorus：让本地 Agent 组成团队。](docs/images/chorus-banner.jpg)
 
 # Chorus：把本地 coding agent 接入飞书群
 
