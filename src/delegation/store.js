@@ -42,6 +42,11 @@ export class DelegationStore {
     const run = this.chain.then(async () => {
       const draft = structuredClone(this.data)
       const result = await mutator(draft)
+      // mutator 用 xxx_ignored / xxx_skipped 表示「什么都没改」（重复事件、过期任务、
+      // 状态已经变过）。这类调用如果照样追加事件并全量落盘，调度器空转时就会变成
+      // 每秒几次的写盘。真正需要清理的任务板由 tick 里的 cleanup 定期处理
+      const noop = typeof result?.type === 'string' && /(_ignored|_skipped)$/.test(result.type)
+      if (noop) return result?.value
       this.#cleanupData(draft, { now: this.now(), retentionMs: this.retentionMs, maxTasks: this.maxTasks, maxMentions: this.maxMentions })
       draft.events.push({ id: `delegation_event_${this.now()}_${draft.events.length}`, at: this.now(), type: result?.type || 'updated', taskId: result?.taskId || null })
       if (draft.events.length > 1000) draft.events.splice(0, draft.events.length - 1000)

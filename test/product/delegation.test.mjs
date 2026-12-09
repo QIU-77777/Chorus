@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, readdir, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, readFile, readdir, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DelegationStore } from '../../src/delegation/store.js'
@@ -249,6 +249,75 @@ test('任务板 JSON 损坏时改名并空板启动', async (t) => {
   const files = await readdir(dir)
   assert.equal(files.some((name) => name.startsWith('delegations.json.corrupt-')), true)
   assert.equal(warnings.length, 1)
+})
+
+test('回传被拒后按指数退避，不按 retryMs 每轮都重试', async (t) => {
+  const { manager, store } = await fixture(t, { retryMs: 100, maxReturnRetryMs: 800 })
+  const id = 'del_backoff'
+  await store.mutate((draft) => {
+    draft.tasks[id] = {
+      id, businessKey: 'b', parentTaskId: null, depth: 0,
+      fromMemberId: 'lil-k', toMemberId: 'pi', returnTo: 'lil-k',
+      source: { chatId: 'oc_group', threadId: 'omt_thread', rootId: 'om_root', messageId: 'om_1', sessionKey: 'root:om_root' },
+      text: 'x', executionState: 'failed', returnState: 'pending', resultText: '', error: null,
+      runId: null, returnMessageIds: [], createdAt: Date.now(), updatedAt: Date.now(),
+      dispatchedAt: null, completedAt: Date.now(), fallbackAt: null,
+    }
+    return { type: 'test.seed', taskId: id }
+  })
+  const delays = []
+  for (let i = 0; i < 5; i++) {
+    const before = Date.now()
+    await manager.onReturnRejected({ taskId: id, memberId: 'lil-k' })
+    delays.push((await store.getTask(id)).fallbackAt - before)
+  }
+  // 100 → 200 → 400 → 800 → 800（封顶）
+  assert.deepEqual(delays.map((d) => Math.round(d / 100) * 100), [100, 200, 400, 800, 800])
+  // 交付成功后计数归零，下次被拒重新从 retryMs 起步
+  await manager.acknowledgeReturn({ taskId: id, memberId: 'lil-k', via: 'internal' })
+  assert.equal((await store.getTask(id)).returnRetries, 0)
+})
+
+test('mutate 返回 xxx_ignored 时不追加事件、不落盘', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'chorus-delegation-noop-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'delegations.json')
+  const store = new DelegationStore({ file })
+  await store.start()
+  await store.mutate((draft) => { draft.tasks.t1 = { id: 't1' }; return { type: 'task.created', taskId: 't1' } })
+  const before = await readFile(file, 'utf8')
+  const eventsBefore = store.data.events.length
+  const value = await store.mutate(() => ({ type: 'return.reject_ignored', taskId: 't1', value: 'v' }))
+  assert.equal(value, 'v')
+  assert.equal(await readFile(file, 'utf8'), before, '无变化的调用不应重写任务板')
+  assert.equal(store.data.events.length, eventsBefore)
+})
+
+test('额度释放时只重试被拒过的回传，不抢跑群内回传窗口', async (t) => {
+  const { manager, lives, store } = await fixture(t)
+  const parentCalls = []
+  lives.set('lil-k', { bridge: fakeBridge(manager, 'lil-k', parentCalls) })
+  const now = Date.now()
+  const seed = (id, extra = {}) => store.mutate((draft) => {
+    draft.tasks[id] = {
+      id, businessKey: id, parentTaskId: null, depth: 0,
+      fromMemberId: 'lil-o', toMemberId: 'pi', returnTo: 'lil-k',
+      source: { chatId: 'oc_group', threadId: 'omt_thread', rootId: 'om_root', messageId: `om_${id}`, sessionKey: 'root:om_root' },
+      text: 'x', executionState: 'completed', returnState: 'pending', resultText: '完成', error: null,
+      runId: 'run_1', returnMessageIds: [], createdAt: now, updatedAt: now,
+      dispatchedAt: now, completedAt: now, fallbackAt: now + 60_000, ...extra,
+    }
+    return { type: 'test.seed', taskId: id }
+  })
+  // 一个刚完成、还在 returnWindowMs 群内回传等待期；一个已经被上限拒过两次
+  await seed('del_fresh')
+  await seed('del_rejected', { returnRetries: 2 })
+  await manager.retryForMember('lil-k', { onlyRejected: true })
+  await sleep(10)
+  assert.equal(parentCalls.length, 1, '只应立即重试被拒过的任务')
+  assert.equal(parentCalls[0].msg.delegationReturnId, 'del_rejected')
+  // 刚完成的那条必须留着等群 mention 竞争窗口
+  assert.equal((await store.getTask('del_fresh')).returnState, 'pending')
 })
 
 test('守护进程在任务板损坏时仍能启动', async (t) => {

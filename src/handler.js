@@ -504,6 +504,15 @@ export class Bridge {
       // 队列空了再看有没有合并进来的未 @ 消息：有人 @ 的消息优先，先跑排队的那几条
       this.runPendingHandoff(qk)
     }
+    // 并发额度刚腾出来：立刻重试本成员被「并行上限」挡住的委托回传。
+    // 不靠 tick 轮询的话，回传最多要等一个退避周期（默认 30s）才送出去
+    try {
+      const memberId = this.memberId()
+      this.delegationService()?.retryForMember?.(memberId, { onlyRejected: true })
+        ?.catch?.((err) => this.log.warn?.(`运行结束后重试委托回传失败: ${err.message}`))
+    } catch (err) {
+      this.log.warn?.(`运行结束后重试委托回传失败: ${err.message}`)
+    }
   }
 
   /**
