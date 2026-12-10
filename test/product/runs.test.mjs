@@ -313,7 +313,7 @@ async function bridgeEnv(t, { withTraces = false } = {}) {
   const mock = await startFeishuMock()
   const store = new Store(join(home.dir, 'state.json'))
   const runLog = createRunStore({ dir: join(home.dir, 'runs'), memberId: 'cli_a1' })
-  const config = { feishu: { appId: 'cli_a1', appSecret: mock.state.apps.cli_a1, botOpenId: 'ou_bot_a', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true } }
+  const config = { feishu: { appId: 'cli_a1', appSecret: mock.state.apps.cli_a1, botOpenId: 'ou_bot_a', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true, emptyAnswerGraceMs: 0 } }
   let n = 0
   const backend = { health: async () => ({ ok: true }), location: async () => ({ directory: '/tmp' }), subscribe: () => () => {}, setDriverEventSink: (fn) => { onDriverEvent = fn }, createSession: async () => ({ id: `s${n++}`, location: { directory: '/tmp' } }), getSession: async (id) => ({ id, location: { directory: '/tmp' } }), prompt: async () => {}, interrupt: async () => true }
   const quiet = { info() {}, warn() {}, error() {} }

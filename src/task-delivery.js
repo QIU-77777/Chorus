@@ -2,15 +2,19 @@ import { randomUUID, createHash } from 'node:crypto'
 
 const DEDUP_MS = 60 * 60_000
 const CONTINUATION_RETENTION_MS = 60_000
+const EMPTY_ANSWER_TEXT = '执行已结束，未返回文字答复。'
 
 /** 通用任务交付：记录与副作用按顺序执行，失败记录与会话忙闲状态独立。 */
 export class TaskDelivery {
-  constructor(store, transport, logger, { delegationRetentionMs = 7 * 86400000 } = {}) {
+  constructor(store, transport, logger, { delegationRetentionMs = 7 * 86400000, emptyAnswerGraceMs = 5_000 } = {}) {
     this.store = store
     this.t = transport
     this.log = logger
     this.active = new Map()
+    this.emptyAnswerTimers = new Map()
+    this.emptyAnswerResolvers = new Map()
     this.delegationRetentionMs = Math.max(0, Number(delegationRetentionMs) || 0)
+    this.emptyAnswerGraceMs = Math.max(0, Number(emptyAnswerGraceMs) || 0)
   }
 
   owns(record) {
@@ -22,6 +26,75 @@ export class TaskDelivery {
     if (!messageId) return false
     return [...(this.store.data.acceptedMessages || []), ...Object.values(this.store.data.deliveries || {})]
       .some((x) => x.messageId === messageId && this.owns(x))
+  }
+
+  #clearEmptyAnswerTimer(taskId) {
+    const timer = this.emptyAnswerTimers.get(taskId)
+    if (timer) clearTimeout(timer)
+    this.emptyAnswerTimers.delete(taskId)
+  }
+
+  #resolveEmptyAnswer(taskId) {
+    const entry = this.emptyAnswerResolvers.get(taskId)
+    if (!entry) return
+    this.emptyAnswerResolvers.delete(taskId)
+    entry.resolve()
+  }
+
+  #scheduleEmptyAnswerFallback(record) {
+    if (record.emptyAnswerCancelled) return
+    this.#clearEmptyAnswerTimer(record.taskId)
+    const timer = setTimeout(() => {
+      this.emptyAnswerTimers.delete(record.taskId)
+      this.#deliverEmptyAnswerFallback(record).catch((err) => this.log.warn?.(`空回答兜底交付失败 ${record.taskId}: ${err.message}`))
+    }, Math.max(0, record.emptyAnswerDeadline - Date.now()))
+    timer.unref?.()
+    this.emptyAnswerTimers.set(record.taskId, timer)
+  }
+
+  async #deliverEmptyAnswerFallback(record) {
+    if (!this.owns(record) || !record.awaitingEmptyAnswer) return
+    record.emptyAnswerCancelled = true
+    await this.append(record, EMPTY_ANSWER_TEXT, { at: Date.now() })
+    record.awaitingEmptyAnswer = false
+    record.emptyAnswerCancelled = false
+    record.emptyAnswerTextQueued = false
+    record.emptyAnswerTextReady = false
+    record.emptyAnswerDeadline = null
+    await this.deliver(record)
+  }
+
+  #clearRecord(taskId) {
+    this.#clearEmptyAnswerTimer(taskId)
+    this.#resolveEmptyAnswer(taskId)
+    this.store.clearDelivery(taskId)
+  }
+
+  cancelEmptyAnswerFallback(record) {
+    if (!record?.awaitingEmptyAnswer) return false
+    record.emptyAnswerCancelled = true
+    this.#clearEmptyAnswerTimer(record.taskId)
+    this.store.saveDelivery(record)
+    return true
+  }
+
+  waitForEmptyAnswer(record) {
+    if (!record?.awaitingEmptyAnswer) return Promise.resolve()
+    this.#scheduleEmptyAnswerFallback(record)
+    let entry = this.emptyAnswerResolvers.get(record.taskId)
+    if (!entry) {
+      let resolve
+      const promise = new Promise((done) => { resolve = done })
+      entry = { promise, resolve }
+      this.emptyAnswerResolvers.set(record.taskId, entry)
+    }
+    return entry.promise
+  }
+
+  stop() {
+    for (const timer of this.emptyAnswerTimers.values()) clearTimeout(timer)
+    this.emptyAnswerTimers.clear()
+    this.emptyAnswerResolvers.clear()
   }
 
   async accept(msg, ctx, phase = 'running', onAccepted = null, options = {}) {
@@ -73,13 +146,36 @@ export class TaskDelivery {
     // 认不出来就会把这三个字发进群里。
     if (state.status === 'done' && String(state.finalText || '').trim().toLowerCase() === '[pass]') {
       record.pieces = []
+      record.awaitingEmptyAnswer = false
+      record.emptyAnswerCancelled = false
+      record.emptyAnswerTextQueued = false
+      record.emptyAnswerTextReady = false
+      record.emptyAnswerDeadline = null
+      this.#clearEmptyAnswerTimer(record.taskId)
       this.store.saveDelivery(record)
       return
     }
-    let body = state.status === 'done' ? (state.finalText || '执行已结束，未返回文字答复。')
+    if (state.status === 'done' && !String(state.finalText || '').trim() && this.emptyAnswerGraceMs > 0) {
+      record.pieces = []
+      record.awaitingEmptyAnswer = true
+      record.emptyAnswerCancelled = false
+      record.emptyAnswerTextQueued = false
+      record.emptyAnswerTextReady = false
+      record.emptyAnswerDeadline = Date.now() + this.emptyAnswerGraceMs
+      this.store.saveDelivery(record)
+      this.#scheduleEmptyAnswerFallback(record)
+      return
+    }
+    let body = state.status === 'done' ? (state.finalText || EMPTY_ANSWER_TEXT)
       : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
       : '执行已中止。'
     record.pieces = []
+    record.awaitingEmptyAnswer = false
+    record.emptyAnswerCancelled = false
+    record.emptyAnswerTextQueued = false
+    record.emptyAnswerTextReady = false
+    record.emptyAnswerDeadline = null
+    this.#clearEmptyAnswerTimer(record.taskId)
     await this.#appendPieces(record, body, '', state.status === 'done')
     this.store.saveDelivery(record)
   }
@@ -87,6 +183,12 @@ export class TaskDelivery {
   /** 追加一条迟到助手消息。同一事件重复到达时保留原片段与 uuid。 */
   async append(record, text, { messageId = null, originRunId = null, at = Date.now() } = {}) {
     if (!record || !this.owns(record)) return false
+    const normalized = String(text || '').trim()
+    if (record.awaitingEmptyAnswer && normalized && normalized.toLowerCase() !== '[pass]') {
+      record.emptyAnswerCancelled = true
+      record.emptyAnswerTextQueued = true
+      this.#clearEmptyAnswerTimer(record.taskId)
+    }
     const entries = record.continuations || (record.continuations = [])
     const textHash = createHash('sha256').update(String(text)).digest('hex')
     // 有消息 ID 时使用稳定键；重复事件的 at 可能变化。
@@ -99,7 +201,9 @@ export class TaskDelivery {
     let added = 0
     if (record.status === 'done' && String(text).trim().toLowerCase() !== '[pass]') {
       added = await this.#appendPieces(record, text, `continuation:${key}`)
+      record.emptyAnswerTextReady = true
     }
+    record.phase = 'pending'
     this.store.saveDelivery(record)
     return added > 0
   }
@@ -134,10 +238,29 @@ export class TaskDelivery {
       this.log.warn?.(`任务身份已改变，保留原身份交付记录 ${record.taskId}`)
       return Promise.resolve()
     }
-    if (this.active.has(record.taskId)) return this.active.get(record.taskId)
+    if (this.active.has(record.taskId)) {
+      return this.active.get(record.taskId).then(() => {
+        if ((record.pieces || []).some((piece) => !piece.messageId)) {
+          record.phase = 'pending'
+          this.store.saveDelivery(record)
+        }
+        return this.deliver(record)
+      })
+    }
     const promise = this._deliver(record).catch((err) => {
       this.log.warn?.(`任务交付失败 ${record.taskId}: ${err.message}`)
-    }).finally(() => this.active.delete(record.taskId))
+    }).finally(() => {
+      this.active.delete(record.taskId)
+      if (record.emptyAnswerTextReady) {
+        record.awaitingEmptyAnswer = false
+        record.emptyAnswerCancelled = false
+        record.emptyAnswerTextQueued = false
+        record.emptyAnswerTextReady = false
+        record.emptyAnswerDeadline = null
+        this.store.saveDelivery(record)
+      }
+      if (!record.awaitingEmptyAnswer) this.#resolveEmptyAnswer(record.taskId)
+    })
     this.active.set(record.taskId, promise)
     return promise
   }
@@ -236,10 +359,10 @@ export class TaskDelivery {
         if (!record.sourceGone) return
       }
     }
-    // 委托回传和迟到文字都需要保留原投递位置；任一用途未过期就继续保留。
-    if (record.continuation || record.delegationTaskId) {
+    // 空回答兜底、委托回传和迟到文字都需要保留原投递位置。
+    if (record.awaitingEmptyAnswer || record.continuation || record.delegationTaskId) {
       if (!this.#retainRecord(record)) {
-        this.store.clearDelivery(record.taskId)
+        this.#clearRecord(record.taskId)
         return
       }
       record.phase = 'returned'
@@ -247,11 +370,11 @@ export class TaskDelivery {
       this.store.saveDelivery(record)
       return
     }
-    this.store.clearDelivery(record.taskId)
+    this.#clearRecord(record.taskId)
   }
 
   #retainRecord(record) {
-    if (!record.returnedAt) return true
+    if (record.awaitingEmptyAnswer || !record.returnedAt) return true
     const age = Date.now() - record.returnedAt
     if (record.continuation && age <= CONTINUATION_RETENTION_MS) return true
     return Boolean(record.delegationTaskId && age <= this.delegationRetentionMs)
@@ -259,7 +382,7 @@ export class TaskDelivery {
 
   sweepExpiredDelegations() {
     for (const record of Object.values(this.store.data?.deliveries || {})) {
-      if (this.owns(record) && record.phase === 'returned' && !this.#retainRecord(record)) this.store.clearDelivery(record.taskId)
+      if (this.owns(record) && record.phase === 'returned' && !this.#retainRecord(record)) this.#clearRecord(record.taskId)
     }
   }
 
@@ -267,8 +390,22 @@ export class TaskDelivery {
     const queued = new Set(Object.values(this.store.data.queue || {}).flat().map((x) => x.taskId))
     for (const record of Object.values(this.store.data.deliveries || {})) {
       if (!this.owns(record)) continue
+      if (record.awaitingEmptyAnswer) {
+        if (record.emptyAnswerTextQueued) {
+          record.phase = 'pending'
+          this.store.saveDelivery(record)
+        } else {
+          if (record.emptyAnswerCancelled) {
+            record.emptyAnswerCancelled = false
+            record.emptyAnswerDeadline = Date.now() + this.emptyAnswerGraceMs
+            this.store.saveDelivery(record)
+          }
+          if (Date.now() >= record.emptyAnswerDeadline) await this.#deliverEmptyAnswerFallback(record)
+          else this.#scheduleEmptyAnswerFallback(record)
+        }
+      }
       if (record.phase === 'returned' && !this.#retainRecord(record)) {
-        this.store.clearDelivery(record.taskId)
+        this.#clearRecord(record.taskId)
         continue
       }
       if (record.phase === 'queued' && queued.has(record.taskId)) continue

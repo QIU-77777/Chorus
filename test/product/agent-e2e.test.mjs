@@ -115,7 +115,10 @@ test('端到端：ACP v1 后台明确结束且无最终文字时只投递空回�
     assert.equal(reply.text, '执行已结束，未返回文字答复。')
     assert.deepEqual(s.d.out.texts.map((x) => x.text), ['执行已结束，未返回文字答复。'])
     assert.equal(s.replies().length, 1)
-    assert.equal((await endedRun(s, 'oc_p2p')).outcome, 'delivered')
+    const run = await endedRun(s, 'oc_p2p')
+    assert.equal(run.outcome, 'delivered')
+    assert.equal(run.delivery.segments, 1)
+    assert.ok(run.delivery.confirmedAt)
   } finally { await s.d.close() }
 })
 

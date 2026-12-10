@@ -13,11 +13,11 @@ import * as cards from '../../src/cards.js'
 import { startFeishuMock, groupMsg } from './feishu-mock.mjs'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-async function env(t, { appId = 'cli_a1', mock: shared, storePath } = {}) {
+async function env(t, { appId = 'cli_a1', mock: shared, storePath, emptyAnswerGraceMs = 0 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'chorus-delivery-'))
   const mock = shared || await startFeishuMock()
   const store = new Store(storePath || join(dir, 'state.json'))
-  const config = { feishu: { appId, appSecret: mock.state.apps[appId], botOpenId: appId === 'cli_a1' ? 'ou_bot_a' : 'ou_bot_b', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true } }
+  const config = { feishu: { appId, appSecret: mock.state.apps[appId], botOpenId: appId === 'cli_a1' ? 'ou_bot_a' : 'ou_bot_b', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true, emptyAnswerGraceMs } }
   const prompts = []
   const backend = { health: async () => ({ ok: true }), location: async () => ({ directory: '/tmp' }), subscribe: () => () => {}, createSession: async () => ({ id: `s${prompts.length}`, location: { directory: '/tmp' } }), getSession: async (id) => ({ id, location: { directory: '/tmp' } }), prompt: async (...args) => { prompts.push(args) }, interrupt: async () => true }
   let bridge
@@ -734,4 +734,284 @@ test('排队中的第二个委托回传仍给执行方结果消息添加 FISTBUM
     h.mock.state.reactions.filter((x) => ['result-1', 'result-2'].includes(x.message_id)).map((x) => [x.message_id, x.reaction_type.emoji_type]),
     [['result-1', 'FISTBUMP'], ['result-2', 'FISTBUMP']],
   )
+})
+
+function emptyAnswerDelivery(t, graceMs) {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-empty-answer-'))
+  const store = new Store(join(dir, 'state.json'))
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const sent = []
+  const reactions = []
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    sendText: async (_chatId, text) => { sent.push(text); return `om_${sent.length}` },
+    setTaskStatus: async (id, status) => { reactions.push(['set', id, status]); return `r_${status}` },
+    clearTaskStatus: async (id, rid) => { reactions.push(['clear', id, rid]) },
+  }
+  const delivery = new TaskDelivery(store, transport, { warn() {} }, { emptyAnswerGraceMs: graceMs })
+  return { delivery, store, sent, reactions }
+}
+
+test('空回答等待迟到文字，收到真实回答后取消占位文案', async (t) => {
+  const { delivery, sent, reactions } = emptyAnswerDelivery(t, 80)
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  await delivery.deliver(record)
+
+  assert.equal(record.awaitingEmptyAnswer, true)
+  assert.equal(sent.length, 0)
+  assert.deepEqual(reactions.filter((x) => x[0] === 'set').map((x) => x[2]), ['accepted', 'done'])
+
+  await delivery.append(record, '真实回答', { messageId: 'late-answer', at: Date.now() })
+  await delivery.deliver(record)
+  await sleep(160)
+
+  assert.equal(record.awaitingEmptyAnswer, false)
+  assert.deepEqual(sent, ['真实回答'])
+})
+
+test('空回答超过宽限期后仍发送占位文案', async (t) => {
+  const { delivery, sent } = emptyAnswerDelivery(t, 20)
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  await delivery.deliver(record)
+  await sleep(50)
+
+  assert.equal(record.awaitingEmptyAnswer, false)
+  assert.deepEqual(sent, ['执行已结束，未返回文字答复。'])
+})
+
+test('兜底定时器与状态清理并发时仍会交付兜底文字', async (t) => {
+  const { delivery, store, sent } = emptyAnswerDelivery(t, 20)
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  delivery.t.clearTaskStatus = async () => { await gate }
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  const firstDelivery = delivery.deliver(record)
+  await sleep(40)
+  release()
+  await firstDelivery
+  await sleep(20)
+
+  assert.deepEqual(sent, ['执行已结束，未返回文字答复。'])
+  assert.ok(store.data.deliveries[record.taskId].pieces.every((piece) => piece.messageId))
+})
+
+test('桥接空回答终态后，迟到真实文字取消占位文案', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  await h.query('empty')
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+
+  assert.equal(replies(h).length, 0)
+  assert.equal(run.task.awaitingEmptyAnswer, true)
+
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+  })
+  await sleep(60)
+
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['真实回答'])
+  assert.equal(run.task.awaitingEmptyAnswer, false)
+})
+
+test('桥接空回答终态后，迟到真实文字取消占位文案', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  await h.query('empty')
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+
+  assert.equal(replies(h).length, 0)
+  assert.equal(run.task.awaitingEmptyAnswer, true)
+
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+  })
+  await sleep(60)
+
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['真实回答'])
+  assert.equal(run.task.awaitingEmptyAnswer, false)
+})
+
+test('迟到文字在状态清理期间到达时也取消空回答兜底', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  h.transport.clearTaskStatus = async () => { await sleep(60) }
+  await h.query('empty')
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  const settling = h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+  })
+  await settling
+  await sleep(80)
+
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['真实回答'])
+})
+
+test('委托空回答等待真实文字或兜底后再回传结果', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  const calls = []
+  h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
+  await h.query('child', { delegationTaskId: 'del_1', internal: true })
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+
+  assert.equal(calls.length, 0)
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+  })
+  await sleep(80)
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].finalText, '真实回答')
+  assert.equal(calls[0].messageIds.length, 1)
+})
+
+test('委托空回答超时后把兜底文字回传给委托方', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 20 })
+  const calls = []
+  h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
+  await h.query('child', { delegationTaskId: 'del_1', internal: true })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await sleep(60)
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。')
+  assert.equal(calls[0].messageIds.length, 1)
+})
+
+test('委托迟到文字在状态清理期间到达时不会先回传空结果', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  h.transport.clearTaskStatus = async () => { await sleep(60) }
+  const calls = []
+  h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
+  await h.query('child', { delegationTaskId: 'del_1', internal: true })
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  const settling = h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+  })
+  await settling
+  await sleep(80)
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].finalText, '真实回答')
+})
+
+test('兜底文字解析期间不会提前回传空委托结果', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 20 })
+  h.transport.clearTaskStatus = async () => { await sleep(40) }
+  h.transport.resolveMentions = async (_chatId, text) => { await sleep(60); return text }
+  const calls = []
+  h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
+  await h.query('child', { delegationTaskId: 'del_1', internal: true })
+  h.emit('done', { stopReason: 'end_turn' })
+  const settling = h.settle()
+  await sleep(50)
+  assert.equal(calls.length, 0)
+  await settling
+  await sleep(80)
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。')
+})
+
+test('空白迟到文字不会取消空回答兜底', async (t) => {
+  const h = await env(t, { emptyAnswerGraceMs: 20 })
+  await h.query('empty')
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', originRunId: run.runId, messageId: 'blank-answer', text: '   ', at: Date.now() },
+  })
+  await sleep(60)
+
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。'])
+})
+
+test('停止桥接不提前结算空回答等待', async (t) => {
+  const { delivery, sent } = emptyAnswerDelivery(t, 20)
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  await delivery.deliver(record)
+  let settled = false
+  delivery.waitForEmptyAnswer(record).then(() => { settled = true })
+  delivery.stop()
+  await sleep(40)
+
+  assert.equal(settled, false)
+  assert.equal(record.awaitingEmptyAnswer, true)
+  assert.deepEqual(sent, [])
+})
+
+test('重启时已排队的真实文字优先于空回答兜底', async (t) => {
+  const { delivery, store, sent } = emptyAnswerDelivery(t, 20)
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  await delivery.deliver(record)
+  await delivery.append(record, '真实回答', { messageId: 'late-answer', at: Date.now() })
+  delivery.stop()
+  await sleep(30)
+
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    sendText: async (_chatId, text) => { sent.push(text); return `om_${sent.length}` },
+  }
+  const restored = new TaskDelivery(store, transport, { warn() {} }, { emptyAnswerGraceMs: 20 })
+  await restored.reconcile()
+  await sleep(20)
+
+  assert.deepEqual(sent, ['真实回答'])
+  restored.stop()
+})
+
+test('文字解析与交付清理并发时不会丢失新增片段', async (t) => {
+  const { delivery, sent } = emptyAnswerDelivery(t, 20)
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  delivery.t.resolveMentions = async (_chatId, text) => { await gate; return text }
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  await delivery.deliver(record)
+
+  const appending = delivery.append(record, '真实回答', { messageId: 'late-answer', at: Date.now() })
+  await delivery.deliver(record)
+  release()
+  await appending
+  await delivery.deliver(record)
+
+  assert.deepEqual(sent, ['真实回答'])
+})
+
+test('重启恢复空回答记录后继续等待宽限期并只交付一次兜底', async (t) => {
+  const { delivery, store, sent } = emptyAnswerDelivery(t, 30)
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', endedAt: Date.now() })
+  await delivery.deliver(record)
+  delivery.stop()
+
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    sendText: async (_chatId, text) => { sent.push(text); return `om_${sent.length}` },
+  }
+  const restored = new TaskDelivery(store, transport, { warn() {} }, { emptyAnswerGraceMs: 30 })
+  await restored.reconcile()
+  await sleep(60)
+
+  assert.deepEqual(sent, ['执行已结束，未返回文字答复。'])
+  restored.stop()
 })
