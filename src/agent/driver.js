@@ -491,7 +491,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           if (terminalTool && u._meta?.backgroundTaskTerminal === true) turn.backgroundTools.delete(u.toolCallId)
         } else if (!turn.protocolState && terminalTool) {
           turn.foreground = 'idle'
-          if (!turn.output.length) turn.finalizeAt = Date.now() + finalizeDebounceMs
+          // 工具完成后模型仍可能生成最终文字；没有输出时使用空回答窗口，不能用防抖时间提前收尾。
+          if (!turn.output.length) armEmptyAnswerWait(turn)
         }
         emit('tool_update', key, toolData(u))
         break
