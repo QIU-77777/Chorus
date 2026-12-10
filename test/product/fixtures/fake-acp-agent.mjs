@@ -9,12 +9,17 @@
  *   FAKE_RESUME         =1：声明 sessionCapabilities.resume；否则只声明 loadSession
  *   FAKE_BANNER         =1：启动时往 stdout 打印一行非 JSON 横幅
  *   FAKE_BACKGROUND_FOLLOWUP_DELAY_MS  后台续接文字延迟（默认 80ms）
+ *   FAKE_CANCEL_RESIDUAL_MS  取消后残余文字延迟（默认 80ms）
  *   FAKE_LOG            把收到的关键请求以 JSON 行追加到这个文件（测试断言用）
  * 提示词关键字
  *   slow     分 20 块慢速输出，期间响应 session/cancel
+ *   cancel-residual  等待取消，取消后延迟发送残余文字
  *   prompt-only  立即返回 prompt_only，随后继续发送工具更新与最终文字
  *   prompt-only-perm  立即返回 prompt_only，随后请求权限并输出最终文字
  *   empty-followup  立即返回 end_turn 且不输出文字，随后自动发送工具更新与最终文字
+ *   late-answer   立即返回 end_turn 且不输出文字，随后延迟发送同一 messageId 的长回答（迟到文字）
+ *   late-activity 立即返回 end_turn 且不输出文字，稍后发 usage_update，再延迟发送最终文字
+ *   no-answer     立即返回 end_turn 且不输出任何文字，也不再有后续更新
  *   background-followup  发已完成的子代理工具调用后返回 end_turn，随后延迟发送最终文字
  *   background-pending   发未完成的子代理工具调用后返回 prompt_only，随后延迟发送最终文字
  *   background-update    发子代理工具调用及启动完成更新后返回 prompt_only，随后延迟发送最终文字
@@ -402,6 +407,35 @@ class FakeAgent {
       return { stopReason: 'end_turn' }
     }
 
+    // 迟到的长回答：prompt 先返回 end_turn，之后同一 messageId 分块推文字。
+    if (text.includes('late-answer')) {
+      const startMs = Number(process.env.FAKE_LATE_ANSWER_START_MS)
+      const gapMs = Number(process.env.FAKE_LATE_ANSWER_GAP_MS)
+      const messageId = process.env.FAKE_LATE_OMIT_MESSAGE_IDS === '1' ? null : 'late-answer'
+      later(Number.isFinite(startMs) ? startMs : 120, async () => {
+        await this.#say(sessionId, '迟到的', 'agent_message_chunk', messageId)
+        await sleep(Number.isFinite(gapMs) ? gapMs : 20)
+        await this.#say(sessionId, '长回答', 'agent_message_chunk', messageId)
+      })
+      return { stopReason: 'end_turn' }
+    }
+
+    // 空回答窗口内的活动：end_turn 之后先来一条 usage_update，再来最终文字；
+    // 驱动必须把收尾窗口按最后一次活动重新计时，不能提前按空回答结束。
+    if (text.includes('late-activity')) {
+      const activityMs = Number(process.env.FAKE_LATE_ACTIVITY_MS)
+      const answerMs = Number(process.env.FAKE_LATE_ANSWER_MS)
+      later(Number.isFinite(activityMs) ? activityMs : 120, async () => {
+        await this.conn.sessionUpdate({ sessionId, update: { sessionUpdate: 'usage_update', used: 1234, size: 100000 } })
+      })
+      later(Number.isFinite(answerMs) ? answerMs : 260, async () => {
+        await this.#say(sessionId, 'late-activity final', 'agent_message_chunk', 'late-activity')
+      })
+      return { stopReason: 'end_turn' }
+    }
+
+    if (text.includes('no-answer')) return { stopReason: 'end_turn' }
+
     if (text.includes('stale-tool')) {
       await this.conn.sessionUpdate({
         sessionId,
@@ -444,6 +478,16 @@ class FakeAgent {
         }).catch(() => {})
       }, 10)
       return { stopReason: 'prompt_only' }
+    }
+
+    if (text.includes('cancel-residual')) {
+      await this.#state(sessionId, 'running')
+      const delay = Number(process.env.FAKE_CANCEL_RESIDUAL_MS)
+      later(Number.isFinite(delay) ? delay : 80, async () => {
+        await this.#say(sessionId, 'residual', 'agent_message_chunk', 'residual')
+      })
+      while (!s.cancelled) await sleep(10)
+      return { stopReason: 'cancelled' }
     }
 
     if (text.includes('slow')) {

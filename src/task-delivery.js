@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 const DEDUP_MS = 60 * 60_000
 const CONTINUATION_RETENTION_MS = 60_000
 const EMPTY_ANSWER_TEXT = '执行已结束，未返回文字答复。'
+const emptyAnswerText = (stopReason) => stopReason ? `${EMPTY_ANSWER_TEXT}（${stopReason}）` : EMPTY_ANSWER_TEXT
 
 /** 通用任务交付：记录与副作用按顺序执行，失败记录与会话忙闲状态独立。 */
 export class TaskDelivery {
@@ -55,7 +56,7 @@ export class TaskDelivery {
   async #deliverEmptyAnswerFallback(record) {
     if (!this.owns(record) || !record.awaitingEmptyAnswer) return
     record.emptyAnswerCancelled = true
-    await this.append(record, EMPTY_ANSWER_TEXT, { at: Date.now() })
+    await this.append(record, emptyAnswerText(record.stopReason), { at: Date.now() })
     record.awaitingEmptyAnswer = false
     record.emptyAnswerCancelled = false
     record.emptyAnswerTextQueued = false
@@ -139,6 +140,7 @@ export class TaskDelivery {
     if (record.phase === 'pending' || record.phase === 'cleanup') return
     record.endedAt = state.endedAt || Date.now()
     record.status = state.status
+    record.stopReason = state.stopReason || null
     record.phase = 'pending'
     // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把 Get 换成 DONE。
     // 只裁掉文本：失败与中止的说明照旧发，那两句话用户必须看到。
@@ -166,7 +168,7 @@ export class TaskDelivery {
       this.#scheduleEmptyAnswerFallback(record)
       return
     }
-    let body = state.status === 'done' ? (state.finalText || EMPTY_ANSWER_TEXT)
+    let body = state.status === 'done' ? (state.finalText || emptyAnswerText(state.stopReason))
       : state.status === 'failed' ? `执行失败：${String(state.error?.message || '未知错误').slice(0, 500)}`
       : '执行已中止。'
     record.pieces = []
