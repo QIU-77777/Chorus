@@ -10,6 +10,8 @@
  *   FAKE_BANNER         =1：启动时往 stdout 打印一行非 JSON 横幅
  *   FAKE_BACKGROUND_FOLLOWUP_DELAY_MS  后台续接文字延迟（默认 80ms）
  *   FAKE_CANCEL_RESIDUAL_MS  取消后残余文字延迟（默认 80ms）
+ *   FAKE_TOOL_FINAL_DELAY_MS  普通工具完成后的最终文字延迟（默认 120ms）
+ *   FAKE_TOOL_PROMPT_RETURN_MS  普通工具完成后 prompt 返回延迟（默认 100ms）
  *   FAKE_LOG            把收到的关键请求以 JSON 行追加到这个文件（测试断言用）
  * 提示词关键字
  *   slow     分 20 块慢速输出，期间响应 session/cancel
@@ -34,6 +36,7 @@
  *   FAKE_V1_BACKGROUND=1  强制 lifecycle-* 使用 ACP v1 工具状态，不发送状态更新
  *   FAKE_LIFECYCLE_LATE_DELAY_MS  迟到文字延迟（默认 150ms）
  *   tool     先发 tool_call，再发 tool_call_update(completed)
+ *   tool-late-final  普通工具完成后延迟返回最终文字，验证空回答窗口
  *   perm     发 session/request_permission，按用户选择继续或拒绝
  *   crash    直接以退出码 7 退出
  *   error    prompt 返回内部错误
@@ -497,6 +500,24 @@ class FakeAgent {
         await this.#say(sessionId, `块${i} `)
         await sleep(60)
       }
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('tool-late-final')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'tool-late', title: '运行 pwd', kind: 'execute', status: 'in_progress', rawInput: { command: 'pwd' } },
+      })
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'tool-late', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '/work' } }] },
+      })
+      const answerDelay = Number(process.env.FAKE_TOOL_FINAL_DELAY_MS)
+      const returnDelay = Number(process.env.FAKE_TOOL_PROMPT_RETURN_MS)
+      later(Number.isFinite(answerDelay) ? answerDelay : 120, async () => {
+        await this.#say(sessionId, 'tool-late-final answer', 'agent_message_chunk', 'tool-late-final')
+      })
+      await sleep(Number.isFinite(returnDelay) ? returnDelay : 100)
       return { stopReason: 'end_turn', usage }
     }
 
