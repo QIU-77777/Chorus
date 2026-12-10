@@ -42,7 +42,7 @@ export class Bridge {
     this.t = transport
     this.caps = capabilities
     this.log = logger
-    this.delivery = new TaskDelivery(store, transport, logger)
+    this.delivery = new TaskDelivery(store, transport, logger, { emptyAnswerGraceMs: config.behavior?.emptyAnswerGraceMs })
     this.delivery.live = (taskId) => [...this.runs.values()].some((r) => r.task?.taskId === taskId && r.state.status === 'running')
 
     /** 运行表：每次运行一行记录（规格 §9.4）。名字与下面的运行态表区分开，两个都在用 */
@@ -127,18 +127,24 @@ export class Bridge {
 
   /** 恢复未确认的交付与表情清理；在途任务中止，旧执行卡片按原协议收尾。 */
   async reconcileInflight() {
+    const pendingEmptyAnswers = Object.values(this.store.data?.deliveries || {})
+      .filter((record) => this.delivery.owns(record) && record.awaitingEmptyAnswer && !record.delegationTaskId)
     await this.delivery.reconcile()
+    for (const record of pendingEmptyAnswers) {
+      this.delivery.waitForEmptyAnswer(record)
+        .then(() => this.delivery.deliver(record))
+        .then(() => this._recordDelivery(record))
+        .catch((err) => this.log.warn?.(`恢复空回答交付失败 ${record.taskId}: ${err.message}`))
+    }
     for (const record of Object.values(this.store.data?.deliveries || {})) {
       if (!record.delegationTaskId || !this.delivery.owns(record)) continue
-      await this.delegationService()?.onChildDelivery?.({
-        taskId: record.delegationTaskId,
-        memberId: this.memberId(),
-        status: record.status || 'aborted',
-        finalText: (record.pieces || []).map((piece) => piece.text).join('\n'),
-        error: record.deliveryError || null,
-        runId: record.runId || null,
-        messageIds: (record.pieces || []).map((piece) => piece.messageId).filter(Boolean),
-      })
+      if (record.awaitingEmptyAnswer) {
+        this._notifyChildDelivery(record)
+          .then(() => this._recordDelivery(record))
+          .catch((err) => this.log.warn?.(`恢复委托空回答失败 ${record.delegationTaskId}: ${err.message}`))
+      } else {
+        await this._notifyChildDelivery(record)
+      }
     }
     const list = this.store.inflightList?.() || []
     for (const it of list) {
@@ -244,6 +250,7 @@ export class Bridge {
 
   stop() {
     this.stopEvents?.()
+    this.delivery.stop()
     if (this.watchdog) clearInterval(this.watchdog)
     // 挂起的授权申请随智能体进程一起消失，登记项在这里一并清掉
     this.approvals.clear()
@@ -352,6 +359,9 @@ export class Bridge {
 
   async _deliverFollowupText(data, originRunId) {
     const sid = data.sessionID
+    const text = String(data.text || '')
+    const normalized = text.trim()
+    if (!normalized || normalized.toLowerCase() === '[pass]') return
     const run = originRunId
       ? [...this.runs.values()].find((item) => item.runId === originRunId && item.state.sessionId === sid)
       : this.runs.get(sid)
@@ -369,14 +379,17 @@ export class Bridge {
       this.log.warn(`迟到文字找不到原运行投递位置，跳过 run=${originRunId} session=${sid}`)
       return
     }
-    const deliveryRoute = route || this.store.data?.followupRoutes?.[taskId]
+    let deliveryRoute = route || this.store.data?.followupRoutes?.[taskId]
     const endedAt = Date.parse(deliveryRoute?.endedAt || rec?.endedAt || '') || run?.state?.endedAt || run?.terminalAt || savedRecord?.endedAt
     const at = typeof data.at === 'number' ? data.at : Date.parse(data.at) || Date.now()
     if (!endedAt || at - endedAt > LATE_FOLLOWUP_MS || Date.now() - endedAt > LATE_FOLLOWUP_MS) {
       this.log.warn(`迟到文字已超过保留期，跳过 run=${originRunId} message=${data.messageId || ''}`)
       return
     }
+    const pendingRecord = this.store.data?.deliveries?.[taskId]
+    if (pendingRecord) this.delivery.cancelEmptyAnswerFallback(pendingRecord)
     if (run?.deliveryPromise) await run.deliveryPromise.catch(() => {})
+    deliveryRoute ||= this.store.data?.followupRoutes?.[taskId]
     let record = this.store.data?.deliveries?.[taskId]
     if (!record) {
       record = deliveryRoute?.task ? structuredClone(deliveryRoute.task) : null
@@ -392,7 +405,7 @@ export class Bridge {
     }
     const previous = record.continuations?.length || 0
     const atIso = new Date(at).toISOString()
-    await this.delivery.append(record, String(data.text || ''), { messageId: data.messageId || null, originRunId, at: atIso })
+    await this.delivery.append(record, text, { messageId: data.messageId || null, originRunId, at: atIso })
     await this.delivery.deliver(record)
     const continuations = record.continuations || []
     if (continuations.length === previous) return
@@ -403,11 +416,7 @@ export class Bridge {
     } catch (err) {
       this.log.warn?.(`迟到文字会话历史写入失败 run=${originRunId || sid}: ${err.message}`)
     }
-    if (this.runLog && originRunId) {
-      const latest = this.runLog.get(originRunId)
-      if (latest) this.runLog.append({ ...latest, delivery: { ...(latest.delivery || {}), continuations } })
-      this.emitEvent('run.updated', { id: this.memberId(), channel: run?.channel || rec?.channel, run: this.runLog.summary(originRunId) })
-    }
+    this._recordDelivery(record, run)
   }
 
   _pruneFollowupRoutes() {
@@ -523,15 +532,18 @@ export class Bridge {
         run.delivery = this.store.data?.deliveries?.[run.task.taskId] || null
         await this.delivery.deliver(run.task)
         if (run.delegationTaskId) {
-          await this.delegationService()?.onChildDelivery?.({
-            taskId: run.delegationTaskId,
-            memberId: this.memberId(),
-            status: run.state.status,
-            finalText: run.state.finalText || '',
-            error: run.state.error?.message || null,
-            runId: run.runId || null,
-            messageIds: (run.task.pieces || []).map((piece) => piece.messageId).filter(Boolean),
-          })
+          if (run.task.awaitingEmptyAnswer) {
+            this._notifyChildDelivery(run.task)
+              .then(() => this._recordDelivery(run.task, run))
+              .catch((err) => this.log.warn?.(`委托空回答回传失败 ${run.delegationTaskId}: ${err.message}`))
+          } else {
+            await this._notifyChildDelivery(run.task)
+          }
+        } else if (run.task.awaitingEmptyAnswer) {
+          this.delivery.waitForEmptyAnswer(run.task)
+            .then(() => this.delivery.deliver(run.task))
+            .then(() => this._recordDelivery(run.task, run))
+            .catch((err) => this.log.warn?.(`空回答兜底回写失败 ${run.task.taskId}: ${err.message}`))
         }
       })().finally(() => this._finalizeRun(sid, run))
       return run.deliveryPromise
@@ -1136,6 +1148,42 @@ export class Bridge {
     try { return this.delegation?.() || null } catch { return null }
   }
 
+  _recordDelivery(record, run = null) {
+    const runId = record?.runId || run?.runId
+    if (!this.runLog || !runId || record?.status !== 'done') return
+    const pieces = record.pieces || []
+    const uncertain = pieces.some((piece) => piece.unknown === true && !piece.messageId)
+    const blocked = pieces.some((piece) => piece.blocked && !piece.messageId)
+    const outcome = uncertain ? 'uncertain' : blocked ? 'failed' : 'delivered'
+    const confirmedAt = pieces.length && pieces.every((piece) => piece.messageId) ? new Date().toISOString() : null
+    const latest = this.runLog.get(runId)
+    if (!latest) return
+    this.runLog.append({
+      ...latest,
+      outcome,
+      outcomeDetail: uncertain ? '有片段送达结果不明' : blocked ? '答复没能送达' : null,
+      delivery: { segments: pieces.length, confirmedAt, uncertain, continuations: record.continuations || [] },
+    })
+    this.emitEvent('run.updated', { id: this.memberId(), channel: run?.channel || latest.channel || null, run: this.runLog.summary(runId) })
+  }
+
+  async _notifyChildDelivery(record) {
+    const service = this.delegationService()
+    if (!service?.onChildDelivery || !record?.delegationTaskId) return
+    if (record.awaitingEmptyAnswer) await this.delivery.waitForEmptyAnswer(record)
+    await this.delivery.deliver(record)
+    const pieces = record.pieces || []
+    await service.onChildDelivery({
+      taskId: record.delegationTaskId,
+      memberId: this.memberId(),
+      status: record.status || 'done',
+      finalText: pieces.map((piece) => piece.text).join('\n'),
+      error: record.deliveryError || null,
+      runId: record.runId || null,
+      messageIds: pieces.map((piece) => piece.messageId).filter(Boolean),
+    })
+  }
+
   async onDelegationMessage(msg, ctx) {
     const service = this.delegationService()
     if (!service || !msg.isBot || !msg.isGroup) return null
@@ -1254,7 +1302,7 @@ export class Bridge {
     if (st.status === 'aborted') outcome = 'cancelled'
     else if (st.status === 'failed') outcome = 'failed'
     else if (!run.task) outcome = 'delivered'
-    else if (!pieces.length) outcome = 'pass'
+    else if (!pieces.length) outcome = record?.awaitingEmptyAnswer ? 'delivered' : 'pass'
     else if (uncertain) outcome = 'uncertain'
     else if (blocked) outcome = 'failed'
     else outcome = 'delivered'

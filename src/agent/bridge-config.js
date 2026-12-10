@@ -17,6 +17,7 @@ export const BEHAVIOR_DEFAULTS = Object.freeze({
   topicContext: true,
   topicContextMessages: 20,
   topicContextChars: 2500,
+  emptyAnswerGraceMs: 5_000,
 })
 
 /**
