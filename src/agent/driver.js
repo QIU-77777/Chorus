@@ -177,7 +177,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     turn.backgroundUntil = null
     turn.unknownUntil = null
     if (!turn.output.length && stopReason !== 'cancelled') {
-      log.warn?.(`回合无输出收尾 run=${turn.runId || ''} stop=${stopReason} promptDone=${turn.promptDone} pendingTools=${turn.pendingTools.size} emptyWait=${turn.emptyWait}`)
+      const message = `回合无输出收尾 run=${turn.runId || ''} stop=${stopReason} promptDone=${turn.promptDone} pendingTools=${turn.pendingTools.size} emptyWait=${turn.emptyWait}`
+      if (stopReason === 'end_turn' || stopReason === 'empty_answer') log.info?.(message)
+      else log.warn?.(message)
     }
     if (stopReason === 'background_timeout') turn.lastBackgroundEndSequence = turn.output.length - 1
     else rememberEndedTurn(turn)
