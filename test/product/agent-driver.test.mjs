@@ -175,7 +175,7 @@ test('逻辑运行：两个子代理乱序完成，全部结束后才收敛', as
 
 test('迟到输出：同一会话产生 followup_text continuation，携带原运行身份', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, { finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20, lateFollowupMs: 1000 })
   try {
     await s.driver.start(s.member, { env: s.env })
     const r = await s.driver.prompt({ sessionKey: 'late', text: 'lifecycle-late', cwd: t.dir, runId: 'origin-run', turnId: 'origin-turn' })
@@ -195,7 +195,7 @@ test('迟到输出：同一会话产生 followup_text continuation，携带原�
 
 test('迟到输出：无 messageId 的多个块按防抖合并为一个 continuation', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '60', FAKE_LIFECYCLE_LATE_OMIT_MESSAGE_IDS: '1' }, { finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '60', FAKE_LIFECYCLE_LATE_OMIT_MESSAGE_IDS: '1' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20, lateFollowupMs: 1000 })
   try {
     await s.driver.start(s.member, { env: s.env })
     await s.driver.prompt({ sessionKey: 'late-no-id', text: 'lifecycle-late', cwd: t.dir, runId: 'origin-no-id' })
@@ -205,6 +205,75 @@ test('迟到输出：无 messageId 的多个块按防抖合并为一个 continua
     assert.equal(followup.data.originRunId, 'origin-no-id')
     await new Promise((r) => setTimeout(r, 40))
     assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('迟到输出：运行结束后到达的长回答仍按原运行交付，同一 messageId 只交付一次', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_LATE_ANSWER_START_MS: '120', FAKE_LATE_ANSWER_GAP_MS: '10' }, { emptyAnswerIdleMs: 50, finalizeDebounceMs: 30, lateFollowupMs: 2000 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await s.driver.prompt({ sessionKey: 'late-answer', text: 'late-answer', cwd: t.dir, runId: 'run-late' })
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.at(-1).data.finalText, '', '回合本身没有文字，先按空回答收尾')
+    const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text')
+    assert.equal(followup.sessionId, 'late-answer')
+    // 两条通道（SDK 回调与 stdout 旁路）都会看到这段文字，但只能累加一次
+    assert.equal(followup.data.text, '迟到的长回答')
+    assert.equal(followup.data.messageId, 'late-answer')
+    assert.equal(followup.data.originRunId, 'run-late')
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1, '同一 messageId 的多个块合并成一个事件')
+    assert.equal(s.calls().filter((c) => c.m === 'prompt').length, 1, '迟到文字不重新调用模型')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('空回答等待：end_turn 之后仍有活动时按最后一次活动重新计时，不判成空回答', async () => {
+  const t = tempHome()
+  // 收尾窗口 180ms；活动在 120ms 到达，最终文字在 260ms 到达。
+  // 固定窗口会在 180ms 收尾并丢掉最终文字，按活动滑动则能接住。
+  const s = setup(t, { FAKE_LATE_ACTIVITY_MS: '120', FAKE_LATE_ANSWER_MS: '260' }, { emptyAnswerIdleMs: 180, finalizeDebounceMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const started = Date.now()
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'late-activity', text: 'late-activity', cwd: t.dir }), 3000)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.ok(Date.now() - started > 180, '活动到达后必须重新计时，不能按原窗口收尾')
+    assert.equal(s.events.filter((e) => e.type === 'text').map((e) => e.data.delta).join(''), 'late-activity final')
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.finalText, 'late-activity final')
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false, '最终文字属于本回合，不能变成迟到答复')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('空回答等待：ACP v2 状态结束后也按空回答窗口等待最终文字', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 180, finalizeDebounceMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const started = Date.now()
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'v2-empty-wait', text: 'lifecycle-late', cwd: t.dir }), 3000)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.ok(Date.now() - started >= 120, `ACP v2 空回答必须等到窗口内的最终文字，实际 ${Date.now() - started}ms`)
+    assert.equal(s.events.at(-1).data.finalText, 'lifecycle-late final')
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('空回答等待：确实没有后续输出时到期正常收尾', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { emptyAnswerIdleMs: 80, finalizeDebounceMs: 20 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const started = Date.now()
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'no-answer', text: 'no-answer', cwd: t.dir }), 2000)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.ok(Date.now() - started >= 70, '必须等满空回答窗口才收尾')
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.finalText, '')
+    assert.equal(s.events.filter((e) => e.type === 'text').length, 0)
+    await new Promise((resolve) => setTimeout(resolve, 120))
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false, '没有后续输出就不该有迟到答复')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
@@ -424,18 +493,20 @@ test('prompt_only：消息并入当前回合，等待工具与最终文字后再
 
 test('prompt_only：等待权限期间不结束，授权后继续接收最终文字', async () => {
   const t = tempHome()
-  const s = setup(t, {}, { promptOnlyIdleMs: 20 })
+  const s = setup(t, {}, { promptOnlyIdleMs: 200 })
   try {
     await s.driver.start(s.member, { env: s.env })
     s.driver.events.on('event', (e) => {
       if (e.type === 'permission_request') setTimeout(() => s.driver.answerPermission(e.data.id, 'allow-once'), 60)
     })
     let settled = false
+    const blocked = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.sessionId === 'po-p' && e.data.state === 'requires_action')
     const pending = s.driver.prompt({ sessionKey: 'po-p', text: 'prompt-only-perm', cwd: t.dir }).then((r) => {
       settled = true
       return r
     })
-    await new Promise((r) => setTimeout(r, 35))
+    // 等权限请求真正挂到回合上再断言；固定 sleep 会在机器繁忙时先撞上 promptOnlyIdleMs
+    await blocked
     assert.equal(settled, false, '权限未决定前不能结束回合')
     const r = await pending
     assert.equal(r.stopReason, 'end_turn')
@@ -557,6 +628,23 @@ test('取消：回合以 cancelled 收尾；等待权限的回合同样结束', 
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
+test('取消：残余输出被静默丢弃，不产生迟到文字或超期告警', async () => {
+  const t = tempHome()
+  const warnings = []
+  const s = setup(t, { FAKE_CANCEL_RESIDUAL_MS: '80' }, { logger: { warn: (message) => warnings.push(message) } })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const running = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.sessionId === 'cancel-residual' && e.data.state === 'running')
+    const pending = s.driver.prompt({ sessionKey: 'cancel-residual', text: 'cancel-residual', cwd: t.dir })
+    await running
+    assert.equal(await s.driver.cancel('cancel-residual'), true)
+    assert.equal((await pending).stopReason, 'cancelled')
+    await new Promise((resolve) => setTimeout(resolve, 160))
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false)
+    assert.equal(warnings.some((message) => message.includes('超出保留期')), false, JSON.stringify(warnings))
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
 test('忙时排队：同一会话的第二条等第一条结束；onBusy=cancel 取消当前回合再发', async () => {
   const t = tempHome()
   const s = setup(t)
@@ -575,6 +663,22 @@ test('忙时排队：同一会话的第二条等第一条结束；onBusy=cancel 
     const redo = s.driver.prompt({ sessionKey: 'q', text: '改发这条', cwd: t.dir, onBusy: 'cancel' })
     assert.equal((await slow2).stopReason, 'cancelled')
     assert.equal((await redo).stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('忙时取消：新回合结束后的迟到文字仍按原运行交付', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_CANCEL_RESIDUAL_MS: '500', FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const running = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.sessionId === 'busy-cancel-late' && e.data.state === 'running')
+    const first = s.driver.prompt({ sessionKey: 'busy-cancel-late', text: 'cancel-residual', cwd: t.dir, runId: 'old-run' })
+    await running
+    const second = s.driver.prompt({ sessionKey: 'busy-cancel-late', text: 'lifecycle-late', cwd: t.dir, runId: 'new-run', onBusy: 'cancel' })
+    assert.equal((await first).stopReason, 'cancelled')
+    assert.equal((await second).stopReason, 'end_turn')
+    const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text' && e.data.text === 'lifecycle-late final')
+    assert.equal(followup.data.originRunId, 'new-run')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 

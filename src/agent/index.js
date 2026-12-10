@@ -29,7 +29,7 @@ export { UNMAPPED_AGENT }
 
 /**
  * @param {DaemonContext} ctx
- * @param {{registry?:RegistryStore, catalog?:AgentCatalog}} [inject] 测试注入
+ * @param {{registry?:RegistryStore, catalog?:AgentCatalog, driverOptions?:object}} [inject] 测试注入
  * @returns {import('../daemon/context.js').AgentModule & {service:object}}
  */
 export function createAgentModule(ctx, inject = {}) {
@@ -111,6 +111,7 @@ export function createAgentModule(ctx, inject = {}) {
         // 模型、思考强度、启动参数、MCP 列表都每回合现读档案：改了下一回合生效
         getProfile: () => ctx.profiles.get(id),
         clientVersion: ctx.version,
+        ...inject.driverOptions,
       })
     },
 

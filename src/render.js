@@ -44,6 +44,8 @@ export class RunState {
     this.tools = []
     this.status = 'running'
     this.error = null
+    /** 结束原因（done.stopReason）：没有最终文字时用来解释兜底文案 */
+    this.stopReason = null
     this.cost = 0
     this.tokens = null
     this.steps = 0
@@ -227,6 +229,7 @@ export class RunState {
         break
 
       case 'session.execution.succeeded':
+        if (typeof d.stopReason === 'string') this.stopReason = d.stopReason
         if (typeof d.finalText === 'string') this.finalText = d.finalText
         this.status = 'done'
         break

@@ -89,7 +89,7 @@ test('迟到文字交付异常被记录，后续 continuation 继续发送', asy
   await event('failed-late', '失败片段')
   await event('next-late', '后续片段')
   assert.ok(warnings.some((message) => message.includes('追加失败')))
-  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。', '后续片段'])
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。（end_turn）', '后续片段'])
 })
 
 test('重复迟到消息不重复交付，新片段使用稳定 UUID', async (t) => {
@@ -124,6 +124,23 @@ test('重复迟到消息不重复交付，新片段使用稳定 UUID', async (t)
   await delivery.deliver(record)
   assert.deepEqual(sent.map((x) => x.text), ['后续文字', '后续文字第二块'])
   assert.equal(new Set(sent.map((x) => x.options.uuid)).size, 2)
+})
+
+test('兜底文案带上结束原因，方便区分空回答与正常收尾', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-fallback-reason-'))
+  const store = new Store(join(dir, 'state.json'))
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const sent = []
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    splitText: (text) => [text],
+    sendText: async (_chatId, text) => { sent.push(text); return `om_${sent.length}` },
+  }
+  const delivery = new TaskDelivery(store, transport, { warn() {} }, { emptyAnswerGraceMs: 0 })
+  const record = await delivery.accept({ messageId: null }, { chatId: 'oc_1', replyTo: 'root' })
+  await delivery.finish(record, { status: 'done', finalText: '', stopReason: 'empty_answer' })
+  await delivery.deliver(record)
+  assert.deepEqual(sent, ['执行已结束，未返回文字答复。（empty_answer）'])
 })
 
 test('最终文字只取最后一条助手消息，旧消息 ended 不能覆盖新消息', () => {
@@ -781,6 +798,17 @@ test('空回答超过宽限期后仍发送占位文案', async (t) => {
   assert.deepEqual(sent, ['执行已结束，未返回文字答复。'])
 })
 
+test('延迟兜底文案保留结束原因', async (t) => {
+  const { delivery, sent } = emptyAnswerDelivery(t, 20)
+  const record = await delivery.accept({ messageId: 'q1', text: '问题' }, { chatId: 'oc_1' })
+  await delivery.finish(record, { status: 'done', finalText: '', stopReason: 'end_turn', endedAt: Date.now() })
+  await delivery.deliver(record)
+  await sleep(50)
+
+  assert.equal(record.awaitingEmptyAnswer, false)
+  assert.deepEqual(sent, ['执行已结束，未返回文字答复。（end_turn）'])
+})
+
 test('兜底定时器与状态清理并发时仍会交付兜底文字', async (t) => {
   const { delivery, store, sent } = emptyAnswerDelivery(t, 20)
   let release
@@ -886,7 +914,7 @@ test('委托空回答超时后把兜底文字回传给委托方', async (t) => {
   await sleep(60)
 
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。')
+  assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。（end_turn）')
   assert.equal(calls[0].messageIds.length, 1)
 })
 
@@ -925,7 +953,7 @@ test('兜底文字解析期间不会提前回传空委托结果', async (t) => {
   await sleep(80)
 
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。')
+  assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。（end_turn）')
 })
 
 test('空白迟到文字不会取消空回答兜底', async (t) => {
@@ -940,7 +968,7 @@ test('空白迟到文字不会取消空回答兜底', async (t) => {
   })
   await sleep(60)
 
-  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。'])
+  assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。（end_turn）'])
 })
 
 test('停止桥接不提前结算空回答等待', async (t) => {

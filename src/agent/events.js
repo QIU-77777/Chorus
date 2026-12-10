@@ -140,7 +140,7 @@ export function createEventTranslator() {
           out.push({ type: 'session.text.delta', data: { ...base, delta: notice } })
         }
         const finalText = reason === 'empty_answer' ? '' : typeof d.finalText === 'string' ? d.finalText + notice : undefined
-        out.push({ type: 'session.execution.succeeded', data: { ...base, ...(finalText !== undefined ? { finalText } : {}) } })
+        out.push({ type: 'session.execution.succeeded', data: { ...base, ...(reason ? { stopReason: reason } : {}), ...(finalText !== undefined ? { finalText } : {}) } })
         return out
       }
 

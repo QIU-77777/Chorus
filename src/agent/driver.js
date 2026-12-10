@@ -48,6 +48,11 @@ import { runLogin } from './login.js'
 /** 取消后智能体迟迟不回应时，等多久强制结束进程 */
 const CANCEL_GRACE_MS = 15_000
 
+/**
+ * 同一条 session/update 会同时经过 SDK 回调与 stdout 旁路（旁路用于读取 v1 SDK 不认的 v2 状态通知）。
+ * 两条通道里内容与 messageId 都相同、来自不同通道且间隔很短的片段是同一行，不能重复累加。
+ */
+const LATE_DUPLICATE_WINDOW_MS = 2_000
 /** 值看起来像密钥的环境变量：日志里抹掉 */
 const SECRET_KEY_RE = /(TOKEN|SECRET|PASSWORD|PRIVATE|API_?KEY|CREDENTIAL)/i
 
@@ -96,14 +101,14 @@ export function buildRedactor(env = {}, extra = []) {
  * @param {() => object|null} [o.getProfile]  每回合现取当前档案（模型、思考强度、启动参数、MCP 列表）；null 表示没有档案
  * @param {string} [o.clientVersion]
  * @param {number} [o.promptOnlyIdleMs] prompt_only 后等待会话闲置的时长
- * @param {number} [o.emptyAnswerIdleMs] end_turn 没有文字时等待智能体自动续接的闲置时长
+ * @param {number} [o.emptyAnswerIdleMs] end_turn 没有文字时等待智能体自动续接的闲置时长（按最后一次活动起算）
  * @param {number} [o.backgroundWaitMs] 后台无活动及 unknown 状态的最长等待时间
  * @param {number} [o.pendingToolIdleMs] 普通工具调用未更新超时
  * @param {number} [o.finalizeDebounceMs] 状态完成后的输出防抖
  * @param {number} [o.lateFollowupMs] 已结束运行接收迟到文字的时间
  * @returns {AgentDriver}
  */
-export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 5_000, backgroundWaitMs = 600_000, pendingToolIdleMs = 180_000, finalizeDebounceMs = 250, lateFollowupMs = 60_000 }) {
+export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 15_000, backgroundWaitMs = 600_000, pendingToolIdleMs = 180_000, finalizeDebounceMs = 250, lateFollowupMs = 60_000 }) {
   const log = logger || console
   const events = new EventEmitter()
   events.setMaxListeners(50)
@@ -128,6 +133,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   const perms = new Map()
   /** 最近结束的运行：sessionKey → ACP 会话的迟到文字投递目标 */
   const recentlyEnded = new Map()
+  /** 已取消的会话：删除回合后仍吞掉适配器补发的残余输出。 */
+  const cancelledTurns = new Map()
   /** 迟到消息按 messageId 缓冲，防抖结束后只发一个 continuation。 */
   const lateMessages = new Map()
 
@@ -144,6 +151,22 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (!turn || turn.ended || turn.cancelled || (turn.state === state && !reason)) return
     turn.state = state
     emit('turn_state', turn.sessionKey, reason ? { state, reason } : { state }, turn)
+  }
+
+  /**
+   * 记录一次会话活动（任何 session/update 都算）。
+   * end_turn 后没有文字时，收尾窗口从最后一次活动起算：智能体稍后推进度/工具/用量，
+   * 说明它还在干活，必须把窗口重新撑开，不能已经按空回答收尾。
+   */
+  function noteActivity(turn) {
+    turn.lastActivityAt = Date.now()
+    if (turn.emptyWait && turn.finalizeAt !== null) turn.finalizeAt = turn.lastActivityAt + emptyAnswerIdleMs
+  }
+
+  /** end_turn（或等价状态）没有任何文字时的空闲等待：从最后一次活动起算，活动到达会顺延 */
+  function armEmptyAnswerWait(turn) {
+    turn.emptyWait = true
+    turn.finalizeAt = Math.max(Date.now(), turn.lastActivityAt) + emptyAnswerIdleMs
   }
 
   function finishTurn(turn, stopReason) {
@@ -231,12 +254,16 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       turn.finalizeAt = null
       if (turn.promptDone && !turn.protocolState) {
         turn.foreground = 'idle'
-        turn.finalizeAt = Date.now() + (turn.output.length ? finalizeDebounceMs : emptyAnswerIdleMs)
+        if (turn.output.length) turn.finalizeAt = Date.now() + finalizeDebounceMs
+        else armEmptyAnswerWait(turn)
         setTurnState(turn, 'finishing')
       } else setTurnState(turn, 'waiting_background')
     } else {
       turn.foreground = 'idle'
-      if (!turn.finalizeAt) turn.finalizeAt = Date.now() + (turn.output.length || turn.protocolState ? finalizeDebounceMs : emptyAnswerIdleMs)
+      if (!turn.finalizeAt) {
+        if (turn.output.length) turn.finalizeAt = Date.now() + finalizeDebounceMs
+        else armEmptyAnswerWait(turn)
+      }
       setTurnState(turn, 'finishing')
     }
     scheduleIdle(turn)
@@ -301,7 +328,22 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     timer.unref?.()
   }
 
-  function emitLateText(session, delta, messageId) {
+  function rememberCancelledTurn(sessionKey, acpId) {
+    const entry = { acpId: acpId || null, until: Date.now() + lateFollowupMs }
+    cancelledTurns.set(sessionKey, entry)
+    const timer = setTimeout(() => {
+      if (cancelledTurns.get(sessionKey) === entry) cancelledTurns.delete(sessionKey)
+    }, lateFollowupMs)
+    timer.unref?.()
+  }
+
+  function isCancelledTurn(sessionKey, acpId) {
+    const entry = cancelledTurns.get(sessionKey)
+    return Boolean(entry && entry.until > Date.now() && (!entry.acpId || !acpId || entry.acpId === acpId))
+  }
+
+  function emitLateText(session, delta, messageId, source = 'sdk') {
+    if (isCancelledTurn(session.key, session.acpId)) return
     const now = Date.now()
     const origin = recentlyEnded.get(session.key)
     if (!origin || origin.acpId !== session.acpId || now - origin.endedAt > lateFollowupMs) {
@@ -312,10 +354,23 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     const key = `${session.key}\0${session.acpId}\0${id || ''}`
     let pending = lateMessages.get(key)
     if (!pending) {
-      pending = { session, origin, text: '', at: now, timer: null }
+      pending = { session, origin, text: '', at: now, timer: null, recent: [] }
       lateMessages.set(key, pending)
     }
-    pending.text += delta
+    // 同一行更新会同时经 SDK 回调与 stdout 旁路各到达一次，两条通道的到达顺序还可能是
+    // raw1/raw2/sdk1/sdk2。按「内容相同、来自另一条通道、尚未被配对」逐条抵消，避免文字翻倍；
+    // 同一通道连续重复的片段仍按原文累加。
+    if (pending.recent.length) {
+      pending.recent = pending.recent.filter((c) => now - c.at <= LATE_DUPLICATE_WINDOW_MS)
+    }
+    const paired = pending.recent.findIndex((c) => c.source !== source && c.delta === delta)
+    if (paired >= 0) {
+      pending.recent.splice(paired, 1)
+    } else {
+      pending.text += delta
+      pending.recent.push({ source, delta, at: now })
+      if (pending.recent.length > 64) pending.recent.splice(0, pending.recent.length - 64)
+    }
     pending.at = now
     if (pending.timer) clearTimeout(pending.timer)
     pending.timer = setTimeout(() => {
@@ -350,6 +405,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     }
     turn.startNewOutputMessage = false
     message.text += delta
+    // 已经有正文，空回答等待不再适用
+    turn.emptyWait = false
   }
 
   // ---------- 来自智能体的通知与请求 ----------
@@ -360,8 +417,21 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     // 子代理状态既可能镜像到父会话，也可能直接发在子会话上。
     const owner = [...turns.values()].find((t) => !t.ended && t.backgroundChildren.has(n.sessionId))
     const turn = turns.get(key) || owner
-    if ((!s && !owner) || s?.loading || !turn || turn.ended) return
+    if ((!s && !owner) || s?.loading || !turn) return
     const u = n.update || {}
+    // 回合已经收尾（例如 end_turn 后按空回答结束）但智能体还在继续输出：文字按迟到答复交付，
+    // 其余更新类型仍然忽略——它们没有可以归属的回合。
+    if (turn.ended) {
+      // 取消后的残余输出属于被掐掉的回合：静默丢弃，不当作迟到答复补发，也不刷 warning。
+      if (turn.cancelled) return
+      if (s && u.sessionUpdate === 'agent_message_chunk' && u.content?.type === 'text' && u.content.text
+        && u.content.text !== s.startupText) {
+        emitLateText({ key, acpId: s.acpId }, u.content.text, u.messageId, 'sdk')
+      }
+      return
+    }
+    // 任何更新都算活动时间：空回答收尾窗口按最后一次活动滑动
+    noteActivity(turn)
     if (u.sessionUpdate !== 'usage_update') turn.backgroundCompletionInferred = false
     if (turn.promptDone && hasBackgroundWork(turn) && u.sessionUpdate !== 'usage_update' && !turn.continuationBoundarySet) {
       turn.startNewOutputMessage = true
@@ -384,7 +454,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           if (s.startupText && u.content.text === s.startupText) break
           appendOutput(turn, u.content.text, u.messageId)
           // ACP v1 的 prompt 可能已返回；无后台任务时，文字只用于启动最终输出防抖。
-          if (!turn.protocolState && !hasBackgroundWork(turn) && !turn.pendingPermissions.size) {
+          if ((!turn.protocolState || turn.foreground === 'idle') && !hasBackgroundWork(turn) && !turn.pendingPermissions.size) {
             turn.foreground = 'idle'
             turn.finalizeAt = Date.now() + finalizeDebounceMs
           }
@@ -572,8 +642,10 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
             const turn = turns.get(key)
             const session = key && live.get(key)
             const update = n.params.update
-            if (!turn && session && update.content?.type === 'text' && update.content.text !== session.startupText) {
-              emitLateText({ key, acpId: session.acpId }, update.content.text, update.messageId)
+            // 回合已删除或已收尾时，SDK 回调不会再收下这段文字，必须由旁路接住。
+            // 已取消的回合除外：那是被掐掉的输出，补发会让用户以为取消没生效。
+            if (!isCancelledTurn(key, session?.acpId) && !turn?.cancelled && (!turn || turn.ended) && session && update.content?.type === 'text' && update.content.text !== session.startupText) {
+              emitLateText({ key, acpId: session.acpId }, update.content.text, update.messageId, 'raw')
             }
           }
         }
@@ -738,7 +810,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           if (res.stopReason === 'prompt_only' && !turn.output.length && !hasPendingOrdinaryTools(turn) && !hasBackgroundWork(turn)) {
             turn.finalizeAt = Date.now() + promptOnlyIdleMs
           } else if (res.stopReason === 'end_turn' && !turn.output.length && !hasBackgroundWork(turn)) {
-            turn.finalizeAt = Date.now() + emptyAnswerIdleMs
+            armEmptyAnswerWait(turn)
           }
           reconcileLifecycle(turn)
         }
@@ -825,6 +897,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         if (req.onBusy === 'cancel') await driver.cancel(req.sessionKey)
         await cur.done.catch(() => {})
       }
+      // cancel() 会为旧回合留下残余输出标记；旧回合结束后再清除，避免误吞新回合的迟到文字。
+      cancelledTurns.delete(req.sessionKey)
       let abort
       let finish
       const finished = new Promise((resolve) => { finish = resolve })
@@ -843,6 +917,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         continuationBoundarySet: false,
         backgroundCompletionInferred: false,
         finalizeAt: null,
+        emptyWait: false,
+        lastActivityAt: Date.now(),
         backgroundUntil: null,
         unknownUntil: null,
         lastBackgroundEndSequence: -1,
@@ -873,6 +949,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       const s = live.get(sessionKey)
       if (!turn) return false
       turn.cancelled = true
+      rememberCancelledTurn(sessionKey, s?.acpId || turn.acpSessionId)
       cancelPermissions(sessionKey)
       if (s && proc) {
         try {

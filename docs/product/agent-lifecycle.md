@@ -57,7 +57,7 @@
 | `lateFollowupMs` | 60000 | 运行结束后的迟到输出保留时间 |
 | `finalizeDebounceMs` | 250 | 状态允许结束后的输出防抖 |
 | `pendingToolIdleMs` | 180000 | 普通工具无更新超时 |
-| `emptyAnswerIdleMs` | 5000 | 普通空回答宽限时间 |
+| `emptyAnswerIdleMs` | 15000 | 没有任何输出时按「距最后一次活动」计时的宽限时间 |
 
 运行结束后的迟到输出保留 60 秒。
 

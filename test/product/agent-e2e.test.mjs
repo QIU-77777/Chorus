@@ -11,8 +11,8 @@ async function endedRun(s, sessionKey) {
   }, { what: '运行记录结束' })
 }
 
-async function setup(fakeEnv = {}, memberOver = {}) {
-  const d = await startAgentDaemon({ fakeEnv })
+async function setup(fakeEnv = {}, memberOver = {}, driverOptions = {}) {
+  const d = await startAgentDaemon({ fakeEnv, driverOptions })
   const cwd = d.mkdir('work')
   const stage = await d.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'sec-xyz' })
   const r = await d.api('POST', '/api/members', {
@@ -112,8 +112,8 @@ test('端到端：ACP v1 后台明确结束且无最终文字时只投递空回�
   try {
     await s.say('lifecycle-progress')
     const reply = await s.nextReply()
-    assert.equal(reply.text, '执行已结束，未返回文字答复。')
-    assert.deepEqual(s.d.out.texts.map((x) => x.text), ['执行已结束，未返回文字答复。'])
+    assert.equal(reply.text, '执行已结束，未返回文字答复。（empty_answer）')
+    assert.deepEqual(s.d.out.texts.map((x) => x.text), ['执行已结束，未返回文字答复。（empty_answer）'])
     assert.equal(s.replies().length, 1)
     const run = await endedRun(s, 'oc_p2p')
     assert.equal(run.outcome, 'delivered')
@@ -123,7 +123,7 @@ test('端到端：ACP v1 后台明确结束且无最终文字时只投递空回�
 })
 
 test('端到端：生命周期迟到文字追加到原会话且不重复执行模型', async () => {
-  const s = await setup({ FAKE_LIFECYCLE_LATE_DELAY_MS: '400' })
+  const s = await setup({ FAKE_LIFECYCLE_LATE_DELAY_MS: '400' }, {}, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20 })
   try {
     const backend = s.d.service().liveOf('fakebot').backend
     const prompt = backend.prompt.bind(backend)
@@ -152,6 +152,34 @@ test('端到端：生命周期迟到文字追加到原会话且不重复执行�
     const last = messages.json.messages.at(-1)
     assert.equal(last.role, 'assistant')
     assert.equal(last.text, 'lifecycle-late final')
+  } finally { await s.d.close() }
+})
+
+test('端到端：ACP v2 空回答窗口内的最终文字作为正常答复交付', async () => {
+  const s = await setup({ FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, {}, { emptyAnswerIdleMs: 180, finalizeDebounceMs: 20 })
+  try {
+    const started = Date.now()
+    await s.say('lifecycle-late')
+    const reply = await s.nextReply()
+    assert.equal(reply.text, 'lifecycle-late final')
+    assert.ok(Date.now() - started >= 80)
+    assert.deepEqual(s.d.out.texts.map((x) => x.text), ['lifecycle-late final'])
+    assert.equal((await endedRun(s, 'oc_p2p')).outcome, 'delivered')
+  } finally { await s.d.close() }
+})
+
+test('端到端：驱动空回答窗口结束后再等待交付宽限期', async () => {
+  const s = await setup({}, {}, { emptyAnswerIdleMs: 30, finalizeDebounceMs: 10 })
+  try {
+    s.d.service().liveOf('fakebot').bridge.delivery.emptyAnswerGraceMs = 20
+    const started = Date.now()
+    await s.say('no-answer')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(s.replies().length, 0, '驱动窗口结束前不能发送兜底')
+    const reply = await s.nextReply()
+    assert.ok(Date.now() - started >= 50, '必须依次等待驱动窗口和交付宽限期')
+    assert.equal(reply.text, '执行已结束，未返回文字答复。（end_turn）')
+    assert.equal((await endedRun(s, 'oc_p2p')).outcome, 'delivered')
   } finally { await s.d.close() }
 })
 
