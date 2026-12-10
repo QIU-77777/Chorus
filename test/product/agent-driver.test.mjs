@@ -275,7 +275,9 @@ test('空回答等待：ACP v2 状态结束后也按空回答窗口等待最终�
 
 test('空回答等待：确实没有后续输出时到期正常收尾', async () => {
   const t = tempHome()
-  const s = setup(t, {}, { emptyAnswerIdleMs: 80, finalizeDebounceMs: 20 })
+  const infos = []
+  const warnings = []
+  const s = setup(t, {}, { emptyAnswerIdleMs: 80, finalizeDebounceMs: 20, logger: { info: (message) => infos.push(message), warn: (message) => warnings.push(message) } })
   try {
     await s.driver.start(s.member, { env: s.env })
     const started = Date.now()
@@ -287,6 +289,8 @@ test('空回答等待：确实没有后续输出时到期正常收尾', async ()
     assert.equal(s.events.filter((e) => e.type === 'text').length, 0)
     await new Promise((resolve) => setTimeout(resolve, 120))
     assert.equal(s.events.some((e) => e.type === 'followup_text'), false, '没有后续输出就不该有迟到答复')
+    assert.equal(warnings.length, 0, '正常空回答不应记录告警')
+    assert.ok(infos.some((message) => message.includes('回合无输出收尾')), '正常空回答保留诊断信息')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
@@ -455,7 +459,7 @@ test('逻辑运行：普通长工具在空闲超时前继续等待', async () =>
 test('逻辑运行：普通工具长时间无更新会被清理并记录警告', async () => {
   const t = tempHome()
   const warnings = []
-  const s = setup(t, {}, { promptOnlyIdleMs: 20, pendingToolIdleMs: 30, finalizeDebounceMs: 50, logger: { warn: (message) => warnings.push(message) } })
+  const s = setup(t, {}, { promptOnlyIdleMs: 20, pendingToolIdleMs: 30, finalizeDebounceMs: 50, emptyAnswerIdleMs: 60, logger: { warn: (message) => warnings.push(message) } })
   try {
     await s.driver.start(s.member, { env: s.env })
     const started = Date.now()
@@ -464,6 +468,21 @@ test('逻辑运行：普通工具长时间无更新会被清理并记录警告',
     assert.ok(Date.now() - started < 500, '过期工具不能永久阻塞逻辑运行')
     assert.ok(warnings.some((message) => /po1/.test(message)))
     assert.equal(s.events.some((e) => e.type === 'text'), false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('空回答等待：过期工具被清理后仍按空回答窗口等待最终文字', async () => {
+  const t = tempHome()
+  const warnings = []
+  const s = setup(t, { FAKE_TOOL_FINAL_DELAY_MS: '150' }, { pendingToolIdleMs: 60, emptyAnswerIdleMs: 400, finalizeDebounceMs: 20, logger: { warn: (message) => warnings.push(message) } })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'tool-stale-final', text: 'tool-stale-final', cwd: t.dir }), 3000)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.ok(warnings.some((message) => /tool-stale/.test(message)), '过期工具应被清理')
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.finalText, 'tool-stale-final answer')
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false, '最终文字属于本回合，不能变成迟到答复')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 

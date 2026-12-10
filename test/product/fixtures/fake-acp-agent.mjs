@@ -37,6 +37,7 @@
  *   FAKE_LIFECYCLE_LATE_DELAY_MS  迟到文字延迟（默认 150ms）
  *   tool     先发 tool_call，再发 tool_call_update(completed)
  *   tool-late-final  普通工具完成后延迟返回最终文字，验证空回答窗口
+ *   tool-stale-final 普通工具一直不更新（会被清理）后延迟返回最终文字
  *   perm     发 session/request_permission，按用户选择继续或拒绝
  *   crash    直接以退出码 7 退出
  *   error    prompt 返回内部错误
@@ -500,6 +501,18 @@ class FakeAgent {
         await this.#say(sessionId, `块${i} `)
         await sleep(60)
       }
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('tool-stale-final')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'tool-stale', title: '运行 long-task', kind: 'execute', status: 'in_progress', rawInput: { command: 'sleep 999' } },
+      })
+      const staleAnswerDelay = Number(process.env.FAKE_TOOL_FINAL_DELAY_MS)
+      later(Number.isFinite(staleAnswerDelay) ? staleAnswerDelay : 120, async () => {
+        await this.#say(sessionId, 'tool-stale-final answer', 'agent_message_chunk', 'tool-stale-final')
+      })
       return { stopReason: 'end_turn', usage }
     }
 
