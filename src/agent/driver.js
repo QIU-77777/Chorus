@@ -176,6 +176,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     turn.finalizeAt = null
     turn.backgroundUntil = null
     turn.unknownUntil = null
+    if (!turn.output.length && stopReason !== 'cancelled') {
+      log.warn?.(`回合无输出收尾 run=${turn.runId || ''} stop=${stopReason} promptDone=${turn.promptDone} pendingTools=${turn.pendingTools.size} emptyWait=${turn.emptyWait}`)
+    }
     if (stopReason === 'background_timeout') turn.lastBackgroundEndSequence = turn.output.length - 1
     else rememberEndedTurn(turn)
     turn.finish({ stopReason })
@@ -223,7 +226,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     for (const [id, updatedAt] of turn.pendingTools) {
       if (turn.backgroundTools.has(id) || now - updatedAt < pendingToolIdleMs) continue
       turn.pendingTools.delete(id)
-      if (turn.promptDone && !turn.output.length) turn.finalizeAt = Date.now() + finalizeDebounceMs
+      // 工具被清掉不等于智能体停工：仍按最后活动滑窗等待，不能用 250ms 防抖直接判空回答。
+      if (turn.promptDone && !turn.output.length) armEmptyAnswerWait(turn)
       log.warn?.(`普通工具 ${id} 长时间无更新，已清理`)
     }
   }
