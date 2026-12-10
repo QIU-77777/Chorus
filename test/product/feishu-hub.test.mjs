@@ -617,6 +617,7 @@ test('GET /api/feishu/requirements：权限、事件、回调与可复制清单'
     const r = await e.h.api('GET', '/api/feishu/requirements')
     assert.equal(r.status, 200)
     assert.ok(r.json.scopes.some((s) => s.scope === 'im:message' && s.reason))
+    assert.ok(r.json.scopes.some((s) => s.scope === 'im:message.group_at_msg.include_bot:readonly' && s.required))
     assert.equal(r.json.events[0].event, 'im.message.receive_v1')
     assert.equal(r.json.callbacks[0].callback, 'card.action.trigger')
     assert.match(r.json.copyText, /"im:message"/)

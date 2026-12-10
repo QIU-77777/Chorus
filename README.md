@@ -167,13 +167,14 @@ node bin/chorus.js open --no-open
 
 扫码创建使用飞书默认智能体模板，并额外申请 Chorus 所需权限。默认模板权限较多，包含文档、云空间等 Chorus 当前不使用的权限；飞书只支持在默认模板上增量添加，不能在扫码流程中删减这些默认权限。
 
-已有应用即使用飞书默认智能体模板创建，也可能缺少下面这些权限。Chorus 会在绑定页面检测并列出缺失项；这些权限分别用于接收和回复消息、读取群成员、更新任务状态表情：
+已有应用即使用飞书默认智能体模板创建，也可能缺少下面这些权限。Chorus 会在绑定页面检测并列出缺失项；这些权限分别用于接收和回复消息、接收其他机器人发来的 @、读取群成员、更新任务状态表情：
 
 ```text
 im:message
 im:message:send_as_bot
 im:message.p2p_msg:readonly
 im:message.group_at_msg:readonly
+im:message.group_at_msg.include_bot:readonly
 im:chat:readonly
 im:chat.members:read
 im:message.reactions:read

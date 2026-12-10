@@ -9,6 +9,7 @@ export const SCOPES = [
   { scope: 'im:message:send_as_bot', reason: '以机器人身份发消息', required: true },
   { scope: 'im:message.p2p_msg:readonly', reason: '读取私聊消息', required: true },
   { scope: 'im:message.group_at_msg:readonly', reason: '读取群里 @ 机器人的消息', required: true },
+  { scope: 'im:message.group_at_msg.include_bot:readonly', reason: '读取群里其他机器人 @ 当前机器人的消息', required: true },
   { scope: 'im:chat:readonly', reason: '读取机器人所在的群与群名', required: true },
   { scope: 'im:chat.members:read', reason: '读取群成员，用于选择谁能使唤成员', required: true },
   { scope: 'im:message.reactions:read', reason: '恢复和清理任务表情', required: true },
