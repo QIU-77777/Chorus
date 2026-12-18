@@ -197,7 +197,8 @@ export function normalizeMember(input, { id, now = new Date().toISOString() } = 
       appId: str(ga.appId),
       slug: str(ga.slug) || null,
       botLogin: str(ga.botLogin) || null,
-      installationId: str(ga.installationId) || null,
+      // GitHub API 的 id 是数字，表单与配置统一存字符串；数字也接受，避免校验通过后保存成 null
+      installationId: (typeof ga.installationId === 'number' && Number.isFinite(ga.installationId) ? String(ga.installationId) : str(ga.installationId)) || null,
       privateKeyRef: ga.privateKeyRef,
       clientSecretRef: ga.clientSecretRef ?? null,
       webhookSecretRef: ga.webhookSecretRef ?? null,

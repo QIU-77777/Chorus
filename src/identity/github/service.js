@@ -26,7 +26,7 @@ export async function listInstallationsWithRepos({ api, appId, privateKey }) {
     } catch {
       /* 令牌或仓库读取失败：保留安装条目，仓库列表留空 */
     }
-    out.push({ id: i.id, account: i.account?.login ?? null, repositorySelection: i.repository_selection === 'all' ? 'all' : 'selected', repositories })
+    out.push({ id: String(i.id), account: i.account?.login ?? null, repositorySelection: i.repository_selection === 'all' ? 'all' : 'selected', repositories })
   }
   return out
 }
@@ -63,12 +63,17 @@ export function createGithubService({ api, secrets }) {
         assertPrivateKey(privateKey)
         const app = await api.getApp(signAppJwt(appId, privateKey))
         const installations = await listInstallationsWithRepos({ api, appId, privateKey })
+        // 安装 ID 可选，但前提是 App 至少已安装到一个账号；否则会把 installationId=null 存进成员配置
+        if (!installations.length) {
+          throw new GithubError('github_not_installed', 'GitHub App 尚未安装到任何账号，请先在 GitHub 上安装后再验证')
+        }
         if (body.installationId && !installations.some((i) => String(i.id) === String(body.installationId))) {
           throw new GithubError('installation_not_found', `该 App 下没有安装 ${body.installationId}`)
         }
+        const selected = body.installationId ? String(body.installationId) : String(installations[0].id)
         const sig = await botSignature(api, app.slug)
         const staged = await secrets.stage('github.privateKey', privateKey)
-        return { ok: true, botLogin: sig.botLogin, appSlug: app.slug, gitName: sig.gitName, gitEmail: sig.gitEmail, installations, stagedRefs: { privateKey: staged.ref } }
+        return { ok: true, botLogin: sig.botLogin, appSlug: app.slug, installationId: selected, gitName: sig.gitName, gitEmail: sig.gitEmail, installations, stagedRefs: { privateKey: staged.ref } }
       }
       throw new ApiError(400, 'invalid_request', "mode 只能是 'pat' 或 'app'", { field: 'mode' })
     } catch (err) {

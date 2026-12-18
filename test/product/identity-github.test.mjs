@@ -77,6 +77,91 @@ test('已有 App 校验：取回 [bot] 署名与安装仓库；私钥格式错�
   } finally { await x.close() }
 })
 
+test('已有 App 校验：安装 ID 可留空但要已安装；没有任何安装时返回 github_not_installed 且不暂存私钥', async () => {
+  const x = await harness({ repos: ['acme/app'] })
+  try {
+    const before = x.h.secrets.map.size
+    const none = await x.h.api('POST', '/api/github/credentials/verify', { mode: 'app', appId: '4242', privateKey: x.gh.state.pem })
+    assert.equal(none.status, 200)
+    assert.equal(none.json.ok, false)
+    assert.equal(none.json.error.code, 'github_not_installed')
+    assert.match(none.json.error.message, /尚未安装/)
+    assert.deepEqual(none.json.stagedRefs, {})
+    assert.equal(x.h.secrets.map.size, before, '未安装时不应暂存私钥')
+
+    x.gh.addInstallation(555, 'acme')
+    const ok = await x.h.api('POST', '/api/github/credentials/verify', { mode: 'app', appId: '4242', privateKey: x.gh.state.pem })
+    assert.equal(ok.json.ok, true, JSON.stringify(ok.json))
+    assert.equal(ok.json.installationId, '555')
+    assert.equal(ok.json.installations.length, 1)
+    assert.equal(ok.json.installations[0].id, '555')
+  } finally { await x.close() }
+})
+
+test('安装 ID 留空自动选中首个安装：字符串保存、数字兼容、旧 null 配置运行时兜底', async () => {
+  const x = await harness({ repos: ['acme/app'] })
+  x.gh.addInstallation(555, 'acme')
+  try {
+    const v = await x.h.api('POST', '/api/github/credentials/verify', { mode: 'app', appId: '4242', privateKey: x.gh.state.pem })
+    assert.equal(v.json.ok, true, JSON.stringify(v.json))
+    assert.equal(v.json.installationId, '555')
+    assert.equal(v.json.installations[0].id, '555')
+
+    const cwd = x.h.mkdir('work')
+    const fs1 = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
+    const payload = {
+      mode: 'app', gitName: null, gitEmail: null, pat: null,
+      app: {
+        appId: '4242', slug: null, botLogin: v.json.botLogin,
+        installationId: v.json.installations[0].id,
+        privateKeyRef: v.json.stagedRefs.privateKey, clientSecretRef: null, webhookSecretRef: null,
+      },
+    }
+    const c1 = await x.h.api('POST', '/api/members', {
+      ...memberInput(cwd, { id: 'auto1', name: 'auto1', feishu: { appId: 'cli_auto1', appSecretRef: fs1.json.ref } }),
+      github: payload, start: false,
+    })
+    assert.equal(c1.status, 201, c1.text)
+    assert.equal(c1.json.github.app.installationId, '555')
+    assert.equal((await x.h.api('GET', '/api/members/auto1/github')).json.tokenValid, true)
+
+    // 兼容直接传数字的旧调用方：规范化后保存为字符串
+    await x.h.secrets.set('secret://auto2/github.privateKey', x.gh.state.pem)
+    const fs2 = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
+    const c2 = await x.h.api('POST', '/api/members', {
+      ...memberInput(cwd, { id: 'auto2', name: 'auto2', feishu: { appId: 'cli_auto2', appSecretRef: fs2.json.ref } }),
+      github: { ...payload, app: { ...payload.app, installationId: 555, privateKeyRef: 'secret://auto2/github.privateKey' } }, start: false,
+    })
+    assert.equal(c2.status, 201, c2.text)
+    assert.equal(c2.json.github.app.installationId, '555')
+
+    // 旧坏配置 installationId=null：不报尚未选择安装，运行时自动使用第一个安装
+    await x.h.secrets.set('secret://auto3/github.privateKey', x.gh.state.pem)
+    const fs3 = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
+    const c3 = await x.h.api('POST', '/api/members', {
+      ...memberInput(cwd, { id: 'auto3', name: 'auto3', feishu: { appId: 'cli_auto3', appSecretRef: fs3.json.ref } }),
+      github: { ...payload, app: { ...payload.app, installationId: null, privateKeyRef: 'secret://auto3/github.privateKey' } }, start: false,
+    })
+    assert.equal(c3.status, 201, c3.text)
+    const st3 = await x.h.api('GET', '/api/members/auto3/github')
+    assert.equal(st3.json.tokenValid, true, JSON.stringify(st3.json))
+    assert.equal(st3.json.error, null)
+
+    // 一个安装都没有时，运行时兜底给出明确错误
+    x.gh.state.installations.length = 0
+    await x.h.secrets.set('secret://auto4/github.privateKey', x.gh.state.pem)
+    const fs4 = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
+    const c4 = await x.h.api('POST', '/api/members', {
+      ...memberInput(cwd, { id: 'auto4', name: 'auto4', feishu: { appId: 'cli_auto4', appSecretRef: fs4.json.ref } }),
+      github: { ...payload, app: { ...payload.app, installationId: null, privateKeyRef: 'secret://auto4/github.privateKey' } }, start: false,
+    })
+    assert.equal(c4.status, 201, c4.text)
+    const st4 = await x.h.api('GET', '/api/members/auto4/github')
+    assert.equal(st4.json.tokenValid, false)
+    assert.equal(st4.json.error.code, 'github_not_installed')
+  } finally { await x.close() }
+})
+
 test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调 → 检测 → 完成，成员创建时密钥过户', async () => {
   const x = await harness({ repos: ['acme/app'] })
   try {
@@ -152,7 +237,7 @@ test('App Manifest 全流程：manifest 页 → 回调换凭证 → 安装回调
     const st = await x.h.api('GET', '/api/members/alice/github')
     assert.deepEqual({ ...st.json, checkedAt: undefined }, { mode: 'app', botLogin: 'chorus-test-app[bot]', installationId: '555', tokenValid: true, checkedAt: undefined, error: null })
     const ins = await x.h.api('GET', '/api/members/alice/github/installations')
-    assert.deepEqual(ins.json.installations.map((i) => ({ id: i.id, account: i.account, repos: i.repositories.map((r) => r.fullName) })), [{ id: 555, account: 'octo', repos: ['acme/app'] }])
+    assert.deepEqual(ins.json.installations.map((i) => ({ id: i.id, account: i.account, repos: i.repositories.map((r) => r.fullName) })), [{ id: '555', account: 'octo', repos: ['acme/app'] }])
 
     // 身份预览：只含名字与来源
     const idv = await x.h.api('GET', '/api/members/alice/identity')

@@ -104,10 +104,17 @@ export async function resolveMemberToken({ member, secrets, cachePath, api, now 
     return { token, expiresAt: null }
   }
   const a = g.app
-  if (!a.installationId) throw new GithubError('github_not_installed', 'GitHub App 尚未选择安装，请先完成安装')
   const privateKey = await secrets.get(a.privateKeyRef)
   if (!privateKey) throw secretMissing(a.privateKeyRef)
-  const r = await getInstallationToken({ appId: a.appId, installationId: a.installationId, privateKey, cachePath, api, now })
+  const client = api || createGithubApi()
+  // 安装 ID 留空的旧配置或手动配置：按「使用第一个安装」兜底，不再直接判坏配置
+  let installationId = a.installationId
+  if (!installationId) {
+    const list = await client.listInstallations(signAppJwt(a.appId, privateKey, now ? now() : Date.now()))
+    if (!Array.isArray(list) || !list.length) throw new GithubError('github_not_installed', 'GitHub App 尚未安装到任何账号，请先在 GitHub 上安装')
+    installationId = String(list[0].id)
+  }
+  const r = await getInstallationToken({ appId: a.appId, installationId, privateKey, cachePath, api: client, now })
   return { token: r.token, expiresAt: r.expiresAt }
 }
 

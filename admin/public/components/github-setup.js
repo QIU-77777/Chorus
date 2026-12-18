@@ -98,7 +98,13 @@ export function GithubSetup({ defaultName = '', quiet = false, onChange }) {
       let payload
       if (tab === 'pat') payload = { ...OFF, mode: 'pat', pat: { tokenRef: r.stagedRefs.token, login: r.login || null } }
       else {
-        const inst = form.installationId.trim() || r.installations?.[0]?.id || null
+        const picked = r.installationId ?? r.installations?.[0]?.id
+        const inst = form.installationId.trim() || (picked != null ? String(picked) : '')
+        // 防御性兜底：服务端已在没有安装时拒绝校验，避免把 null 安装 ID 存成一份坏配置
+        if (!inst) {
+          setError({ code: 'github_not_installed', message: t.github.installFirst })
+          return
+        }
         payload = {
           ...OFF,
           mode: 'app',
