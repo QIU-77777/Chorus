@@ -21,9 +21,37 @@ import { createLayout } from '../layout.js'
 /** 统一的 PowerShell 启动参数：不加载 profile、不交互 */
 const PS_ARGS = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass']
 
+/**
+ * 给 Windows PowerShell 5.1（powershell.exe）准备干净的环境。
+ *
+ * 从 PowerShell 7（pwsh）启动的进程会继承一份混入 PS7 模块目录的 PSModulePath。
+ * 5.1 自动加载 Microsoft.PowerShell.Security 等核心模块时若命中 7 的版本会加载失败，
+ * 表现为 ConvertTo-SecureString 等命令「找到但无法加载模块」。这里只保留
+ * WindowsPowerShell 自己的模块路径，避免版本串味。
+ *
+ * @param {NodeJS.ProcessEnv} base
+ * @returns {NodeJS.ProcessEnv}
+ */
+function windowsPowerShellEnv(base) {
+  const raw = base.PSModulePath
+  if (!raw) return base
+  const kept = raw
+    .split(';')
+    .filter(Boolean)
+    // 非 WindowsPowerShell 的 PowerShell 目录都属于 7+，5.1 不能加载
+    .filter((p) => !(/[\\/]PowerShell[\\/]/i.test(p) && !/[\\/]WindowsPowerShell[\\/]/i.test(p)))
+  // 全被剥掉时兜底到 5.1 的系统模块目录，保证核心 cmdlet 仍可自动加载
+  if (kept.length === 0) {
+    const root = base.SystemRoot || 'C:\\Windows'
+    kept.push(join(root, 'system32', 'WindowsPowerShell', 'v1.0', 'Modules'))
+  }
+  return { ...base, PSModulePath: kept.join(';') }
+}
+
 // 加密：明文从 stdin 读入（不进命令行），输出 DPAPI 密文（当前 Windows 用户可解）。
+// 显式指定 UTF-8 输入编码，否则中文等非 ASCII 内容会按系统代码页被解乱（解密端已按 UTF-8 输出）。
 const PS_ENCRYPT =
-  "$p=[Console]::In.ReadToEnd();$s=ConvertTo-SecureString -String $p -AsPlainText -Force;[Console]::Out.Write((ConvertFrom-SecureString -SecureString $s))"
+  "[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false);$p=[Console]::In.ReadToEnd();$s=ConvertTo-SecureString -String $p -AsPlainText -Force;[Console]::Out.Write((ConvertFrom-SecureString -SecureString $s))"
 // 解密：密文从 stdin 读入，输出明文。统一 UTF-8 以免中文与私钥被代码页破坏。
 const PS_DECRYPT =
   "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false);$c=[Console]::In.ReadToEnd().Trim();$s=ConvertTo-SecureString -String $c;$b=[Runtime.InteropServices.Marshal]::SecureStringToBSTR($s);try{[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($b))}finally{[Runtime.InteropServices.Marshal]::ZeroFreeBSTR($b)}"
@@ -34,6 +62,8 @@ const PS_DECRYPT =
  */
 export function createWin32Platform(opts = {}) {
   const env = opts.env || process.env
+  // powershell.exe 是 5.1，必须用剥离了 PS7 模块路径的环境，见 windowsPowerShellEnv
+  const psEnv = windowsPowerShellEnv(env)
   const exec = opts.exec || defaultExec
   const userHome = opts.homeDir || env.USERPROFILE || homedir()
   const taskName = opts.windowsTaskName || BRAND.windowsTaskName
@@ -57,7 +87,7 @@ export function createWin32Platform(opts = {}) {
   const secrets = {
     async set(ref, value) {
       const file = secretFile(ref)
-      const r = await exec(psExe, [...PS_ARGS, '-Command', PS_ENCRYPT], { input: String(value) })
+      const r = await exec(psExe, [...PS_ARGS, '-Command', PS_ENCRYPT], { input: String(value), env: psEnv })
       if (r.code !== 0 || !r.stdout.trim()) throw new Error(`DPAPI 加密失败: ${r.stderr.trim() || `退出码 ${r.code}`}`)
       atomicWriteFile(file, r.stdout.trim() + '\n', { mode: 0o600 })
     },
@@ -65,7 +95,7 @@ export function createWin32Platform(opts = {}) {
       const file = secretFile(ref)
       if (!existsSync(file)) return null
       const cipher = readFileSync(file, 'utf8')
-      const r = await exec(psExe, [...PS_ARGS, '-Command', PS_DECRYPT], { input: cipher })
+      const r = await exec(psExe, [...PS_ARGS, '-Command', PS_DECRYPT], { input: cipher, env: psEnv })
       if (r.code !== 0) throw new Error(`DPAPI 解密失败（密文只能由加密它的 Windows 用户解开）: ${r.stderr.trim()}`)
       return r.stdout
     },
@@ -162,7 +192,7 @@ export function createWin32Platform(opts = {}) {
       const commandLine = [command, ...args].map(quoteWindowsArg).join(' ')
       const literal = commandLine.replace(/'/g, "''")
       const script = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{CommandLine='${literal}'}; if ($r.ReturnValue -ne 0) { exit $r.ReturnValue }; [Console]::Out.Write($r.ProcessId)`
-      const r = await exec(psExe, [...PS_ARGS, '-Command', script])
+      const r = await exec(psExe, [...PS_ARGS, '-Command', script], { env: psEnv })
       const pid = Number(r.stdout.trim())
       if (r.code !== 0 || !Number.isInteger(pid) || pid <= 0) throw new Error(`启动重启助手失败: ${r.stderr.trim() || r.stdout.trim() || `退出码 ${r.code}`}`)
       return { pid }
@@ -224,7 +254,7 @@ export function createWin32Platform(opts = {}) {
       const p = plan(o)
       if (dryRun) return { dryRun: true, ...p }
       for (const c of p.installCommands) {
-        const r = await exec(c.cmd, c.args)
+        const r = await exec(c.cmd, c.args, c.cmd === psExe ? { env: psEnv } : {})
         if (r.code !== 0 && !c.ignoreFailure) throw new Error(`任务计划程序注册失败: ${r.stderr.trim() || r.stdout.trim() || `退出码 ${r.code}`}`)
       }
       return { dryRun: false, ...p }

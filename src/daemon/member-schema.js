@@ -12,6 +12,8 @@ import { isSecretRef, parseSecretRef, isInternalScope } from '../platform/common
 export const MEMBER_SCHEMA_VERSION = 3
 const AVATAR_PRESET_RE = /^[a-z0-9-]{1,32}$/
 const AVATAR_BACKGROUND_RE = /^#[0-9a-fA-F]{6}$/
+/** 保留预设：品牌头像，用 brand 字段指向本地智能体注册表 id */
+const AVATAR_BRAND_PRESET = 'brand'
 
 function normalizeAvatar(input) {
   if (input === undefined || input === null) return null
@@ -19,6 +21,15 @@ function normalizeAvatar(input) {
   const preset = input.preset
   const background = input.background
   if (typeof preset !== 'string' || !AVATAR_PRESET_RE.test(preset)) throw bad('avatar', '头像预设必须是 1-32 位小写字母、数字和连字符')
+  // 品牌头像不存背景色，只记住要显示哪个本地智能体的品牌图标；
+  // 旧预设的结构保持 { preset, background } 不变，保证已有数据原样读写。
+  if (preset === AVATAR_BRAND_PRESET) {
+    const brand = input.brand
+    if (typeof brand !== 'string' || !AVATAR_PRESET_RE.test(brand)) {
+      throw bad('avatar.brand', '品牌头像必须指定 1-32 位小写字母、数字和连字符的本地智能体 id')
+    }
+    return { preset, brand }
+  }
   if (typeof background !== 'string' || !AVATAR_BACKGROUND_RE.test(background)) throw bad('avatar', '头像背景必须是 # 开头的六位十六进制颜色')
   return { preset, background }
 }
@@ -255,7 +266,7 @@ export function collectSecretRefs(obj, out = new Set()) {
  * @property {3} schemaVersion
  * @property {string} id
  * @property {string} name
- * @property {{preset:string, background:string}|null} avatar
+ * @property {{preset:string, background:string}|{preset:'brand', brand:string}|null} avatar 头像：内置预设、本地智能体品牌头像，或 null（跟随当前本地智能体）
  * @property {string} createdAt
  * @property {string} updatedAt
  * @property {boolean} enabled

@@ -102,7 +102,7 @@ const zh = {
     back: '全部 Bot',
     notFound: '没有找到这个 Bot',
     menu: '更多操作',
-    rename: '修改名称',
+    rename: '编辑名称与头像',
     copyId: '复制 Bot ID',
     copyIdDone: 'Bot ID 已复制',
     delete: '删除 Bot',
@@ -286,6 +286,8 @@ const zh = {
   },
   avatar: {
     title: '预设头像',
+    brandTitle: '品牌头像',
+    brandHint: '使用本地智能体的官方图标；没有官方图标时显示名称首字',
   },
   profile: {
     title: '档案',

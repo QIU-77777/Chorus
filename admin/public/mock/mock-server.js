@@ -964,6 +964,23 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
     return out
   }
 
+  // 与 src/daemon/member-schema.js 的 normalizeAvatar 同一套规则：
+  // 旧预设 { preset, background }；品牌头像 { preset: 'brand', brand }；null 跟随当前本地智能体。
+  const AVATAR_PRESET_RE = /^[a-z0-9-]{1,32}$/
+  const AVATAR_BG_RE = /^#[0-9a-fA-F]{6}$/
+  function normalizeAvatar(input) {
+    if (input === undefined || input === null) return { ok: true, value: null }
+    if (typeof input !== 'object' || Array.isArray(input)) return { ok: false, message: 'avatar 必须是对象或 null', field: 'avatar' }
+    const { preset, background, brand } = input
+    if (typeof preset !== 'string' || !AVATAR_PRESET_RE.test(preset)) return { ok: false, message: '头像预设必须是 1-32 位小写字母、数字和连字符', field: 'avatar' }
+    if (preset === 'brand') {
+      if (typeof brand !== 'string' || !AVATAR_PRESET_RE.test(brand)) return { ok: false, message: '品牌头像必须指定 1-32 位小写字母、数字和连字符的本地智能体 id', field: 'avatar.brand' }
+      return { ok: true, value: { preset, brand } }
+    }
+    if (typeof background !== 'string' || !AVATAR_BG_RE.test(background)) return { ok: false, message: '头像背景必须是 # 开头的六位十六进制颜色', field: 'avatar' }
+    return { ok: true, value: { preset, background } }
+  }
+
   const restarting = (ids) => ids.filter((id) => statuses.get(id)?.state === 'running')
 
   // 路由 --------------------------------------------------------------
@@ -1123,6 +1140,8 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       if (!name) return err(400, 'invalid_member', '名称必填', { field: 'name' })
       const id = (body.id || name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `member-${rid().slice(0, 4)}`
       if (members.has(id)) return err(409, 'member_exists', '这个 id 已经有了')
+      const avatar = normalizeAvatar(body.avatar ?? null)
+      if (!avatar.ok) return err(400, 'invalid_member', avatar.message, { field: avatar.field })
       let environmentId = body.environmentId || null
       if (!environmentId && body.environment) {
         const e = body.environment
@@ -1136,7 +1155,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         {
           id,
           name,
-          avatar: body.avatar || null,
+          avatar: avatar.value,
           environmentId,
           feishu: f ? { appId: f.appId, domain: f.domain || 'feishu', appSecretRef: f.appSecretRef || `secret://${id}/feishu.appSecret`, botOpenId: f.botOpenId || null, botName: f.botName || null, ownerOpenId: f.ownerOpenId ?? null, access: { mode: 'owner', allowFrom: [] }, bots: { maxChain: 5 }, ...f } : null,
           github: body.github || GH_OFF,
@@ -1173,10 +1192,16 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
           return err(400, 'field_moved', '档案字段改用 PUT /api/members/:id/profile', { field: body.agent ? 'agent' : body.permissions ? 'permissions' : 'mcpServers' })
         }
         if (body.environmentId != null && !environments.has(body.environmentId)) return err(400, 'invalid_member', '环境不存在', { field: 'environmentId' })
+        let avatarPatch
+        if (body.avatar !== undefined) {
+          const avatar = normalizeAvatar(body.avatar)
+          if (!avatar.ok) return err(400, 'invalid_member', avatar.message, { field: avatar.field })
+          avatarPatch = avatar.value
+        }
         members.set(id, { ...merge(cur, body), id, updatedAt: iso() })
         const updated = members.get(id)
         if (body.feishu === null) updated.feishu = null
-        updated.avatar = body.avatar === undefined ? updated.avatar || null : body.avatar
+        updated.avatar = body.avatar === undefined ? updated.avatar || null : avatarPatch
         updated.channels = { admin: true, feishu: !!updated.feishu?.appId }
         emit('member.updated', { id })
         const hot = Object.keys(body).every((key) => key === 'name' || key === 'avatar' || key === 'enabled' || (key === 'feishu' && body.feishu && Object.keys(body.feishu).every((item) => ['access', 'bots'].includes(item))) || key === 'github')

@@ -100,7 +100,7 @@ test('安装执行：二进制下载、校验、解压并放到 bin 目录', asy
     // 造一个带子目录的可执行文件，模拟 devin 那种 ./bin/devin 的布局
     mkdirSync(join(work, 'bin'), { recursive: true })
     writeFileSync(join(work, 'bin', 'binny'), '#!/bin/sh\necho binny\n')
-    execFileSync('chmod', ['755', join(work, 'bin', 'binny')])
+    if (process.platform !== 'win32') execFileSync('chmod', ['755', join(work, 'bin', 'binny')])
     const tarPath = join(work, 'pkg.tar.gz')
     execFileSync('tar', ['-czf', tarPath, '-C', work, 'bin'])
     const bytes = readFileSync(tarPath)
@@ -110,7 +110,7 @@ test('安装执行：二进制下载、校验、解压并放到 bin 目录', asy
     const entry = {
       id: 'binny',
       name: 'Binny',
-      distribution: { binary: { 'darwin-aarch64': { archive: `${srv.base}/pkg.tar.gz`, cmd: './bin/binny', sha256 } } },
+      distribution: { binary: { 'darwin-aarch64': { archive: `${srv.base}/pkg.tar.gz`, cmd: './bin/binny', sha256 }, 'darwin-x86_64': { archive: `${srv.base}/pkg.tar.gz`, cmd: './bin/binny', sha256 } } },
     }
     const logs = []
     const r = await installAgent(entry, {
@@ -143,7 +143,7 @@ test('安装执行：sha256 不符时中止，不留半成品', async () => {
     const entry = {
       id: 'binny',
       name: 'Binny',
-      distribution: { binary: { 'darwin-aarch64': { archive: `${srv.base}/p.tar.gz`, cmd: './binny', sha256: '0'.repeat(64) } } },
+      distribution: { binary: { 'darwin-aarch64': { archive: `${srv.base}/p.tar.gz`, cmd: './binny', sha256: '0'.repeat(64) }, 'darwin-x86_64': { archive: `${srv.base}/p.tar.gz`, cmd: './binny', sha256: '0'.repeat(64) } } },
     }
     await assert.rejects(installAgent(entry, { platform, exec: async () => ({ code: 0, stdout: '', stderr: '' }) }), /校验失败/)
     assert.equal(existsSync(join(platform.homeDir, '.local', 'bin', 'binny')), false)

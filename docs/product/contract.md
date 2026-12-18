@@ -88,7 +88,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
   "schemaVersion": 3,
   "id": "alice",                       // ^[a-z0-9][a-z0-9-]{0,31}$ ；创建后不可改
   "name": "Alice",                     // 显示名，1-40 字符
-  "avatar": null,                      // 或 { preset:"cat-blue", background:"#DCEBFF" }
+  "avatar": null,                      // 或 { preset:"cat-blue", background:"#DCEBFF" } / { preset:"brand", brand:"claude-acp" }
   "createdAt": "2026-01-01T00:00:00.000Z",
   "updatedAt": "2026-01-01T00:00:00.000Z",
   "enabled": true,                     // 守护进程启动时是否自动拉起
@@ -128,7 +128,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - 智体配置只能通过 `MemberRegistry`（`ctx.members`）读写。`update(id, patch)` 使用 JSON Merge Patch（对象递归合并，`null` 删除键，数组与标量整体替换）；`id`、`createdAt`、`schemaVersion` 不可改。
 - **运行状态不写进 member.json**，由 `ctx.supervisor.status(id)` 提供（§5.3 `MemberRuntimeStatus`）。
 - 运行时视图：`ctx.members.runtime(id)` 把当前档案的 `agent` 字段与环境的**主目录**合到成员上（`agent.cwd` = 环境主目录），交给驱动层与身份层。引用的环境不存在时抛 `env_not_found`。
-- `avatar`：`null` 或 `{preset, background}`。`preset` 为 `^[a-z0-9-]{1,32}$`，`background` 为 `^#[0-9a-fA-F]{6}$`。
+- `avatar`：`null`、内置预设 `{preset, background}` 或品牌头像 `{preset:"brand", brand}`。`preset` 与 `brand` 均为 `^[a-z0-9-]{1,32}$`；内置预设的 `background` 为 `^#[0-9a-fA-F]{6}$`，品牌头像忽略 `background` 且校验失败时 `field` 为 `avatar.brand`。`brand` 只做格式校验，不绑定某一时刻的注册表快照；界面从 `GET /api/agents` 派生可选列表，找不到品牌图时用智能体名称首字兜底。
 - `feishu` 可以是对象或 `null`。`null` 表示未连接，Bot 仍可在 admin 本地频道启动；此时只有 `channels:{admin:true, feishu:false}`。
 - 读盘：v1、v2 文件由守护进程启动时的迁移改成 v3（§13 of bot-admin.md）；成员里出现模型不认识的旧字段时静默丢弃。
 - 热生效字段：`feishu.access`、`feishu.bots`、`name`、`enabled`。其余字段变化时 `PATCH` 响应带 `restartRequired:true`（`feishu.appId`、`feishu.domain`、`feishu.appSecretRef`、`github`、`env`、`environmentId`）。档案里的热生效规则见 §3.4。

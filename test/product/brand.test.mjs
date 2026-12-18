@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import * as brand from '../../src/brand.js'
 import * as config from '../../src/config.js'
 
@@ -37,6 +37,6 @@ test('配置目录只使用 Chorus 路径', () => {
   try {
     const current = join(home, '.config', 'chorus')
     assert.equal(config.resolveConfigDir({ env: {}, homeDir: home }), current)
-    assert.equal(config.resolveConfigDir({ env: { CHORUS_CONFIG_DIR: '/custom' }, homeDir: home }), '/custom')
+    assert.equal(config.resolveConfigDir({ env: { CHORUS_CONFIG_DIR: '/custom' }, homeDir: home }), resolve('/custom'))
   } finally { rmSync(home, { recursive: true, force: true }) }
 })

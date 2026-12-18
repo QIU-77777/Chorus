@@ -36,7 +36,7 @@
 | `components/bot-*.js` | 工作台、会话详情、本地对话、当前档案、环境、协作、账号 |
 | `components/run-detail.js` `inbox.js` `envs.js` | 运行详情、待处理、环境库 |
 | `components/trace-view.js` | 三泳道时序图与按轮次展开的轨迹详情 |
-| `components/wizard.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步与本地智能体目录 |
+| `components/wizard.js` `bot-identity.js` `agents.js` `welcome.js` `feishu-setup.js` `github-setup.js` | 向导五步、身份表单（名称与头像，向导与 Bot 页编辑共用）与本地智能体目录 |
 | `components/dirs.js` `env-vars.js` | 目录选择（单目录 / 环境多目录）与环境变量编辑 |
 | `avatars.json` `ui/blocks.js` | 内置 Bot 头像与颜色；默认头像使用 Chorus 图标，旧数据没有头像时优先使用本地智能体品牌图标 |
 | `mock/mock-server.js` | 浏览器内模拟层，按契约形状模拟全部端点 |
@@ -49,9 +49,9 @@
 
 ## 新建向导
 
-五步顺序为「Bot 身份 → 大脑 → 环境 → 连接 → 确认并启动」。第一步只填名称并选择内置头像与颜色。第四步同时提供飞书与 GitHub 配置，两者都可以跳过。跳过飞书时创建载荷使用 `feishu:null`，Bot 仍以 `start:true` 启动，并直接进入可用的本地对话。
+五步顺序为「Bot 身份 → 大脑 → 环境 → 连接 → 确认并启动」。第一步填名称并选择头像：内置预设（`avatars.json`）或当前支持的本地智能体的品牌头像。第四步同时提供飞书与 GitHub 配置，两者都可以跳过。跳过飞书时创建载荷使用 `feishu:null`，Bot 仍以 `start:true` 启动，并直接进入可用的本地对话。
 
-头像只引用 `avatars.json` 里的内置预设，不上传图片。第一项是默认头像，新建 Bot 默认选中。明确选择默认头像后始终显示 Chorus 默认图标；旧数据没有头像时优先使用本地智能体品牌图标，没有本地智能体时显示默认头像。
+头像不上传图片。内置预设来自 `avatars.json`，第一项是默认头像，新建 Bot 默认选中；明确选择默认头像后始终显示 Chorus 默认图标。品牌头像列表从 `GET /api/agents` 返回的本地智能体注册表派生，图标取 `icons/lobehub/brands.json`；没有收录品牌图的智能体用名称首字兜底。旧数据 `avatar:null` 保持原样，优先显示当前本地智能体品牌图标，没有本地智能体时显示默认头像。Bot 页头部菜单的「编辑名称与头像」复用同一套身份表单，通过 `PATCH /api/members/:id` 保存后立即刷新左侧 Bot 列表、列表页与 Bot 页头部。
 
 ## 本地对话
 

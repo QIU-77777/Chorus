@@ -20,10 +20,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Windows 暂时不在必过矩阵里：假 ACP 智能体那批用例在 Windows 上 32 项失败，
-      # 而且失败后进程不退、整条任务挂到 30 分钟被取消（main 上一直如此）。这是既有的
-      # Windows 原生支持缺口，与本次改动无关，单独跟踪修完再加回来。
-      # 见 docs/product/acceptance.md 的「Windows 原生验证」一行。
+      # macOS 跑 Node 20/22 全量；Windows 全量产品测试由下方 windows-product job 覆盖。
+      # 平台专属用例（Keychain、POSIX sh、权限位等）在测试里用 skip 条件标注原因。
       matrix:
         os: [macos-latest]
         node: [20, 22]
@@ -54,13 +52,13 @@ jobs:
       - name: 包内容清单
         run: npm pack --dry-run
 
-  # Windows 的定向覆盖：全量产品测试在 Windows 上还有既有失败（见上面 test job 的注释），
-  # 但平台层与守护进程接口恰好是「只在 Windows 才会不一样」的地方（盘符、junction、
-  # PATHEXT、路径分隔符），只靠 macOS 跑等于没验证。这里只跑这两个文件。
-  windows-targeted:
-    name: windows-latest / 定向（platform / core-api）
+  # Windows 全量产品测试：平台层用例（盘符、junction、PATHEXT、DPAPI、.cmd 垫片）
+  # 与跨平台用例都在这条真实 Windows 环境上跑；playwright-core 由 npm ci 安装，
+  # 浏览器优先使用 windows-latest 自带的 Chrome / Edge，缺失时相关用例按原因 skip。
+  windows-product:
+    name: windows-latest / 全量产品测试
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -72,5 +70,5 @@ jobs:
       - name: 安装依赖
         run: npm ci
 
-      - name: 定向测试
-        run: node --test --test-concurrency=1 test/product/platform.test.mjs test/product/core-api.test.mjs
+      - name: 产品测试
+        run: npm run test:product

@@ -41,13 +41,17 @@ function member(id, over = {}) {
   }
 }
 
-function setup(t, { platformId = 'darwin', realEnv, github = {}, fs, realHomeDir, larkCliPath = null, environment = null } = {}) {
+const HOST_PLATFORM = process.platform === 'win32' ? 'win32' : 'darwin'
+const HOST_DELIM = HOST_PLATFORM === 'win32' ? ';' : ':'
+const HOST_PATH = ['/usr/bin', '/bin'].join(HOST_DELIM)
+
+function setup(t, { platformId = HOST_PLATFORM, realEnv, github = {}, fs, realHomeDir, larkCliPath = null, environment = null } = {}) {
   const realHome = realHomeDir || fakeRealHome(t.dir)
   const chorusHome = join(t.dir, 'chorus')
   mkdirSync(chorusHome, { recursive: true })
   const layout = createLayout(chorusHome)
   const store = memorySecrets()
-  const base = createPlatform({ platform: 'darwin', homeDir: realHome, env: { CHORUS_HOME: chorusHome }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
+  const base = createPlatform({ platform: platformId === 'win32' ? 'win32' : 'darwin', homeDir: realHome, env: { CHORUS_HOME: chorusHome }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
   const platform = { ...base, id: platformId, homeDir: realHome, secrets: store, userBinDirs: () => [], process: { ...base.process, which: (bin) => (bin === 'gh' ? join(t.dir, 'fakebin', 'gh') : '') } }
   const secrets = createSecretsApi({ platform })
   const env = realEnv || { PATH: `${join(t.dir, 'fakebin')}:/usr/bin:/bin`, LANG: 'zh_CN.UTF-8', GH_TOKEN: 'daemon-gh-token', AWS_SECRET_ACCESS_KEY: 'daemon-aws', FEISHU_APP_SECRET: 'daemon-feishu', SSH_AUTH_SOCK: '/tmp/agent.sock', ANTHROPIC_API_KEY: 'sk-ant-daemon' }
@@ -60,7 +64,7 @@ async function seed(s, m, extra = {}) {
   for (const [ref, v] of Object.entries(extra)) await s.store.set(ref, v)
 }
 
-test('CLI PATH：自定义与托管目录按优先级进入沙盒，子进程可执行 CLI', { skip: process.platform === 'win32' }, async () => {
+test('CLI PATH：自定义与托管目录按优先级进入沙盒，子进程可执行 CLI', { skip: process.platform === 'win32' ? '用例用 POSIX sh 脚本模拟 CLI，Windows 上改用 .cmd 路径与 PATH 分隔符用例' : false }, async () => {
   const t = tempHome()
   try {
     const customDir = join(t.dir, 'custom cli')
@@ -89,13 +93,13 @@ test('CLI PATH：身份模块现读自定义设置，修改后新环境使用新
     const s = setup(t)
     const m = member('alice'); await seed(s, m)
     let custom = null
-    const mod = createIdentityModule({ platform: s.platform, layout: s.layout, logger: {}, settings: { get: () => ({ larkCliPath: custom }) } }, { realEnv: { PATH: '/usr/bin:/bin' } })
-    assert.equal((await mod.identity.buildEnv(m)).env.PATH, '/usr/bin:/bin')
+    const mod = createIdentityModule({ platform: s.platform, layout: s.layout, logger: {}, settings: { get: () => ({ larkCliPath: custom }) } }, { realEnv: { PATH: HOST_PATH } })
+    assert.equal((await mod.identity.buildEnv(m)).env.PATH, HOST_PATH)
     const dir = join(t.dir, 'new-cli')
     mkdirSync(dir, { recursive: true })
     custom = join(dir, 'lark-cli')
     writeFileSync(custom, 'fake')
-    assert.equal((await mod.identity.buildEnv(m)).env.PATH, `${dir}:/usr/bin:/bin`)
+    assert.equal((await mod.identity.buildEnv(m)).env.PATH, `${dir}${HOST_DELIM}${HOST_PATH}`)
   } finally { t.cleanup() }
 })
 
@@ -103,15 +107,16 @@ test('CLI PATH：缺失的 CLI 文件不添加目录，已有 PATH 目录不重�
   const t = tempHome()
   try {
     const missing = join(t.dir, 'missing', 'lark-cli')
-    const s = setup(t, { larkCliPath: missing, realEnv: { PATH: '/usr/bin:/bin' } })
+    const s = setup(t, { larkCliPath: missing, realEnv: { PATH: HOST_PATH } })
     mkdirSync(join(t.dir, 'missing'), { recursive: true })
     mkdirSync(join(s.layout.home, 'tools', 'lark-cli', 'node_modules', '.bin'), { recursive: true })
     const m = member('alice'); await seed(s, m)
-    assert.equal((await s.identity.buildEnv(m)).env.PATH, '/usr/bin:/bin')
+    assert.equal((await s.identity.buildEnv(m)).env.PATH, HOST_PATH)
     writeFileSync(missing, 'fake')
-    const duplicate = setup(t, { larkCliPath: missing, realEnv: { PATH: `${join(t.dir, 'missing')}:/usr/bin:/bin` } })
+    const duplicatePath = `${join(t.dir, 'missing')}${HOST_DELIM}${HOST_PATH}`
+    const duplicate = setup(t, { larkCliPath: missing, realEnv: { PATH: duplicatePath } })
     await seed(duplicate, m)
-    assert.equal((await duplicate.identity.buildEnv(m)).env.PATH, `${join(t.dir, 'missing')}:/usr/bin:/bin`)
+    assert.equal((await duplicate.identity.buildEnv(m)).env.PATH, duplicatePath)
   } finally { t.cleanup() }
 })
 
@@ -221,7 +226,8 @@ test('沙盒内读不到真实 HOME 的凭证；只透传本成员智能体的�
     assert.ok(lstatSync(join(ha, '.claude')).isSymbolicLink())
     assert.equal(realpathSync(join(ha, '.claude')), realpathSync(join(s.realHome, '.claude')))
     // 钥匙串目录只在 macOS 对声明 keychain 的智能体透传（claude 是，codex 也是；opencode 不是）
-    assert.ok(lstatSync(join(ha, 'Library', 'Keychains')).isSymbolicLink())
+    if (s.platform.id === 'darwin') assert.ok(lstatSync(join(ha, 'Library', 'Keychains')).isSymbolicLink())
+    else assert.equal(existsSync(join(ha, 'Library', 'Keychains')), false)
     assert.ok(ra.created.includes('link:.claude'))
     // 幂等：再次调用不重复创建，链接保持不变
     const again = await s.identity.prepareSandbox(alice)
@@ -244,7 +250,8 @@ test('文件级透传（opencode）：创建父目录并链接 auth.json；真�
     assert.equal(readFileSync(join(h, '.local', 'share', 'opencode', 'auth.json'), 'utf8'), 'OPENCODE-LOGIN')
     const d = await s.identity.describe(m)
     const byPath = Object.fromEntries(d.passthrough.map((x) => [x.path, x.state]))
-    assert.equal(byPath['.local/share/opencode/auth.json'], 'linked')
+    // Windows 文件链接无权限时回退硬链接/复制，describe 记为 present；内容仍然穿透
+    assert.ok(['linked', 'present'].includes(byPath['.local/share/opencode/auth.json']))
     assert.equal(byPath['.config/opencode'], 'missing')
     // 沙盒里已有同名真实目录时不覆盖
     const m2 = member('oc2', { agent: { registryId: 'codex-acp', model: null, cwd: '/tmp', extraArgs: [] } })
@@ -325,7 +332,7 @@ test('win32：APPDATA 指向沙盒、基线按大小写不敏感取变量、gh �
       symlinkSync(src, dst, type) {
         calls.push(['symlink', type])
         if (type === 'file') throw Object.assign(new Error('no privilege'), { code: 'EPERM' })
-        return realFs.symlinkSync(src, dst, 'dir')
+        return realFs.symlinkSync(src, dst, type)
       },
       linkSync() { calls.push(['link']); throw Object.assign(new Error('cross device'), { code: 'EXDEV' }) },
     }
@@ -375,7 +382,7 @@ test('win32：describe 生成 HOMEDRIVE/HOMEPATH', async () => {
   } finally { t.cleanup() }
 })
 
-test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过隔离 Keychain 取得成员令牌（macOS）', { skip: process.platform !== 'darwin' }, async () => {
+test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过隔离 Keychain 取得成员令牌（macOS）', { skip: process.platform !== 'darwin' ? '隔离 Keychain 与 /usr/bin/security 仅 macOS 可用' : false }, async () => {
   const t = tempHome()
   const service = `chorus-identity-test-${process.pid}-${Date.now()}`
   const gh = await startMockGithub({ repos: ['acme/app'] })
@@ -430,7 +437,9 @@ test('gh 包装脚本与 git 凭证助手端到端：沙盒 HOME 下通过隔离
 })
 
 test('lark-cli 实测：LARKSUITE_CLI_CONFIG_DIR 指向成员配置目录，读到成员自己的应用（本机装有 lark-cli 时运行）', async (c) => {
-  const probe = spawnSync('lark-cli', ['--version'], { encoding: 'utf8' })
+  // Windows 的 npm 全局命令是 .cmd 垫片，Node 不能直接 spawn，需经 cmd.exe（shell: true）执行
+  const runLark = (args, opts = {}) => spawnSync('lark-cli', args, { encoding: 'utf8', shell: process.platform === 'win32', ...opts })
+  const probe = runLark(['--version'])
   if (probe.error || probe.status !== 0) return c.skip('本机没有 lark-cli')
   const t = tempHome()
   try {
@@ -438,7 +447,7 @@ test('lark-cli 实测：LARKSUITE_CLI_CONFIG_DIR 指向成员配置目录，读�
     const alice = member('alice'); const bob = member('bob', { feishu: { ...member('bob').feishu, domain: 'lark' } })
     await seed(s, alice); await seed(s, bob)
     const [a, b] = await Promise.all([s.identity.buildEnv(alice), s.identity.buildEnv(bob)])
-    const show = (env) => JSON.parse(execFileSync('lark-cli', ['config', 'show'], { env, encoding: 'utf8' }).replace(/^[\s\S]*?(?=\{)/, '').replace(/\}[\s\S]*$/, '}'))
+    const show = (env) => JSON.parse(runLark(['config', 'show'], { env }).stdout.replace(/^[\s\S]*?(?=\{)/, '').replace(/\}[\s\S]*$/, '}'))
     const sa = show({ ...a.env, PATH: process.env.PATH })
     const sb = show({ ...b.env, PATH: process.env.PATH })
     assert.equal(sa.appId, 'cli_alice')

@@ -59,13 +59,22 @@ function fixtureHtml(runPage = false) {
   </script></body></html>`
 }
 
-let browser
+let browser = null
 let context
 let page
 const problems = []
+// skip 条件在用例注册时确定；浏览器不可用时所有 UI 用例标记跳过而不是在 before 里报错
+let browserErr = null
+try {
+  browser = await launchBrowser()
+} catch (err) {
+  browserErr = err
+}
+const skip = browserErr ? { skip: `没有可用的浏览器：${browserErr.message}` } : {}
+const withBrowser = (name, fn) => test(name, skip, fn)
 
 test.before(async () => {
-  browser = await launchBrowser()
+  if (!browser) return
   context = await browser.newContext({ viewport: { width: 1200, height: 900 }, timezoneId: 'Asia/Shanghai' })
   page = await context.newPage()
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`))
@@ -93,6 +102,7 @@ test.after(async () => {
 })
 
 test.beforeEach(async () => {
+  if (!page) return
   await page.setViewportSize({ width: 1200, height: 900 })
   if (new URL(page.url()).pathname !== '/') await page.goto(ORIGIN)
   await page.getByTestId('trace-view').waitFor()
@@ -120,13 +130,13 @@ async function openLongRunDetail() {
   await page.getByTestId('trace-inspector').waitFor({ state: 'visible' })
 }
 
-test('默认不渲染拥挤的三泳道时间线', async () => {
+withBrowser('默认不渲染拥挤的三泳道时间线', async () => {
   assert.equal(await page.getByTestId('trace-timeline').count(), 0)
   assert.equal(await page.locator('.trace-lane, .trace-bar, .trace-chart').count(), 0)
   assert.equal(await page.locator('[data-trace-event$="-usage1"]').count(), 0, 'usage 不生成独立事件行')
 })
 
-test('轨迹事件固定单行高度，长文本不换行', async () => {
+withBrowser('轨迹事件固定单行高度，长文本不换行', async () => {
   const rows = page.locator('.trace-event-row')
   const layout = await rows.evaluateAll((els) => els.map((el) => {
     const body = el.querySelector('.trace-event-body')
@@ -138,7 +148,7 @@ test('轨迹事件固定单行高度，长文本不换行', async () => {
   assert.ok(layout.every((item) => item.whiteSpace === 'nowrap' && item.display === 'block' && item.overflow === 'hidden' && item.textOverflow === 'ellipsis'), JSON.stringify(layout))
 })
 
-test('轮次用户文本单行显示，字号与事件一致并加粗', async () => {
+withBrowser('轮次用户文本单行显示，字号与事件一致并加粗', async () => {
   const query = page.locator('[data-run-id="r_1"] .trace-turn-query')
   const style = await query.evaluate((el) => {
     const computed = getComputedStyle(el)
@@ -152,7 +162,7 @@ test('轮次用户文本单行显示，字号与事件一致并加粗', async ()
   assert.ok(Number(style.fontWeight) >= 600, JSON.stringify(style))
 })
 
-test('轮次标题带用户发言胶囊并完整展示 query，不重复正文', async () => {
+withBrowser('轮次标题带用户发言胶囊并完整展示 query，不重复正文', async () => {
   const turn = page.locator('[data-run-id="r_1"]')
   const heading = turn.getByRole('heading', { level: 3 })
   assert.match(await heading.innerText(), /USER/)
@@ -165,7 +175,7 @@ test('轮次标题带用户发言胶囊并完整展示 query，不重复正文',
   assert.equal(await page.locator('[data-trace-event$="-u1"]').count(), 0)
 })
 
-test('零基轮次索引显示为第一轮', async () => {
+withBrowser('零基轮次索引显示为第一轮', async () => {
   await page.evaluate(() => {
     const turns = structuredClone(window.__traceTurns)
     turns[0].index = 0
@@ -175,7 +185,7 @@ test('零基轮次索引显示为第一轮', async () => {
   assert.doesNotMatch(await page.locator('[data-run-id="r_1"] .trace-turn-head').innerText(), /第 0 轮/)
 })
 
-test('点击 USER 整行查看完整消息、发送者和消息发送时间', async () => {
+withBrowser('点击 USER 整行查看完整消息、发送者和消息发送时间', async () => {
   await page.evaluate(() => {
     const turns = structuredClone(window.__traceTurns)
     turns[0].userMessage.text = '检查支付回调。\n核对最近一笔订单。\n保留完整消息 <script>原文</script>'
@@ -198,7 +208,7 @@ test('点击 USER 整行查看完整消息、发送者和消息发送时间', as
   assert.equal(await turn.locator('.trace-events [data-event-type="user"]').count(), 0, 'USER 消息不重复生成事件行')
 })
 
-test('USER 详情兼容仅有轮次消息和仅有 user 事件的轨迹', async () => {
+withBrowser('USER 详情兼容仅有轮次消息和仅有 user 事件的轨迹', async () => {
   for (const source of ['message', 'event']) {
     await page.evaluate((source) => {
       const turns = structuredClone(window.__traceTurns)
@@ -218,7 +228,7 @@ test('USER 详情兼容仅有轮次消息和仅有 user 事件的轨迹', async 
   }
 })
 
-test('USER 详情可通过 Enter 和 Space 打开，Escape 关闭后返回触发行', async () => {
+withBrowser('USER 详情可通过 Enter 和 Space 打开，Escape 关闭后返回触发行', async () => {
   const row = page.locator('[data-run-id="r_1"]').getByRole('button', { name: /USER.*检查支付回调/s })
   assert.equal(await row.count(), 1)
   for (const key of ['Enter', 'Space']) {
@@ -234,7 +244,7 @@ test('USER 详情可通过 Enter 和 Space 打开，Escape 关闭后返回触发
   }
 })
 
-test('USER 详情在实时刷新后显示最新消息，user 事件被截断时保持打开', async () => {
+withBrowser('USER 详情在实时刷新后显示最新消息，user 事件被截断时保持打开', async () => {
   const row = page.locator('[data-run-id="r_1"]').getByRole('button', { name: /USER.*检查支付回调/s })
   assert.equal(await row.count(), 1)
   await row.click()
@@ -258,7 +268,7 @@ test('USER 详情在实时刷新后显示最新消息，user 事件被截断时�
   await inspector.waitFor({ state: 'hidden' })
 })
 
-test('运行详情页的 USER 消息复用内嵌详情，手机上没有横向溢出', async () => {
+withBrowser('运行详情页的 USER 消息复用内嵌详情，手机上没有横向溢出', async () => {
   await page.goto(`${ORIGIN}/run`)
   await page.getByTestId('trace-view').waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -272,7 +282,7 @@ test('运行详情页的 USER 消息复用内嵌详情，手机上没有横向�
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
 })
 
-test('事件为无卡片线性列表，正文保持文本', async () => {
+withBrowser('事件为无卡片线性列表，正文保持文本', async () => {
   const row = page.locator('[data-trace-event$="-tool1"]')
   assert.equal(await row.evaluate((el) => el.tagName), 'BUTTON')
   const style = await row.evaluate((el) => {
@@ -286,7 +296,7 @@ test('事件为无卡片线性列表，正文保持文本', async () => {
   assert.equal(await page.locator('[data-trace-event$="-usage1"]').count(), 0)
 })
 
-test('事件归入四种 DSH 语义胶囊，不使用无意义符号', async () => {
+withBrowser('事件归入四种 DSH 语义胶囊，不使用无意义符号', async () => {
   const expected = [
     ['c1', 'SYSTEM'], ['t1', 'ASSISTANT'], ['p1', 'ASSISTANT'],
     ['tool1', 'TOOL'], ['permission1', 'TOOL'], ['m1', 'ASSISTANT'], ['e2', 'ASSISTANT'],
@@ -299,7 +309,7 @@ test('事件归入四种 DSH 语义胶囊，不使用无意义符号', async () 
   assert.match(await page.locator('[data-trace-event$="-e2"]').innerText(), /执行错误/)
 })
 
-test('连续 ASSISTANT 思考和回答合并为一行，详情分区展示且元数据在顶部', async () => {
+withBrowser('连续 ASSISTANT 思考和回答合并为一行，详情分区展示且元数据在顶部', async () => {
   assert.equal(await page.locator('[data-run-id="r_1"] .trace-event-assistant').count(), 2, '工具调用前后的 ASSISTANT 不合并')
   const turn = page.locator('[data-run-id="r_3"]')
   assert.equal(await turn.locator('.trace-event-row').count(), 1)
@@ -321,7 +331,7 @@ test('连续 ASSISTANT 思考和回答合并为一行，详情分区展示且元
   assert.ok(order.facts < order.reasoning && order.reasoning < order.answer, JSON.stringify(order))
 })
 
-test('搜索框使用与外容器协调的圆角、描边和浅色背景', async () => {
+withBrowser('搜索框使用与外容器协调的圆角、描边和浅色背景', async () => {
   const style = await page.getByTestId('trace-search').evaluate((el) => {
     const computed = getComputedStyle(el)
     const root = getComputedStyle(document.documentElement)
@@ -345,7 +355,7 @@ test('搜索框使用与外容器协调的圆角、描边和浅色背景', async
   assert.equal(style.appearance, 'none')
 })
 
-test('上下文、思考和工具默认一行，点击打开完整详情检查器', async () => {
+withBrowser('上下文、思考和工具默认一行，点击打开完整详情检查器', async () => {
   const contextRow = page.locator('[data-trace-event$="-c1"]')
   const thought = page.locator('[data-trace-event$="-t1"]')
   assert.equal(await contextRow.getByText('查看提示词').count(), 1)
@@ -381,7 +391,7 @@ test('上下文、思考和工具默认一行，点击打开完整详情检查�
   assert.match(await inspector.innerText(), /"source": "acp"/)
 })
 
-test('宽屏轨迹与详情占据同一容器的两栏，全局滚动时一起移动', async () => {
+withBrowser('宽屏轨迹与详情占据同一容器的两栏，全局滚动时一起移动', async () => {
   await page.evaluate(() => {
     const root = document.getElementById('root')
     root.classList.add('card')
@@ -449,7 +459,7 @@ test('宽屏轨迹与详情占据同一容器的两栏，全局滚动时一起�
   }
 })
 
-test('分栏中的截断提示与搜索结果保持在左栏顶部，不覆盖事件和详情', async () => {
+withBrowser('分栏中的截断提示与搜索结果保持在左栏顶部，不覆盖事件和详情', async () => {
   await page.goto(`${ORIGIN}/run`)
   await page.getByTestId('trace-view').waitFor()
   await page.setViewportSize({ width: 1600, height: 900 })
@@ -470,7 +480,7 @@ test('分栏中的截断提示与搜索结果保持在左栏顶部，不覆盖�
   assert.ok(layout.panel.bottom <= layout.view.bottom + 1, JSON.stringify(layout))
 })
 
-test('详情事实字段单列左对齐', async () => {
+withBrowser('详情事实字段单列左对齐', async () => {
   await page.locator('[data-trace-event$="-c1"]').click()
   const inspector = page.getByTestId('trace-inspector')
   await inspector.waitFor({ state: 'visible' })
@@ -494,7 +504,7 @@ test('详情事实字段单列左对齐', async () => {
   assert.ok(layout.rows.every((row) => Math.abs(row.labelY - row.valueY) <= 1 && row.valueLeft >= row.labelRight), '键和值应在同一行')
 })
 
-test('详情切换事件后关闭，焦点返回首次打开的触发行', async () => {
+withBrowser('详情切换事件后关闭，焦点返回首次打开的触发行', async () => {
   const contextRow = page.locator('[data-trace-event$="-c1"]')
   const thought = page.locator('[data-trace-event$="-t1"]')
   const inspector = page.getByTestId('trace-inspector')
@@ -507,7 +517,7 @@ test('详情切换事件后关闭，焦点返回首次打开的触发行', async
   assert.equal(await contextRow.evaluate((el) => document.activeElement === el), true)
 })
 
-test('实时轨迹刷新后检查器使用最新事件，事件消失时关闭详情', async () => {
+withBrowser('实时轨迹刷新后检查器使用最新事件，事件消失时关闭详情', async () => {
   const thought = page.locator('[data-trace-event$="-t1"]')
   const inspector = page.getByTestId('trace-inspector')
   await thought.click()
@@ -531,7 +541,7 @@ test('实时轨迹刷新后检查器使用最新事件，事件消失时关闭�
   await inspector.waitFor({ state: 'hidden' })
 })
 
-test('搜索只过滤事件流，并可清除查询', async () => {
+withBrowser('搜索只过滤事件流，并可清除查询', async () => {
   await page.getByTestId('trace-search').fill('signature mismatch')
   assert.equal(await page.getByTestId('trace-turn').count(), 1)
   assert.equal(await page.locator('[data-trace-event$="-tool1"]').count(), 1)
@@ -543,7 +553,7 @@ test('搜索只过滤事件流，并可清除查询', async () => {
   await page.getByText('没有匹配的轨迹内容').waitFor()
 })
 
-test('窄屏轨迹与详情在容器内上下排列，页面没有横向溢出', async () => {
+withBrowser('窄屏轨迹与详情在容器内上下排列，页面没有横向溢出', async () => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('[data-trace-event$="-tool1"]').click()
   const inspector = page.getByTestId('trace-inspector')
@@ -562,7 +572,7 @@ test('窄屏轨迹与详情在容器内上下排列，页面没有横向溢出',
   assert.ok(dimensions.panel.bottom <= dimensions.view.bottom + 1, JSON.stringify(dimensions))
 })
 
-test('轨迹按容器宽度切换左右与上下排列，两栏始终占据实际布局空间', async () => {
+withBrowser('轨迹按容器宽度切换左右与上下排列，两栏始终占据实际布局空间', async () => {
   const sidebarStyle = await page.addStyleTag({ content: '#root{max-width:none;inline-size:calc(100% - 264px);margin:0}' })
   await page.locator('[data-trace-event$="-tool1"]').click()
   const inspector = page.getByTestId('trace-inspector')
@@ -589,7 +599,7 @@ test('轨迹按容器宽度切换左右与上下排列，两栏始终占据实�
   await sidebarStyle.evaluate((el) => el.remove())
 })
 
-test('页面滚动模式：轨迹容器触顶后使用内部滚动', async () => {
+withBrowser('页面滚动模式：轨迹容器触顶后使用内部滚动', async () => {
   await page.evaluate(() => window.__renderTrace({ className: 'trace-view-page' }))
   await page.locator('[data-trace-event$="-tool1"]').click()
   const inspector = page.getByTestId('trace-inspector')
@@ -616,7 +626,7 @@ test('页面滚动模式：轨迹容器触顶后使用内部滚动', async () =>
   assert.ok(narrow.width <= narrow.viewport + 1, JSON.stringify(narrow))
 })
 
-test('运行详情在页头可见时即可滚动到底，长命令不会占满详情标题', async () => {
+withBrowser('运行详情在页头可见时即可滚动到底，长命令不会占满详情标题', async () => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await openLongRunDetail()
   const inspector = page.getByTestId('trace-inspector')
@@ -653,7 +663,7 @@ test('运行详情在页头可见时即可滚动到底，长命令不会占满�
   assert.ok(expanded.y + expanded.height <= layout.viewport + 1, JSON.stringify(expanded))
 })
 
-test('详情长代码只使用正文滚动条，滚轮和键盘不会带动页面或事件列表', async () => {
+withBrowser('详情长代码只使用正文滚动条，滚轮和键盘不会带动页面或事件列表', async () => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await openLongRunDetail()
   await page.evaluate(() => window.scrollTo(0, document.querySelector('.card').getBoundingClientRect().top + scrollY))
@@ -685,7 +695,7 @@ test('详情长代码只使用正文滚动条，滚轮和键盘不会带动页�
   assert.equal(await page.evaluate(() => scrollY), windowY)
 })
 
-test('详情切换事件回到正文顶部，同一事件实时刷新保留阅读位置', async () => {
+withBrowser('详情切换事件回到正文顶部，同一事件实时刷新保留阅读位置', async () => {
   await page.setViewportSize({ width: 1600, height: 900 })
   await openLongRunDetail()
   const body = page.locator('.trace-inspector-body')
@@ -703,7 +713,7 @@ test('详情切换事件回到正文顶部，同一事件实时刷新保留阅�
   assert.equal(await body.evaluate((el) => el.scrollTop), 0)
 })
 
-test('运行详情根据实际内容宽度排列，窄容器和手机均可滚动正文', async () => {
+withBrowser('运行详情根据实际内容宽度排列，窄容器和手机均可滚动正文', async () => {
   await page.setViewportSize({ width: 1100, height: 900 })
   await openLongRunDetail()
   const inspector = page.getByTestId('trace-inspector')
@@ -735,7 +745,7 @@ test('运行详情根据实际内容宽度排列，窄容器和手机均可滚�
   assert.ok(narrow.pageWidth <= narrow.viewportWidth + 1, JSON.stringify(narrow))
 })
 
-test('旧运行可以传入降级内容，API 封装使用契约地址与游标', async () => {
+withBrowser('旧运行可以传入降级内容，API 封装使用契约地址与游标', async () => {
   await page.evaluate(async () => {
     const { html } = await import('/ui/html.js')
     window.__renderTrace({ turns: [], emptyFallback: html`<div data-testid="legacy-events">旧事件列表</div>` })

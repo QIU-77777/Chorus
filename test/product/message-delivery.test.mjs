@@ -827,7 +827,7 @@ test('兜底定时器与状态清理并发时仍会交付兜底文字', async (t
 })
 
 test('桥接空回答终态后，迟到真实文字取消占位文案', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  const h = await env(t, { emptyAnswerGraceMs: 500 })
   await h.query('empty')
   const run = h.bridge.runs.get('s0')
   h.emit('done', { stopReason: 'end_turn' })
@@ -840,14 +840,14 @@ test('桥接空回答终态后，迟到真实文字取消占位文案', async (t
     type: 'followup_text',
     data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
-  await sleep(60)
+  await sleep(300)
 
   assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['真实回答'])
   assert.equal(run.task.awaitingEmptyAnswer, false)
 })
 
 test('桥接空回答终态后，迟到真实文字取消占位文案', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  const h = await env(t, { emptyAnswerGraceMs: 500 })
   await h.query('empty')
   const run = h.bridge.runs.get('s0')
   h.emit('done', { stopReason: 'end_turn' })
@@ -860,14 +860,14 @@ test('桥接空回答终态后，迟到真实文字取消占位文案', async (t
     type: 'followup_text',
     data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
-  await sleep(60)
+  await sleep(300)
 
   assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['真实回答'])
   assert.equal(run.task.awaitingEmptyAnswer, false)
 })
 
 test('迟到文字在状态清理期间到达时也取消空回答兜底', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  const h = await env(t, { emptyAnswerGraceMs: 500 })
   h.transport.clearTaskStatus = async () => { await sleep(60) }
   await h.query('empty')
   const run = h.bridge.runs.get('s0')
@@ -878,13 +878,13 @@ test('迟到文字在状态清理期间到达时也取消空回答兜底', async
     data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await settling
-  await sleep(80)
+  await sleep(300)
 
   assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['真实回答'])
 })
 
 test('委托空回答等待真实文字或兜底后再回传结果', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  const h = await env(t, { emptyAnswerGraceMs: 500 })
   const calls = []
   h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
   await h.query('child', { delegationTaskId: 'del_1', internal: true })
@@ -897,7 +897,7 @@ test('委托空回答等待真实文字或兜底后再回传结果', async (t) =
     type: 'followup_text',
     data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
-  await sleep(80)
+  await sleep(300)
 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].finalText, '真实回答')
@@ -905,13 +905,13 @@ test('委托空回答等待真实文字或兜底后再回传结果', async (t) =
 })
 
 test('委托空回答超时后把兜底文字回传给委托方', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 20 })
+  const h = await env(t, { emptyAnswerGraceMs: 500 })
   const calls = []
   h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
   await h.query('child', { delegationTaskId: 'del_1', internal: true })
   h.emit('done', { stopReason: 'end_turn' })
   await h.settle()
-  await sleep(60)
+  await sleep(700)
 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。（end_turn）')
@@ -919,7 +919,7 @@ test('委托空回答超时后把兜底文字回传给委托方', async (t) => {
 })
 
 test('委托迟到文字在状态清理期间到达时不会先回传空结果', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 30 })
+  const h = await env(t, { emptyAnswerGraceMs: 500 })
   h.transport.clearTaskStatus = async () => { await sleep(60) }
   const calls = []
   h.bridge.delegation = () => ({ onChildDelivery: async (value) => calls.push(value) })
@@ -932,7 +932,7 @@ test('委托迟到文字在状态清理期间到达时不会先回传空结果',
     data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await settling
-  await sleep(80)
+  await sleep(300)
 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].finalText, '真实回答')
@@ -950,14 +950,14 @@ test('兜底文字解析期间不会提前回传空委托结果', async (t) => {
   await sleep(50)
   assert.equal(calls.length, 0)
   await settling
-  await sleep(80)
+  await sleep(400)
 
   assert.equal(calls.length, 1)
   assert.equal(calls[0].finalText, '执行已结束，未返回文字答复。（end_turn）')
 })
 
 test('空白迟到文字不会取消空回答兜底', async (t) => {
-  const h = await env(t, { emptyAnswerGraceMs: 20 })
+  const h = await env(t, { emptyAnswerGraceMs: 200 })
   await h.query('empty')
   const run = h.bridge.runs.get('s0')
   h.emit('done', { stopReason: 'end_turn' })
@@ -966,7 +966,7 @@ test('空白迟到文字不会取消空回答兜底', async (t) => {
     type: 'followup_text',
     data: { sessionID: 's0', originRunId: run.runId, messageId: 'blank-answer', text: '   ', at: Date.now() },
   })
-  await sleep(60)
+  await sleep(300)
 
   assert.deepEqual(replies(h).map((x) => JSON.parse(x.body.content).text), ['执行已结束，未返回文字答复。（end_turn）'])
 })

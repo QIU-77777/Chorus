@@ -75,7 +75,7 @@ test('路径与 which：在 PATH 与常见安装目录里找可执行文件', { 
   } finally { t.cleanup() }
 })
 
-test('进程：spawnDetached 写日志、isAlive、terminate 终止整个进程组', { skip: !isDarwin }, async () => {
+test('进程：spawnDetached 写日志、isAlive、terminate 终止整个进程组', { skip: !isDarwin ? '进程组启停按 macOS 接口验证，Windows 由 taskkill /T 用例覆盖' : false }, async () => {
   const t = tempHome()
   try {
     const p = createPlatform({ platform: 'darwin', homeDir: t.dir })
@@ -91,7 +91,7 @@ test('进程：spawnDetached 写日志、isAlive、terminate 终止整个进程�
   } finally { t.cleanup() }
 })
 
-test('macOS Keychain：真实往返（隔离的临时钥匙串，结束后清理）', { skip: !isDarwin }, async () => {
+test('macOS Keychain：真实往返（隔离的临时钥匙串，结束后清理）', { skip: !isDarwin ? '真实钥匙串与 /usr/bin/security 仅 macOS 可用' : false }, async () => {
   const t = tempHome()
   const service = `chorus-test-${randomBytes(6).toString('hex')}`
   const keychain = join(t.dir, 'test.keychain-db')

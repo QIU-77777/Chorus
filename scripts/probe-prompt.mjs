@@ -30,6 +30,9 @@ import { BUILTIN_PROMPTS_PATH, loadPrompts, renderBlocks } from '../src/prompt-b
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 
+/** 进程内还开着的 store；脚本结束前必须逐个 close，否则 Windows 上删除被 fs.watch 监视的目录后事件会空转不退出 */
+const openStores = []
+
 const argv = process.argv.slice(2)
 const argOf = (flag) => {
   const i = argv.indexOf(flag)
@@ -107,6 +110,7 @@ function makeHarness(over = {}) {
     patchCard: async () => true,
   }
   const store = new Store(join(dir, `state-${Math.random().toString(36).slice(2)}.json`))
+  openStores.push(store)
   const bridge = new Bridge({
     oc: ocStub(captured),
     store,
@@ -399,5 +403,6 @@ try {
     console.log(out)
   }
 } finally {
+  for (const store of openStores) store.close()
   rmSync(dir, { recursive: true, force: true })
 }

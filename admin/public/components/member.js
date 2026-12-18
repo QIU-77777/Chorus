@@ -10,6 +10,7 @@ import { navigate, botHref, BOT_TABS, DEFAULT_TAB } from '../core/router.js'
 import { store, loadMembers, loadAgents, getMember, getAgent, setStatus, refreshMember } from '../core/store.js'
 import { botStatus, isActive } from '../core/status.js'
 import { BotAvatar, StatusPill, StateBlock } from '../ui/blocks.js'
+import { brandOf } from '../core/brands.js'
 import { IconMore } from '../ui/icons.js'
 import { toast } from '../ui/toast.js'
 import { confirmDialog, showDialog, useDialogClose } from '../ui/dialog.js'
@@ -17,6 +18,7 @@ import { useStore } from '../core/hooks.js'
 import { copyText } from '../core/util.js'
 import { harnessLine, thoughtName, subscribeActivity } from '../core/activity.js'
 import { openAgentLogin } from './agents.js'
+import { IdentityFields } from './bot-identity.js'
 import { WorkspacePanel } from './bot-workspace.js'
 import { ProfilePanel } from './bot-profile.js'
 import { EnvironmentPanel } from './bot-environment.js'
@@ -31,7 +33,7 @@ const headSig = (id) => {
   const m = getMember(id)
   const agent = getAgent(m?.agent?.registryId)
   const s = botStatus(m, m?.status, agent)
-  return JSON.stringify([m?.name, m?.agent?.registryId, m?.agent?.model, m?.agent?.role, s.key, s.fix, s.error?.code, s.error?.message, agent?.name, m?.pendingApprovals, store.membersLoaded])
+  return JSON.stringify([m?.name, m?.avatar, m?.agent?.registryId, m?.agent?.model, m?.agent?.role, s.key, s.fix, s.error?.code, s.error?.message, agent?.name, m?.pendingApprovals, store.membersLoaded, store.agents.length])
 }
 
 export function MemberPage({ route }) {
@@ -109,17 +111,23 @@ export function MemberPage({ route }) {
     loadAgents()
   }
 
-  const rename = async () => {
+  /** 编辑名称与头像：和向导共用身份表单，保存走 PATCH /api/members/:id */
+  const editIdentity = async () => {
     const m = getMember(id)
-    const name = await showDialog({ title: t.bot.rename, content: html`<${RenameForm} name=${m.name} />` }).result
-    if (name && name !== m.name) {
-      try {
-        await api.patchMember(id, { name })
-        await refreshMember(id)
-        toast(t.bot.saved, 'ok')
-      } catch (err) {
-        toast(err.message, 'error')
-      }
+    const next = await showDialog({
+      title: t.bot.rename,
+      wide: true,
+      content: html`<${IdentityEditForm} name=${m.name} avatar=${m.avatar} brand=${brandOf(m.agent?.registryId)} />`,
+    }).result
+    if (!next) return
+    const name = next.name.trim()
+    if (!name || (name === m.name && JSON.stringify(next.avatar) === JSON.stringify(m.avatar || null))) return
+    try {
+      await api.patchMember(id, { name, avatar: next.avatar })
+      await refreshMember(id)
+      toast(t.bot.saved, 'ok')
+    } catch (err) {
+      toast(err.message, 'error')
     }
   }
 
@@ -185,7 +193,7 @@ export function MemberPage({ route }) {
         <button class="btn" onClick=${toggle} data-testid="member-toggle" disabled=${working}>${active ? t.bots.stop : t.bots.start}</button>
         ${active ? html`<button class="btn" onClick=${restartNow} disabled=${working} data-testid="member-restart">${t.bots.restart}</button>` : null}
         <${Menu} label=${t.bot.menu}>
-          <button class="menu-item" onClick=${rename}>${t.bot.rename}</button>
+          <button class="menu-item" onClick=${editIdentity} data-testid="bot-edit">${t.bot.rename}</button>
           <button class="menu-item" onClick=${copyId}>${t.bot.copyId}</button>
           <button class="menu-item menu-danger" onClick=${remove} data-testid="member-delete">${t.bot.delete}</button>
         <//>
@@ -228,19 +236,32 @@ function Menu({ label, children }) {
   </details>`
 }
 
-function RenameForm({ name }) {
+/** 身份编辑对话框：名称 + 头像，保存时把两者一起交回；没改动时禁用保存 */
+function IdentityEditForm({ name: initialName, avatar: initialAvatar, brand = null }) {
   const close = useDialogClose()
-  const [value, setValue] = useState(name)
+  const [name, setName] = useState(initialName || '')
+  const [avatar, setAvatar] = useState(initialAvatar || null)
+  const changed = name.trim() !== (initialName || '') || JSON.stringify(avatar) !== JSON.stringify(initialAvatar || null)
+  const canSave = !!name.trim() && changed
   return html`<form
+    class="stack"
     onSubmit=${(e) => {
       e.preventDefault()
-      close(value.trim())
+      if (canSave) close({ name: name.trim(), avatar })
     }}
   >
-    <input class="input" value=${value} maxlength="40" aria-label=${t.wizard.name} onInput=${(e) => setValue(e.target.value)} />
+    <${IdentityFields}
+      name=${name}
+      onName=${setName}
+      avatar=${avatar}
+      onAvatar=${setAvatar}
+      brand=${brand}
+      nameId="identity-name"
+      nameTestId="identity-name"
+    />
     <div class="dlg-actions">
       <button class="btn" type="button" onClick=${() => close(undefined)}>${t.common.cancel}</button>
-      <button class="btn btn-primary" type="submit">${t.common.save}</button>
+      <button class="btn btn-primary" type="submit" disabled=${!canSave} data-testid="identity-save">${t.common.save}</button>
     </div>
   </form>`
 }

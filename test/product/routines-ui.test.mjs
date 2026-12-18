@@ -6,14 +6,18 @@ import { startTestDaemon } from './helpers.mjs'
 import { launchBrowser } from './browser.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
-let browser, h, skip = false
+let browser, h
+// skip 条件在用例注册时确定，不能等 before 钩子执行后再改
+let browserErr = null
+try { browser = await launchBrowser() } catch (err) { browserErr = err }
+const skip = browserErr ? { skip: `没有可用的浏览器：${browserErr.message}` } : {}
 test.before(async () => {
-  try { browser = await launchBrowser() } catch { skip = true; return }
+  if (!browser) return
   h = await startTestDaemon({ publicDir: join(ROOT, 'admin/public') })
 })
 test.after(async () => { await browser?.close(); await h?.close() })
 
-test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: skip }, async () => {
+test('新建例行任务标注必填字段并对齐补跑勾选框', skip, async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await ctx.newPage()
   await page.goto(`${h.daemon.origin}/?mock=routines&latency=0#/m/atlas/routines`)
@@ -81,7 +85,7 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', { skip: ski
   await ctx.close()
 })
 
-test('必填项留空时显示红色描边和抖动并且不弹出原生校验提示', { skip: skip }, async () => {
+test('必填项留空时显示红色描边和抖动并且不弹出原生校验提示', skip, async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await ctx.newPage()
   await page.goto(`${h.daemon.origin}/?mock=routines&latency=0#/m/atlas/routines`)
@@ -117,7 +121,7 @@ test('必填项留空时显示红色描边和抖动并且不弹出原生校验�
   await ctx.close()
 })
 
-test('例行任务列表、编辑、令牌一次性显示与历史', { skip: skip }, async () => {
+test('例行任务列表、编辑、令牌一次性显示与历史', skip, async () => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await ctx.newPage()
   const errors = []

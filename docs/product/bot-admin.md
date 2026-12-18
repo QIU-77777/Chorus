@@ -319,7 +319,7 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
   "schemaVersion": 3,
   "id": "alice",
   "name": "小K",
-  "avatar": { "preset": "cat-blue", "background": "#DCEBFF" },
+  "avatar": { "preset": "cat-blue", "background": "#DCEBFF" }, // 或 { "preset": "brand", "brand": "claude-acp" }
   "createdAt": "…", "updatedAt": "…",
   "enabled": true,
   "environmentId": "pay",                    // 环境 id；不存在时 PATCH 返回 invalid_member
@@ -331,7 +331,7 @@ Bot 的「环境」标签页只做选择与查看：选一个环境、看它的�
 }
 ```
 
-- `avatar` 只引用内置预设，不上传图片。`preset` 为 1-32 位小写字母、数字和连字符；`background` 为六位十六进制颜色。`avatar:null` 表示使用 harness 品牌图标。
+- `avatar` 只引用内置预设或本地智能体品牌图标，不上传图片。旧预设为 `{preset, background}`：`preset` 为 1-32 位小写字母、数字和连字符，`background` 为六位十六进制颜色，读取与保存结果与旧数据完全一致。品牌头像为 `{preset:"brand", brand}`：`brand` 为 1-32 位小写字母、数字和连字符的本地智能体注册表 id，不保存背景色；非法 `brand` 返回 `invalid_member`，`field` 为 `avatar.brand`。`avatar:null` 表示使用 harness 品牌图标。
 - `feishu:null` 时 Bot 仍可启动，但只有 admin 本地频道；不能加入群聊，也不会产生飞书表情或卡片。
 - `feishu` 配置后，admin 与飞书两个频道同时可用。
 - 同一个 `feishu.appId` 只能绑定一个 Bot。创建或换绑时返回 409 `feishu_app_in_use`；历史数据若存在重复绑定，同一应用只允许一条已启动长连接，第二个 Bot 启动失败，避免一条群消息被多个 Bot 同时处理。
@@ -578,7 +578,7 @@ admin 频道复用现有 Bridge，不创建第二套执行器。实现分三层�
 
 `GET /api/members` 与 `GET /api/members/:id` 的返回增加字段：`avatar`、`channels:{admin:true, feishu:boolean}`、`activeRuns`、`queuedRuns`、`pendingApprovals`、`lastRun`（时间与结果）、`environmentId`、`environmentName`。`MemberView` 不再返回 `agent.cwd` 与档案字段，档案从 `GET /profile` 取。
 
-`POST /api/members` 的 `feishu` 可以是对象或 `null`；`avatar` 可选。`PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env`；`agent.*` 与 `permissions` 改为 400 `field_moved`，`field` 指出应改用 `PUT /profile`。
+`POST /api/members` 的 `feishu` 可以是对象或 `null`；`avatar` 可选（`null`、内置预设或 `{preset:"brand", brand}` 品牌头像）。`PATCH /api/members/:id` 接受 `name`、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env`；`agent.*` 与 `permissions` 改为 400 `field_moved`，`field` 指出应改用 `PUT /profile`。
 
 SSE 新增 `run.started`、`run.updated`（每秒最多一条）、`run.ended`、`inbox.updated`，以及 admin 频道的 `admin.message` 与 `admin.card`。运行事件载荷包含 `channel`；admin 卡片更新后再次发送 `admin.card`。
 

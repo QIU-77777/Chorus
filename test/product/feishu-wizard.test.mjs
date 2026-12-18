@@ -316,8 +316,10 @@ test('lark-cli ensure：已安装直接返回版本；未安装时用 npm 装进
   let installed = false
   const exec = async (file, args, opts) => {
     calls.push({ file, args, timeoutMs: opts?.timeoutMs })
-    if (args[0] === 'install') { installed = true; return { code: 0, stdout: '', stderr: '' } }
-    if (args[0] === '--version') return installed || file === '/usr/local/bin/lark-cli' ? { code: 0, stdout: 'lark-cli version 1.0.90\n', stderr: '' } : { code: 1, stdout: '', stderr: '' }
+    // createLarkCli 在 Windows 上把 .cmd 垫片转成 cmd.exe /c，桩按真实参数解包
+    const realArgs = file === 'cmd.exe' && /^\/c$/i.test(args[0] || '') ? args.slice(2) : args
+    if (realArgs[0] === 'install') { installed = true; return { code: 0, stdout: '', stderr: '' } }
+    if (realArgs[0] === '--version') return installed || file === '/usr/local/bin/lark-cli' ? { code: 0, stdout: 'lark-cli version 1.0.90\n', stderr: '' } : { code: 1, stdout: '', stderr: '' }
     return { code: 1, stdout: '', stderr: '' }
   }
   const e = await env({ hubDeps: { exec } })
@@ -337,7 +339,9 @@ test('lark-cli ensure：已安装直接返回版本；未安装时用 npm 装进
     ctx.platform.process.which = (bin) => (bin === 'npm' ? '/usr/local/bin/npm' : '')
     const { mkdirSync, writeFileSync } = await import('node:fs')
     const { join, dirname } = await import('node:path')
-    const bin = join(ctx.layout.home, 'tools', 'lark-cli', 'node_modules', '.bin', 'lark-cli')
+    // Windows 上 npm 生成的是 .cmd 垫片，locate/version 按平台取文件名
+    const binName = ctx.platform.id === 'win32' ? 'lark-cli.cmd' : 'lark-cli'
+    const bin = join(ctx.layout.home, 'tools', 'lark-cli', 'node_modules', '.bin', binName)
     const origExec = exec
     flows.larkCli // 触发闭包使用
     const wrapped = async (file, args, o) => {

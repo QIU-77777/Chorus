@@ -23,14 +23,16 @@ const BANNED = /实例|后端|OAR|运行时|智体|backend|runtime/i
 
 let browser
 let h
-const skip = { skip: false }
+// 在注册用例前探测浏览器：skip 条件必须在用例注册时确定，before 钩子里再改已经来不及
+let browserErr = null
+try {
+  browser = await launchBrowser()
+} catch (err) {
+  browserErr = err
+}
+const skip = browserErr ? { skip: `没有可用的浏览器：${browserErr.message}` } : {}
 test.before(async () => {
-  try {
-    browser = await launchBrowser()
-  } catch (err) {
-    skip.skip = `没有可用的浏览器：${err.message}`
-    return
-  }
+  if (!browser) return
   h = await startTestDaemon({ publicDir: PUBLIC })
 })
 test.after(async () => {

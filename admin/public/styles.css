@@ -210,7 +210,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .side-group { display: flex; flex-direction: column; gap: 2px; margin-top: var(--sp-md); }
 .side-title { padding: var(--sp-xs) var(--sp-md); }
 .side-bots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.side-bot { display: flex; gap: var(--sp-sm); padding: var(--sp-sm) var(--sp-md); border-radius: var(--radius); min-width: 0; }
+.side-bot { display: flex; align-items: center; gap: var(--sp-sm); padding: var(--sp-sm) var(--sp-md); border-radius: var(--radius); min-width: 0; }
 .side-bot-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1; }
 .side-bot-title { display: flex; align-items: center; gap: 7px; color: var(--ink); min-width: 0; }
 .side-bot-title .tag { flex: none; font-size: 11px; padding: 0 6px; }
@@ -423,6 +423,9 @@ details.fold > .fold-body { padding: var(--sp-xs) var(--sp-lg) var(--sp-lg); }
 .avatar-choice-default .avatar-default-mark { width: 26px; height: 26px; }
 .avatar-choice:has(.avatar-choice-default) { background: var(--canvas-mid); padding: 0; }
 .avatar-img.is-broken { visibility: hidden; }
+/* 品牌头像选择器：条目来自本地智能体目录，可能有几十个，限高滚动避免撑长表单 */
+.avatar-brand-picker { margin-top: 8px; max-height: 220px; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.avatar-brand-choice { display: inline-grid; place-items: center; padding: 0; background: var(--canvas-mid); overflow: hidden; }
 /* 二维码：始终白底，保证可扫描 */
 .qr { display: inline-block; padding: 10px; background: #fff; border-radius: var(--radius); border: 1px solid var(--hairline); }
 .qr svg { display: block; width: 200px; height: 200px; }

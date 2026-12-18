@@ -115,10 +115,19 @@ test('avatar 与可空 feishu：校验预设和颜色，允许断开飞书连接
     assert.equal(m.feishu, null)
     assert.deepEqual(m.avatar, { preset: 'cat-blue', background: '#DCEBFF' })
     assert.equal(r.update('alice', { avatar: null }).avatar, null)
+    assert.deepEqual(r.update('alice', { avatar: { preset: 'brand', brand: 'claude-acp' } }).avatar, { preset: 'brand', brand: 'claude-acp' })
+    assert.deepEqual(
+      r.update('alice', { avatar: { preset: 'brand', brand: 'claude-acp', background: '#DCEBFF' } }).avatar,
+      { preset: 'brand', brand: 'claude-acp' },
+      '品牌头像只保留本地智能体注册表 id，不带背景色',
+    )
     r.update('alice', { feishu: { appId: 'cli_a', appSecretRef: 'secret://alice/feishu.appSecret' } })
     assert.equal(r.update('alice', { feishu: null }).feishu, null)
     for (const avatar of [{ preset: 'Bad', background: '#DCEBFF' }, { preset: 'a'.repeat(33), background: '#DCEBFF' }, { preset: 'cat', background: 'DCEBFF' }, { preset: 'cat', background: '#GGGGGG' }]) {
       assert.throws(() => r.validate(input({ id: 'alice', avatar })), (e) => e.code === 'invalid_member' && e.extra.field === 'avatar')
+    }
+    for (const avatar of [{ preset: 'brand' }, { preset: 'brand', brand: 'Bad' }, { preset: 'brand', brand: 'a'.repeat(33) }, { preset: 'brand', brand: 1 }]) {
+      assert.throws(() => r.validate(input({ id: 'alice', avatar })), (e) => e.code === 'invalid_member' && e.extra.field === 'avatar.brand')
     }
     assert.throws(() => r.validate(input({ id: 'alice', feishu: undefined })), (e) => e.extra.field === 'feishu')
   } finally { t.cleanup() }
@@ -260,6 +269,13 @@ test('HTTP：成员 CRUD、密钥暂存过户、restartRequired、删除', async
     assert.equal(local.json.feishu, null)
     assert.deepEqual(local.json.avatar, { preset: 'cat', background: '#aabbcc' })
     assert.deepEqual(local.json.channels, { admin: true, feishu: false })
+    const branded = await h.api('PATCH', `/api/members/${local.json.id}`, { avatar: { preset: 'brand', brand: 'codex-acp' } })
+    assert.equal(branded.status, 200, branded.text)
+    assert.deepEqual(branded.json.avatar, { preset: 'brand', brand: 'codex-acp' })
+    assert.equal(branded.json.restartRequired, false)
+    const badAvatar = await h.api('PATCH', `/api/members/${local.json.id}`, { avatar: { preset: 'brand', brand: 'Bad' } })
+    assert.equal(badAvatar.status, 400)
+    assert.equal(badAvatar.json.field, 'avatar.brand')
     assert.equal((await h.api('PATCH', `/api/members/${local.json.id}`, { avatar: null })).json.avatar, null)
     assert.equal((await h.api('PATCH', `/api/members/${local.json.id}`, { feishu: null })).json.feishu, null)
 

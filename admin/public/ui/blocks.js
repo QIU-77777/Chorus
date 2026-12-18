@@ -7,6 +7,7 @@ import { html } from './html.js'
 import { t } from './i18n.js'
 import { qrSvg } from '../core/qr.js'
 import { brandOf } from '../core/brands.js'
+import { store } from '../core/store.js'
 import { initial, hue } from '../core/util.js'
 import { outcomeText, outcomeKind } from '../core/runfmt.js'
 
@@ -34,8 +35,18 @@ export function DefaultAvatar({ size = 40 }) {
   return html`<span class="avatar avatar-default" style=${`--s:${size}px`} aria-hidden="true">${BOT_ICON}</span>`
 }
 
+/** 品牌头像：官方头像整张图就是头像，只裁成圆形；没有品牌图时给出兜底 */
+function BrandAvatar({ image, size, vars }) {
+  return html`<span class="avatar avatar-brand" style=${vars} aria-hidden="true"
+    ><img class="avatar-img" src=${image} alt="" width=${size} height=${size} loading="lazy" decoding="async"
+  /></span>`
+}
+
 /**
  * 头像。Bot 预设头像使用内置字形与颜色；品牌头像使用官方图标；其余使用名字首字或默认头像。
+ *
+ * avatar.preset === 'brand' 时表示明确选择了某个本地智能体的品牌头像（brand 为注册表 id）；
+ * 否则 avatar:null 或内置预设走原有逻辑，仍用传入的 brand（当前 harness 的品牌）兜底。
  */
 export function Avatar({ name, size = 40, brand = null, avatar = null, fallback = 'initial' }) {
   const vars = `--h:${hue(name)};--s:${size}px`
@@ -44,11 +55,16 @@ export function Avatar({ name, size = 40, brand = null, avatar = null, fallback 
   if (preset) {
     return html`<span class="avatar avatar-preset" style=${`--s:${size}px;--avatar-bg:${preset.background}`} aria-hidden="true">${preset.glyph}</span>`
   }
-  if (brand?.avatar) {
-    return html`<span class="avatar avatar-brand" style=${vars} aria-hidden="true"
-      ><img class="avatar-img" src=${brand.avatar} alt="" width=${size} height=${size} loading="lazy" decoding="async"
-    /></span>`
+  if (avatar?.preset === 'brand' && typeof avatar.brand === 'string') {
+    const picked = brandOf(avatar.brand)
+    if (picked?.avatar) return html`<${BrandAvatar} image=${picked.avatar} size=${size} vars=${vars} />`
+    // 该智能体没有收录品牌图：与 AgentIcon 一致，用智能体名称首字兜底；
+    // 目录尚未加载或找不到时用注册表 id 代替名字，避免先闪一下默认头像。
+    const label = store.agents.find((item) => item.registryId === avatar.brand)?.name || avatar.brand
+    const agentVars = `--h:${hue(label)};--s:${size}px`
+    return html`<span class="avatar" style=${agentVars} aria-hidden="true">${initial(label)}</span>`
   }
+  if (brand?.avatar) return html`<${BrandAvatar} image=${brand.avatar} size=${size} vars=${vars} />`
   if (fallback === 'default') return html`<${DefaultAvatar} size=${size} />`
   return html`<span class="avatar" style=${vars} aria-hidden="true">${initial(name)}</span>`
 }

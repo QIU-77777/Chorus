@@ -5,7 +5,8 @@
  * 临时会话建在专用目录下，用完即清，不会混进用户项目的会话列表。
  * 探测不挂 MCP 服务、不发送任何提示词。
  */
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import { AcpProcess, isAuthRequired } from './acp-process.js'
 
 /**
@@ -51,6 +52,14 @@ const noopHandlers = {
  *   defaultModel:string|null, thoughtLevel:object|null, capabilities:object, error:string|null, errorCode:string|null, proc?:AcpProcess}>}
  */
 export async function probeLaunch({ launch, env, probeCwd, platform, logger, timeoutMs = 25_000, keepAlive = false }) {
+  const result = { ok: false, authMethods: [], version: null, loggedIn: null, models: [], defaultModel: null, thoughtLevel: null, capabilities: {}, error: null, errorCode: null }
+  // 绝对路径的可执行文件不存在时直接报「无法启动」，不依赖各平台 spawn 的报错差异：
+  // Windows 经 cmd 垫片会得到退出码（表现为 ACP connection closed），POSIX 才是 ENOENT。
+  if (launch.via === 'direct' && isAbsolute(launch.command) && !existsSync(launch.command)) {
+    result.error = `无法启动：找不到可执行文件 ${launch.command}`
+    result.errorCode = 'spawn_failed'
+    return result
+  }
   mkdirSync(probeCwd, { recursive: true })
   const proc = new AcpProcess({
     command: launch.command,
@@ -61,7 +70,6 @@ export async function probeLaunch({ launch, env, probeCwd, platform, logger, tim
     logger,
     platform,
   })
-  const result = { ok: false, authMethods: [], version: null, loggedIn: null, models: [], defaultModel: null, thoughtLevel: null, capabilities: {}, error: null, errorCode: null }
   try {
     await proc.start({ timeoutMs })
     result.ok = true

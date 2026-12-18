@@ -10,11 +10,12 @@ import { t } from '../ui/i18n.js'
 import { api } from '../core/api.js'
 import { navigate } from '../core/router.js'
 import { store, loadMembers, loadAgents, loadEnvironments, getAgent, getEnvironment } from '../core/store.js'
-import { StateBlock, Avatar, avatarPresets, DefaultAvatarMark } from '../ui/blocks.js'
+import { StateBlock, Avatar, avatarPresets } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
 import { Select } from '../ui/select.js'
 import { confirmDialog } from '../ui/dialog.js'
 import { useStore } from '../core/hooks.js'
+import { IdentityFields } from './bot-identity.js'
 import { AgentCard } from './agents.js'
 import { FeishuSetup } from './feishu-setup.js'
 import { GithubSetup } from './github-setup.js'
@@ -26,43 +27,9 @@ import { thoughtName } from '../core/activity.js'
 const STEPS = ['identity', 'brain', 'environment', 'connections', 'confirm']
 const GITHUB_OFF = { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }
 
-/** 第一步：只决定 Bot 的名称与内置头像。 */
+/** 第一步：决定 Bot 的名称与头像（内置预设或本地智能体品牌头像）。 */
 function IdentityStep({ name, onName, avatar, onAvatar }) {
-  return html`<div class="stack">
-    <div class="field">
-      <label for="wz-name">${t.wizard.name}</label>
-      <input
-        id="wz-name"
-        class="input"
-        data-testid="wizard-name"
-        value=${name}
-        onInput=${(event) => onName(event.target.value)}
-        placeholder=${t.wizard.namePlaceholder}
-        maxlength="40"
-        autocomplete="off"
-      />
-    </div>
-    <div class="field">
-      <span class="label">${t.avatar.title}</span>
-      <div class="avatar-preview"><${Avatar} name=${name || 'Bot'} avatar=${avatar} size=${64} fallback="default" /></div>
-      <div class="avatar-picker" role="group" aria-label=${t.avatar.title}>
-        ${avatarPresets.map(
-          (item) => html`<button
-            type="button"
-            key=${item.preset}
-            class="avatar-choice"
-            style=${`--avatar-bg:${item.background}`}
-            aria-label=${item.label}
-            aria-pressed=${String(avatar?.preset === item.preset)}
-            data-testid=${`avatar-${item.preset}`}
-            onClick=${() => onAvatar({ preset: item.preset, background: item.background })}
-          >${item.preset === 'default'
-            ? html`<span class="avatar-choice-default"><${DefaultAvatarMark} /></span>`
-            : item.glyph}</button`,
-        )}
-      </div>
-    </div>
-  </div>`
+  return html`<${IdentityFields} name=${name} onName=${onName} avatar=${avatar} onAvatar=${onAvatar} />`
 }
 
 /** 第二步：本地智能体、模型、思考强度、角色与要求。 */

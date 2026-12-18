@@ -13,16 +13,17 @@ import { useStore } from '../core/hooks.js'
 import { botHref } from '../core/router.js'
 import { botStatus, isActive } from '../core/status.js'
 import { getAgent } from '../core/store.js'
-import { StatusGlyph } from '../ui/blocks.js'
+import { MemberAvatar, StatusGlyph } from '../ui/blocks.js'
 import { IconPlus } from '../ui/icons.js'
 import { activityLine, activityOf, harnessLine, loadActivity, initActivityEvents, subscribeActivity } from '../core/activity.js'
 
 /** 左栏会显示的全部字段：这些变了才重绘 */
 const sideSig = () =>
   JSON.stringify([
-    store.members.map((m) => [m.id, m.name, m.agent?.registryId, m.agent?.model, m.agent?.role, m.status?.state, m.status?.error?.code, m.status?.activeRuns, m.pendingApprovals, m.lastRun?.at]),
+    store.members.map((m) => [m.id, m.name, m.avatar, m.agent?.registryId, m.agent?.model, m.agent?.role, m.status?.state, m.status?.error?.code, m.status?.activeRuns, m.pendingApprovals, m.lastRun?.at]),
     store.inbox.counts,
     store.environments.length,
+    store.agents.length,
     store.agents.filter((a) => a.state === 'needs_login').map((a) => a.registryId),
   ])
 
@@ -74,6 +75,7 @@ export function Shell({ route, onLogout, children }) {
                 aria-current=${active ? 'page' : undefined}
                 title=${line}
               >
+                <${MemberAvatar} member=${m} size=${28} />
                 <span class="side-bot-main">
                   <span class="side-bot-title">
                     <${StatusGlyph} status=${s.key} title=${s.error?.message} />

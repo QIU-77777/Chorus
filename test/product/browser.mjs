@@ -6,7 +6,6 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { chromium } from 'playwright-core'
 
 function cachedExecutables() {
   const roots = [process.env.PLAYWRIGHT_BROWSERS_PATH, join(homedir(), 'Library', 'Caches', 'ms-playwright'), join(homedir(), '.cache', 'ms-playwright'), join(process.env.LOCALAPPDATA || '', 'ms-playwright')].filter(Boolean)
@@ -30,6 +29,15 @@ function cachedExecutables() {
 }
 
 export async function launchBrowser() {
+  // 延迟加载：只装生产依赖时不至于整个测试文件在 import 阶段就挂掉，由调用方标记跳过
+  let chromium
+  try {
+    ;({ chromium } = await import('playwright-core'))
+  } catch (err) {
+    const e = new Error(`没有安装 playwright-core：${err.message}`)
+    e.code = 'no_browser'
+    throw e
+  }
   const tries = []
   if (process.env.CHORUS_TEST_BROWSER) tries.push({ executablePath: process.env.CHORUS_TEST_BROWSER })
   tries.push({})

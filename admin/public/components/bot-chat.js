@@ -13,7 +13,7 @@ const byId = (items) => [...new Map(items.filter(Boolean).map((item) => [item.id
 
 export function BotChat({ memberId, agent }) {
   const member = getMember(memberId)
-  useStore(() => JSON.stringify([member?.name, member?.channels]))
+  useStore(() => JSON.stringify([member?.name, member?.avatar, member?.channels]))
   const [messages, setMessages] = useState([])
   const [cards, setCards] = useState([])
   const [loading, setLoading] = useState(true)

@@ -559,17 +559,19 @@ test('成员分工：role 与 instructions 写进档案，热生效不要求重�
 
 // ---------- 10. 管理页 ----------
 
-const skipUi = { skip: false }
 let browser = null
 let uiDaemon = null
+// skip 条件在用例注册时确定，不能等 before 钩子执行后再改选项对象
+let uiBrowserErr = null
+try {
+  const { launchBrowser } = await import('./browser.mjs')
+  browser = await launchBrowser()
+} catch (err) {
+  uiBrowserErr = err
+}
+const skipUi = uiBrowserErr ? { skip: `没有可用的浏览器：${uiBrowserErr.message}` } : {}
 test.before(async () => {
-  try {
-    const { launchBrowser } = await import('./browser.mjs')
-    browser = await launchBrowser()
-  } catch (err) {
-    skipUi.skip = `没有可用的浏览器：${err.message}`
-    return
-  }
+  if (!browser) return
   uiDaemon = await startTestDaemon({ publicDir: join(REPO, 'admin', 'public') })
 })
 test.after(async () => {

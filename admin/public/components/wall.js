@@ -18,7 +18,8 @@ const listSig = () =>
   JSON.stringify([
     store.membersLoaded,
     store.membersError?.message || null,
-    store.members.map((m) => [m.id, m.name, m.agent?.registryId, m.agent?.model, m.agent?.role, m.status?.state, m.status?.error?.code, m.lastRun?.at, m.activeRuns, m.pendingApprovals]),
+    store.agents.length,
+    store.members.map((m) => [m.id, m.name, m.avatar, m.agent?.registryId, m.agent?.model, m.agent?.role, m.status?.state, m.status?.error?.code, m.lastRun?.at, m.activeRuns, m.pendingApprovals]),
   ])
 
 export function Wall() {
