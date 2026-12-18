@@ -81,7 +81,9 @@ export class TraceRecorder {
     this.permissions = new Map()
     this.textChars = 0
     this.sequence = 0
-    this.turn = {
+    // 续写已有轨迹（例如给已收尾的运行补记迟到文字）时复用磁盘上的 turn，不再重造用户与提示词事件
+    const existing = options.turn || null
+    this.turn = existing ? copy(existing) : {
       runId: options.runId,
       index: options.index || 0,
       sessionKey: options.sessionKey,
@@ -92,7 +94,15 @@ export class TraceRecorder {
       metadata: {},
       events: [],
     }
-    this.truncated = false
+    this.truncated = Boolean(options.truncated)
+    if (existing) {
+      for (const item of this.turn.events || []) {
+        const n = Number(String(item?.id || '').split(':').at(-1))
+        if (Number.isFinite(n) && n > this.sequence) this.sequence = n
+      }
+      if (!this.sequence) this.sequence = (this.turn.events || []).length
+      return
+    }
     this.#event('user', { role: 'user', startAt: this.turn.startedAt, title: '用户消息', content: this.turn.userMessage.text })
     if (options.prompt) {
       this.#event('context', { role: 'system', startAt: this.turn.startedAt, endAt: this.turn.startedAt, title: '完整提示词', content: options.prompt })
@@ -274,6 +284,31 @@ export class TraceRecorder {
     this.#changed()
   }
 
+  /**
+   * 迟到文字：回合收尾后才到达的助手正文（followup_text）。admin 运行详情读的是
+   * 这份轨迹，不能因为 turn 已经收尾就丢掉；按一条新的助手文本事件补记。
+   */
+  recordLateText(text, { at = null, messageId = null } = {}) {
+    const value = clipped(String(text || ''), this.limits.maxEventChars)
+    if (!value.text) return
+    const when = at != null ? new Date(at).toISOString() : iso(this.store.now)
+    this.#event('message', {
+      title: '助手文本',
+      content: value.text,
+      startAt: when,
+      endAt: when,
+      metadata: { late: true, ...(messageId ? { messageId } : {}) },
+    })
+    if (value.truncated) this.truncated = true
+    if (this.finished) {
+      this.turn.metadata ||= {}
+      this.turn.metadata.truncated = this.truncated
+      this.#flush()
+    } else {
+      this.#changed()
+    }
+  }
+
   recordPermissionDecision(requestId, decision) {
     const event = this.permissions.get(requestId)
     if (!event || this.finished) return
@@ -363,6 +398,28 @@ export class TraceStore {
     const page = turns.slice(start, start + count)
     const nextCursor = start + count < turns.length ? page.at(-1)?.runId || null : null
     return { turns: page.reverse(), nextCursor }
+  }
+
+  /**
+   * 给一次运行补记迟到的助手文本（followup_text）。运行还在内存中时交给 recorder，
+   * 已经收尾的从磁盘读回 turn 续写并覆盖文件；找不到轨迹时返回 false。
+   */
+  appendLateText(memberId, runId, text, opts = {}) {
+    if (!RUN_ID_RE.test(runId || '')) return false
+    const live = this.active.get(runId)
+    if (live) {
+      if (live.turn.memberId !== memberId) return false
+      live.recordLateText(text, opts)
+      return true
+    }
+    const file = this.fileOf(memberId, runId)
+    let doc
+    try { doc = JSON.parse(readFileSync(file, 'utf8')) } catch { return false }
+    if (!doc?.turn) return false
+    const recorder = new TraceRecorder(this, { memberId, runId, turn: doc.turn, truncated: Boolean(doc.truncated) })
+    recorder.finished = true
+    recorder.recordLateText(text, opts)
+    return true
   }
 
   /** 与运行明细一致：按文件修改时间保留最近 30 天。 */

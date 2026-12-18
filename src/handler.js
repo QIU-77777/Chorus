@@ -10,7 +10,6 @@ import { TaskDelivery } from './task-delivery.js'
 import { triggerOf } from './runs.js'
 import { renderInstruction, DIRECT_RECEIVE_TYPE } from './routines.js'
 
-const MAX_PROMPT_CHARS = 20000
 const LATE_FOLLOWUP_MS = 60_000
 
 /** 本地时区的 YYYYMMDD，用于会话默认名 */
@@ -411,10 +410,19 @@ export class Bridge {
     if (continuations.length === previous) return
     if (run) run.delivery = record
     // 原回合已经结束，后端不会再把这段文字写进助手消息历史。
+    const lateRunId = originRunId || run?.runId || null
     try {
-      this.oc.sessions?.appendMessage?.(sid, { role: 'assistant', text: String(data.text || ''), runId: originRunId || run?.runId || null })
+      this.oc.sessions?.appendMessage?.(sid, { role: 'assistant', text: String(data.text || ''), runId: lateRunId })
     } catch (err) {
       this.log.warn?.(`迟到文字会话历史写入失败 run=${originRunId || sid}: ${err.message}`)
+    }
+    // 迟到文字也是这次运行的助手正文：补记进执行轨迹，admin 运行详情才看得到
+    if (this.traces && lateRunId) {
+      try {
+        this.traces.appendLateText(this.memberId(), lateRunId, text, { at, messageId: data.messageId || null })
+      } catch (err) {
+        this.log.warn?.(`迟到文字执行轨迹写入失败 run=${lateRunId}: ${err.message}`)
+      }
     }
     this._recordDelivery(record, run)
   }

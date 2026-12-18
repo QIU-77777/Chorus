@@ -437,6 +437,29 @@ test('桥接：统一轨迹记录完整提示词和工具执行，无最终答�
   assert.ok(h.emitted.some((e) => e.type === 'trace.updated' && e.data.runId === runId))
 })
 
+test('桥接：迟到助手文字补记进执行轨迹', async (t) => {
+  const h = await bridgeEnv(t, { withTraces: true })
+  await h.bridge.start()
+  await h.query('trace-late')
+  const run = [...h.bridge.runs.values()][0]
+  h.emit('text', { messageId: 'answer', delta: '早期文字' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const followup = {
+    type: 'followup_text',
+    data: { sessionID: run.state.sessionId, originRunId: run.runId, messageId: 'late-1', text: '迟到的助手回复', at: Date.now() },
+  }
+  await h.bridge.onEvent(followup)
+  await h.bridge.onEvent(followup)
+  const doc = h.traces.get('cli_a1', run.runId)
+  const messages = doc.turn.events.filter((e) => e.type === 'message')
+  assert.equal(messages.at(-1).content, '迟到的助手回复')
+  assert.equal(messages.at(-1).metadata.late, true)
+  assert.equal(messages.at(-1).metadata.messageId, 'late-1')
+  assert.equal(messages.filter((e) => e.content === '迟到的助手回复').length, 1)
+  assert.ok(h.emitted.some((e) => e.type === 'trace.updated' && e.data.runId === run.runId))
+})
+
 test('桥接：中止运行的轨迹状态使用前端约定的 cancelled', async (t) => {
   const h = await bridgeEnv(t, { withTraces: true })
   await h.bridge.start()

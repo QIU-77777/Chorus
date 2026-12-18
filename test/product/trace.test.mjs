@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { EventEmitter } from 'node:events'
 import { TraceStore } from '../../src/agent/trace.js'
@@ -113,6 +113,28 @@ test('轨迹：事件和文本超过上限时保留最近内容并标记截断',
     assert.ok(Buffer.byteLength(JSON.stringify(doc.turn)) <= 1600)
     assert.ok(doc.turn.events.every((item) => Buffer.byteLength(JSON.stringify(item)) <= 600))
   } finally { h.cleanup() }
+})
+
+test('轨迹：迟到助手文字补记进已收尾的运行', () => {
+  const h = setup()
+  try {
+    const recorder = h.start()
+    recorder.recordDriverEvent(event('text', { delta: '早期文字' }))
+    recorder.finish({ status: 'succeeded' })
+    assert.equal(h.store.appendLateText('alice', 'r_one', '迟到的助手回复', { at: h.store.now() + 1000, messageId: 'late-1' }), true)
+    const doc = h.store.get('alice', 'r_one')
+    const messages = doc.turn.events.filter((e) => e.type === 'message')
+    assert.equal(messages.length, 2)
+    assert.equal(messages[0].content, '早期文字')
+    assert.equal(messages[1].title, '助手文本')
+    assert.equal(messages[1].content, '迟到的助手回复')
+    assert.equal(messages[1].metadata.late, true)
+    assert.equal(messages[1].metadata.messageId, 'late-1')
+    assert.equal(doc.turn.status, 'succeeded')
+    assert.equal(h.store.appendLateText('alice', 'missing', '无轨迹'), false)
+  } finally {
+    h.cleanup()
+  }
 })
 
 test('轨迹：会话分页选取最新记录，页内按开始时间正序；旧运行与损坏文件返回空结构', () => {
