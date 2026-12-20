@@ -17,7 +17,7 @@
 - lark-cli 配置保持 `strictMode:'bot'`。CLI 查询与发送均使用当前智体自己的应用身份。
 - 可用的 `settings.larkCliPath` 所在目录优先进入子进程 PATH，其后是托管 `<CHORUS_HOME>/tools/lark-cli/node_modules/.bin`。目录去重，CLI 文件不存在时不添加目录。
 - Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。
-- 命令通过当前已安装 CLI 的 `--help` 查询。`feishu-cli msg` 示例只适用于 feishu-cli；lark-cli 的消息命令通过 `lark-cli im --help` 查询。
+- 命令通过当前已安装 CLI 的 `--help` 查询。提示词与 skill 只使用 `lark-cli`；它的消息命令通过 `lark-cli im --help` 查询。
 - CLI 的 `execute` 类权限申请仍遵守用户选择的 `askKinds`。
 
 ## 执行接口

@@ -52,6 +52,7 @@ const skill = readFileSync(skillPath, 'utf8')
   ]
   for (const [label, re] of musts) ok(re.test(skill), `手册覆盖：${label}`)
   ok(!/轮询|poll/i.test(skill), 'skill 里没有轮询要求')
+  ok(!/feishu-cli/.test(skill), 'skill 只提 lark-cli，不提 feishu-cli')
   // 命令名只允许留在 230027 那一条权限说明里，不能当成查询教法
   const tmLines = skill.split('\n').filter((l) => l.includes('thread-messages'))
   ok(tmLines.every((l) => /230027/.test(l)), 'thread-messages 只出现在 230027 的权限说明里')
@@ -88,8 +89,9 @@ const skill = readFileSync(skillPath, 'utf8')
   ok(!/轮询|poll|thread-messages|ByCreateTimeDesc|sleep 60/i.test(rules), '提示词里没有轮询要求')
   ok(rules.length < 1600, '提示词保持精简（细则在 skill 里）', `${rules.length} 字`)
 
-  // 提示词里出现的每个 feishu-cli 子命令，skill 里都要有完整用法可查
-  ok(!/feishu-cli msg (send|reply)/.test(rules), '提示词没有教模型用 CLI 给 Bot 派活或发言')
+  // 提示词只提当前实际使用的 lark-cli，不教模型用 CLI 给 Bot 派活或发言
+  ok(!/feishu-cli/.test(rules), '提示词不再提 feishu-cli')
+  ok(!/lark-cli[^\n]*(messages-send|messages-reply|msg (send|reply))/.test(rules), '提示词没有教模型用 CLI 给 Bot 派活或发言')
 
   // 提示词的 description 要能被「正忙」「派活」两个场景命中
   const fmDesc = (skill.match(/^---\n([\s\S]*?)\n---\n/) || [, ''])[1]

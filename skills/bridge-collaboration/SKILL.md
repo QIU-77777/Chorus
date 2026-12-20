@@ -5,13 +5,13 @@ description: 桥接 agents 在飞书群里的协作手册：怎么以自己的�
 
 # 桥接 agent 协作手册
 
-适用前提：你被桥接进程唤起，任务来自飞书消息（群话题或私聊）。桥接负责发送你的最终答复。飞书 CLI 用于读取历史、文档等操作；使用前先读取可用 CLI 的 `--help`。
+适用前提：你被桥接进程唤起，任务来自飞书消息（群话题或私聊）。桥接负责发送你的最终答复。`lark-cli` 用于读取历史、文档等操作；使用前先读取它的 `--help`。
 
 ## 一、先确认你是谁
 
 1. 你的身份是这个本地 Agent 实例绑定的飞书应用。桥接把它注入到你的进程环境：`FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`FEISHU_DOMAIN`，外加 `LARKSUITE_CLI_CONFIG_DIR` 指向一份只含本实例应用的 CLI 配置。
-2. 读取历史或文档时，`feishu-cli` / `lark-cli` 使用这个应用的身份。需要核对时运行 `echo $FEISHU_APP_ID`。
-3. 不要用 `--bot-app-id` / `--bot-app-secret` 指向别的应用，也不要读机器级配置（`~/.feishu-cli/config.yaml`、`~/.lark-cli`）。多实例同机部署时，用错会以别人身份读取信息。
+2. 读取历史或文档时，`lark-cli` 使用这个应用的身份。需要核对时运行 `echo $FEISHU_APP_ID`。
+3. 不要切换到别的应用凭证，也不要读机器级配置（`~/.lark-cli`）。多实例同机部署时，用错会以别人身份读取信息。
 
 ## 二、发言：答复与派活
 
@@ -31,6 +31,6 @@ description: 桥接 agents 在飞书群里的协作手册：怎么以自己的�
 ## 四、拿更早的历史
 
 1. 桥接在每次唤醒时把群内最近若干条消息放进 `<context>`，那是近况，不是全部。
-2. 要看更早的，用 `feishu-cli` 拉「协作 id」里 `thread`（话题）或 `chat`（群）对应的消息历史。
-3. 先检查 `feishu-cli` 或 `lark-cli` 的可执行路径。桥接会把可用的自定义 CLI 目录与托管安装目录加入沙盒 PATH。子命令与参数随版本变化，使用前读取对应 CLI 的 `--help`。
-4. 本应用凭证若缺 `im:message.group_msg` 权限，`thread-messages` 与 `msg list` 会报 HTTP 400、`code 230027`，整次查询返回为空。这时请人在群里贴原文，或请人给应用开权限；不要换用别的应用凭证去读。
+2. 要看更早的，用 `lark-cli` 拉「协作 id」里 `thread`（话题）或 `chat`（群）对应的消息历史。
+3. 先确认 `lark-cli` 可执行路径。桥接会把可用的自定义 CLI 目录与托管安装目录加入沙盒 PATH。子命令与参数随版本变化，使用前读取 `lark-cli --help` 或 `lark-cli im --help`。
+4. 本应用凭证若缺 `im:message.group_msg` 权限，拉话题与群消息历史会报 HTTP 400、`code 230027`，整次查询返回为空。这时请人在群里贴原文，或请人给应用开权限；不要换用别的应用凭证去读。
