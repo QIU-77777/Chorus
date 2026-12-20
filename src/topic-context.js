@@ -26,8 +26,6 @@
 
 /** 单条消息正文截断。再长的粘贴（日志、代码）在话题闲聊里也不该整段带 */
 const PER_MSG_CHARS = 400
-/** @ 过我的轮次只给指针行截断：正文已经在会话历史里，这里只需要时间线占位 */
-const POINTER_CHARS = 40
 
 /** 非文本消息在近况里给一行占位：模型至少知道「谁在什么时刻发了什么类型」 */
 const TYPE_LABEL = {
@@ -116,7 +114,7 @@ export class TopicLog {
   constructor({ maxKeys = 128, maxPerKey = 60 } = {}) {
     this.maxKeys = maxKeys
     this.maxPerKey = maxPerKey
-    /** @type {Map<string, Array<{messageId:string, ts:number, senderId:string, senderType:string, kind:string, text:string, atMe:boolean}>>} */
+    /** @type {Map<string, Array<{messageId:string, ts:number, senderId:string, senderType:string, kind:string, text:string}>>} */
     this.map = new Map()
   }
 
@@ -170,26 +168,29 @@ function truncate(str, n) {
  * 把近况条目渲染成模型可读的文本。
  *
  * 行格式：`[19:52] 邱琪光: 内容`；机器人发送者带（机器人）标注——语气和防
- * 循环的判据，与主前缀的 senderType 同一用途。名字取不到给完整 open_id：
- * @ 回去要完整 id，截断了就 @ 不回去（同「可@的 id」行的原则）。
+ * 循环的判据，与主前缀的 senderType 同一用途。名字解析不到时给完整 id
+ * （用户的 open_id / 回填行的 app_id）：id 是唯一不会重复的兜底，模型照着
+ * 提问或读历史都不会认错人。mention 由桥接按名字完成（mention-resolution），
+ * 模型不需要拿 id 去 @ 人。
  *
- * @ 过我的轮次渲染成指针行：`→ [19:55] 名字: <前40字>…（已 @ 我）`。那些
- * 正文已经作为 prompt 进了会话历史，整段重给是双倍 input；指针行保住的
- * 是时间线交错——模型能看出「这句讨论发生在我被唤醒处理那次之后」。
+ * 所有轮次一视同仁给原文，包括 @ 过我的：时间线完整，模型自己对照会话
+ * 历史就知道哪些已经处理过（同一话题是一个会话，@ 我的轮次就是历史里的
+ * 用户消息）。
  *
  * 总量超限时保尾（最近优先），被裁掉的条数在开头注明。
  *
+ * @param {(id:string) => string} [nameOf] senderId → 显示名；解析不到返回空串，
+ *   调用方（feishu.js）会把预解析好的 memo 也并进这个函数里
  * @returns {{text: string, count: number}} count = 实际带上的条数（供模板 {{n}}）
  */
 export function renderTopicContext(items, nameOf, { maxChars = 2500 } = {}) {
   if (!items?.length) return { text: '', count: 0 }
   const name = (it) => {
-    const n = nameOf?.(it.senderId)
+    const n = nameOf?.(it.senderId) || ''
     return (n ? n : it.senderId || '未知') + (it.senderType === 'app' ? '（机器人）' : '')
   }
   const lineOf = (it) => {
     const head = `[${hhmm(it.ts)}] ${name(it)}: `
-    if (it.atMe) return `→ ${head}${truncate(it.text, POINTER_CHARS)}${it.text.length > POINTER_CHARS ? '…' : ''}（已 @ 我）`
     if (!it.text) return `${head}[${it.kind}]`
     return `${head}${truncate(it.text, PER_MSG_CHARS)}`
   }

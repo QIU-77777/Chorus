@@ -62,7 +62,7 @@ const cfgOf = ({ persona, groupRules } = {}) => ({
   },
   behavior: {
     topicContext: true,
-    topicContextMessages: 20,
+    topicContextMessages: 5,
     topicContextChars: 2500,
     maxParallel: 0,
     streamIntervalMs: 1800,

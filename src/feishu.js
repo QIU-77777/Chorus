@@ -150,6 +150,8 @@ export class FeishuTransport {
     this.chatNames = new Map()
     /** chat_id -> Map<open_id, 名字>，开了 im:chat.members:read 才有 */
     this.members = new Map()
+    /** senderId -> 显示名，话题近况渲染用。渲染是同步的，名字须先异步解析好放这里 */
+    this.topicNames = new Map()
     /** 成员接口被拒过一次就不再试，免得每条消息都撞 403 */
     this.membersDenied = false
 
@@ -336,9 +338,6 @@ export class FeishuTransport {
       if (!isOwn) {
         const flat = flattenContent(m.message_type, m.content, mentions)
         if (flat) {
-          const atMe = self?.open_id
-            ? mentions.some((x) => x?.id?.open_id === self.open_id)
-            : mentions.length > 0
           this.topicLog.push(contextKeyOf(m), {
             messageId: m.message_id,
             // 飞书 im.message.receive_v1 的 message.create_time 是**毫秒**级
@@ -350,7 +349,6 @@ export class FeishuTransport {
             senderType: normSenderType(data?.sender?.sender_type),
             kind: flat.kind,
             text: flat.text,
-            atMe,
           })
         }
       }
@@ -495,7 +493,8 @@ export class FeishuTransport {
     const [chatName, nick, , peers] = await Promise.all([
       isGroup ? this.resolveChatName(m.chat_id) : '',
       this.resolveSenderName(m.chat_id, userId),
-      isGroup && this.topicContextOn() ? this.backfillTopic(m, self).catch(() => {}) : null,
+      // 回填先落缓冲，再解析近况里全部发言人的名字；都完成后才渲染 facts
+      isGroup && this.topicContextOn() ? this.backfillTopic(m, self).then(() => this.resolveTopicNames(m)).catch(() => {}) : null,
       isGroup && this.peersInChat ? this.peersInChat(m.chat_id, self) : null,
     ])
     const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick, handoff, peers })
@@ -550,13 +549,41 @@ export class FeishuTransport {
   topicContextParts(m) {
     const empty = { lines: '', count: 0 }
     if (!this.topicContextOn()) return empty
-    const limit = Number(this.behaviorCfg.topicContextMessages) || 20
+    const limit = Number(this.behaviorCfg.topicContextMessages) || 5
     const maxChars = Number(this.behaviorCfg.topicContextChars) || 2500
     const items = this.topicLog.snapshot(contextKeyOf(m), { excludeId: m.message_id, limit })
     if (!items.length) return empty
-    const { text, count } = renderTopicContext(items, (id) => this.nameOf?.(id) || '', { maxChars })
+    // 渲染是同步的：名字只能来自 nameOf（同伴/身份缓存）或预解析好的 memo（resolveTopicNames）
+    const { text, count } = renderTopicContext(items, (id) => this.nameOf?.(id) || this.topicNames.get(id) || '', { maxChars })
     if (!text) return empty
     return { lines: text, count }
+  }
+
+  /**
+   * 话题近况的发言人名字。渲染（topicContextParts）不碰网络，名字得先在这里
+   * 异步解析好：nameOf 已知的（本机同伴、群里认过的 Bot）直接跳过；其余按群成员
+   * 名单解析（主要是用户 open_id）。解析成功记进 memo，之后的渲染直接命中；
+   * 失败不记，显示退回 id，下一条消息再试（底层有缓存，重试很便宜）。
+   * 在 backfillTopic 之后串行调用：回填进来的机器人行只有 cli_ 前缀的 app_id，
+   * 也要一并解析。
+   */
+  async resolveTopicNames(m) {
+    if (!this.topicContextOn()) return
+    const limit = Number(this.behaviorCfg.topicContextMessages) || 5
+    const items = this.topicLog.snapshot(contextKeyOf(m), { excludeId: m.message_id, limit })
+    const ids = [...new Set(items.map((it) => it.senderId).filter(Boolean))]
+    await Promise.all(ids.map(async (id) => {
+      if (this.nameOf?.(id) || this.topicNames.has(id)) return
+      try {
+        const name = await this.resolveSenderName(m.chat_id, id)
+        if (name) {
+          if (this.topicNames.size > 512) this.topicNames.delete(this.topicNames.keys().next().value)
+          this.topicNames.set(id, name)
+        }
+      } catch {
+        /* 名字解析失败：渲染退回显示 id */
+      }
+    }))
   }
 
   /**
@@ -1008,7 +1035,6 @@ export class FeishuTransport {
         sender: { id: it.sender?.id || '', name: '', isBot: isApp, appId: isApp ? it.sender?.id || '' : '' },
         kind: flat.kind,
         text: flat.text,
-        atMe: Boolean(this.self?.open_id && mentions.some((x) => x.id.open_id === this.self.open_id)),
       })
     }
     return out.reverse()
@@ -1062,7 +1088,6 @@ export class FeishuTransport {
         senderType: it.sender.isBot ? 'app' : 'user',
         kind: it.kind,
         text: it.text,
-        atMe: it.atMe,
       })
     }
     void self

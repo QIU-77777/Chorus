@@ -113,6 +113,25 @@ export function createFeishuHub(ctx, deps = {}) {
     return memberId ? ctx.members.get(memberId)?.feishu?.appId || '' : ''
   }
 
+  /**
+   * 显示名解析，发送者标注与话题近况共用：
+   *   1. 同伴通讯录 / 身份缓存按 open_id 查（本机同伴与群里认过的 Bot）；
+   *   2. `cli_` 前缀的 app_id（重启回填的机器人行只有它）：本机成员按 appId 对
+   *      botName，外部 Bot 反查身份缓存；
+   *   3. 都没有返回空串，调用方退回显示 id。
+   */
+  function resolveName(entry, id) {
+    if (!id) return ''
+    const known = entry.peers.get(id)?.name || entry.botIds.nameOf(id)
+    if (known) return known
+    if (id.startsWith('cli_')) {
+      const local = ctx.members.list().find((mem) => mem.feishu?.appId === id)
+      if (local) return local.feishu?.botName || local.name
+      return entry.botIds.nameOfApp(id)
+    }
+    return ''
+  }
+
   /** 本智体视角下可 @ 的本地同伴：冷启动用合成 key */
   function peerNames(id, peers) {
     const out = {}
@@ -412,7 +431,7 @@ export function createFeishuHub(ctx, deps = {}) {
         if (!entry.handlers) throw new Error('成员尚未装配好，卡片回调无法处理')
         return entry.handlers.onCardAction(a)
       },
-      nameOf: (openId) => peers.get(openId)?.name || '',
+      nameOf: (id) => resolveName(entry, id),
       backendType: 'acp',
       logger,
       gate,
@@ -529,7 +548,10 @@ export function createFeishuHub(ctx, deps = {}) {
         fetchRecent: (o) => via((c) => c.fetchRecent(o)),
         listChats: () => hub.listChats(id),
         listChatMembers: (chatId) => hub.listChatMembers(id, chatId),
-        nameOf: (openId) => entries.get(id)?.peers.get(openId)?.name || '',
+        nameOf: (openId) => {
+          const e = entries.get(id)
+          return e ? resolveName(e, openId) : ''
+        },
         resolveMentions: (chatId, text) => resolveMentions(id, chatId, text),
       }
     },

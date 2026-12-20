@@ -538,12 +538,13 @@ test('卡片回调：名单内的人点击进入 handler，名单外的人收到
   } finally { await e.close() }
 })
 
-test('话题近况：重启后首次被 @ 从接口补一次，自己发的消息不记；fetchRecent 返回标准化条目', async () => {
+test('话题近况：重启后首次被 @ 从接口补一次，自己发的消息不记；发言人行显示名字而不是裸 id', async () => {
   const now = String(Date.now())
   const e = await env({
     mockOver: {
       threadMessages: [
         { message_id: 'om_new', msg_type: 'text', create_time: now, body: { content: JSON.stringify({ text: '最新一条' }) }, sender: { id: 'ou_u2', id_type: 'open_id', sender_type: 'user' }, mentions: [] },
+        { message_id: 'om_bob', msg_type: 'text', create_time: now, body: { content: JSON.stringify({ text: '机器人插一句' }) }, sender: { id: 'cli_b2', id_type: 'app_id', sender_type: 'app' }, mentions: [] },
         { message_id: 'om_mine', msg_type: 'text', create_time: now, body: { content: JSON.stringify({ text: '我自己说的' }) }, sender: { id: 'cli_a1', id_type: 'app_id', sender_type: 'app' }, mentions: [] },
         { message_id: 'om_old', msg_type: 'text', create_time: String(Number(now) - 5000), body: { content: JSON.stringify({ text: '更早一条 @_user_1' }) }, sender: { id: 'ou_u1', id_type: 'open_id', sender_type: 'user' }, mentions: [{ key: '@_user_1', id: 'ou_x', id_type: 'open_id', name: '王五' }] },
       ],
@@ -552,7 +553,7 @@ test('话题近况：重启后首次被 @ 从接口补一次，自己发的消�
   try {
     await e.hub.connect(e.alice, e.handlers)
     const recent = await e.hub.transport('alice').fetchRecent({ chatId: 'oc_1', threadId: 'omt_1', limit: 10 })
-    assert.deepEqual(recent.map((r) => r.messageId), ['om_old', 'om_mine', 'om_new'])
+    assert.deepEqual(recent.map((r) => r.messageId), ['om_old', 'om_mine', 'om_bob', 'om_new'])
     assert.equal(recent[0].text, '更早一条 @王五')
     assert.equal(recent[1].sender.isBot, true)
     const q = e.mock.calls('GET', '/open-apis/im/v1/messages').at(-1).query
@@ -566,6 +567,11 @@ test('话题近况：重启后首次被 @ 从接口补一次，自己发的消�
     assert.match(ctxText, /更早一条 @王五/)
     assert.match(ctxText, /最新一条/)
     assert.ok(!/我自己说的/.test(ctxText))
+    // 发言人显示名字：用户走群成员名单，机器人（回填行只有 app_id）走 appId 反查
+    assert.match(ctxText, /张三: 更早一条 @王五/)
+    assert.match(ctxText, /李四: 最新一条/)
+    assert.match(ctxText, /Bob（机器人）: 机器人插一句/)
+    assert.ok(!/ou_u1|ou_u2|cli_b2/.test(ctxText), '近况行不应再出现裸 open_id / app_id')
     // 同一话题只补一次
     const n = e.mock.calls('GET', '/open-apis/im/v1/messages').length
     await e.ws.emitMessage(groupMsg({ id: 'om_cur2', from: 'ou_u1', text: '再看', root: 'om_r', thread: 'omt_1', mentions: [{ openId: ME, name: 'Alice Bot' }] }))

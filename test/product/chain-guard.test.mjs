@@ -35,7 +35,7 @@ test('接力计数：只数最后一条用户消息之后的连续 Bot 消息，
   transport.topicLog = new TopicLog()
   const m = { message_id: 'om_now', chat_id: 'oc_1', root_id: 'root', thread_id: 'thread' }
   const key = contextKeyOf(m)
-  const push = (id, senderType) => transport.topicLog.push(key, { messageId: id, ts: Date.now(), senderId: id, senderType, kind: 'text', text: id, atMe: false })
+  const push = (id, senderType) => transport.topicLog.push(key, { messageId: id, ts: Date.now(), senderId: id, senderType, kind: 'text', text: id })
   push('u1', 'user'); push('b1', 'app'); push('b2', 'app')
   assert.equal(transport.consecutiveAppCount(m), 2)
   push('u2', 'user'); push('b3', 'app')

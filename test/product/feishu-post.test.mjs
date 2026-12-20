@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { FeishuTransport } from '../../src/feishu.js'
+import { TopicLog } from '../../src/topic-context.js'
 
 const ME = 'ou_me'
 
@@ -174,4 +175,49 @@ test('独立 image 消息仍返回暂不支持提示', async () => {
   assert.equal(messages.length, 0)
   assert.equal(replies.length, 1)
   assert.match(replies[0].text, /暂不支持 image 类型消息/)
+})
+
+test('话题近况：发言人优先显示名字（nameOf 与预解析 memo），解析不到退回 id', () => {
+  const { t } = transport()
+  t.behaviorCfg = { topicContext: true, topicContextMessages: 10, topicContextChars: 2000 }
+  t.topicLog = new TopicLog()
+  t.nameOf = (id) => (id === 'cli_b1' ? 'BobBot' : '')
+  t.topicNames = new Map([['ou_u1', '张三']])
+  const key = 'root:om_r'
+  const push = (id, senderId, senderType, text) =>
+    t.topicLog.push(key, { messageId: id, ts: Date.now(), senderId, senderType, kind: 'text', text })
+  push('om_1', 'ou_u1', 'user', '第一句')
+  push('om_2', 'cli_b1', 'app', '机器人说的')
+  push('om_4', 'ou_u9', 'user', '陌生人说的')
+
+  const { lines } = t.topicContextParts({ message_id: 'om_now', chat_id: 'oc_1', root_id: 'om_r', thread_id: 'omt_1' })
+  assert.match(lines, /张三: 第一句/, '用户名来自预解析 memo')
+  assert.match(lines, /BobBot（机器人）: 机器人说的/, '机器人名来自 nameOf（含 app_id 反查）')
+  assert.match(lines, /ou_u9: 陌生人说的/, '解析不到退回完整 id')
+})
+
+test('resolveTopicNames：只解析 nameOf 不认识的 id；成功记 memo，失败不记、下次重试', async () => {
+  const { t } = transport()
+  t.behaviorCfg = { topicContext: true, topicContextMessages: 10 }
+  t.topicLog = new TopicLog()
+  t.topicNames = new Map()
+  t.nameOf = (id) => (id === 'cli_b1' ? 'BobBot' : '')
+  const calls = []
+  t.resolveSenderName = async (chatId, id) => {
+    void chatId
+    calls.push(id)
+    return id === 'ou_u1' ? '张三' : ''
+  }
+  t.topicLog.push('root:om_r', { messageId: 'om_1', ts: Date.now(), senderId: 'cli_b1', senderType: 'app', kind: 'text', text: 'a' })
+  t.topicLog.push('root:om_r', { messageId: 'om_2', ts: Date.now(), senderId: 'ou_u1', senderType: 'user', kind: 'text', text: 'b' })
+  t.topicLog.push('root:om_r', { messageId: 'om_3', ts: Date.now(), senderId: 'ou_u9', senderType: 'user', kind: 'text', text: 'c' })
+  const m = { message_id: 'om_now', chat_id: 'oc_1', root_id: 'om_r', thread_id: 'omt_1' }
+
+  await t.resolveTopicNames(m)
+  assert.deepEqual(calls.sort(), ['ou_u1', 'ou_u9'], 'nameOf 已知的 cli_b1 不再解析')
+  assert.equal(t.topicNames.get('ou_u1'), '张三')
+  assert.equal(t.topicNames.has('ou_u9'), false, '失败不记 memo')
+
+  await t.resolveTopicNames(m)
+  assert.deepEqual(calls.sort(), ['ou_u1', 'ou_u9', 'ou_u9'], 'memo 命中不重试，失败的下条消息再试')
 })

@@ -5,7 +5,7 @@
  *
  * 三层：
  *   1. 纯函数：flattenContent（text/post 拉平、占位）、TopicLog（双键缓冲）、
- *      renderTopicContext（原文行、指针行、两级截断、保尾）
+ *      renderTopicContext（原文行、截断、保尾）
  *   2. FeishuTransport 集成：采集发生在 @ 闸门**之前**（没 @ 的轮次被留下），
  *      被唤醒时快照随消息下发、自身排除；私聊不带；主聊天流按群聚
  *   3. Bridge 集成：runPrompt 把近况块拼进 <context>，规则在 <profile>、
@@ -82,14 +82,14 @@ function ok(cond, name, extra = '') {
 
 {
   const log = new TopicLog()
-  const mk = (id, text) => ({ messageId: id, ts: 1700000000000, senderId: `ou_${id}`, senderType: 'user', kind: 'text', text, atMe: false })
+  const mk = (id, text) => ({ messageId: id, ts: 1700000000000, senderId: `ou_${id}`, senderType: 'user', kind: 'text', text })
   log.push('root:om_r', mk('a', '1'))
   log.push('root:om_r', mk('b', '2'))
   log.push('root:om_r', mk('c', '3'))
   const snap = log.snapshot('root:om_r', { limit: 2 })
   ok(snap.length === 2 && snap[0].text === '2' && snap[1].text === '3', 'snapshot 取最近 N 条且保持时间正序')
   ok(log.snapshot('root:om_r', { excludeId: 'c' }).length === 2, 'excludeId 排除指定消息')
-  log.push('root:om_r', { messageId: 'c', ts: 1, senderId: '', senderType: '', kind: 'text', text: 'dup', atMe: false })
+  log.push('root:om_r', { messageId: 'c', ts: 1, senderId: '', senderType: '', kind: 'text', text: 'dup' })
   ok(log.snapshot('root:om_r', { limit: 10 }).length === 3, '重推按 messageId 去重')
   ok(log.snapshot('chat:oc_x', {}).length === 0, '空键返回空数组')
 
@@ -111,20 +111,20 @@ function ok(cond, name, extra = '') {
 {
   const nameOf = (id) => ({ ou_u1: '张三', ou_u2: '李四' }[id] || '')
   const items = [
-    { messageId: 'm1', ts: new Date('2026-11-11T10:00:00').getTime(), senderId: 'ou_u1', senderType: 'user', kind: 'text', text: '我觉得方案A更好', atMe: false },
-    { messageId: 'm2', ts: new Date('2026-11-11T10:01:00').getTime(), senderId: 'ou_u2', senderType: 'app', kind: 'text', text: '同意，但部署顺序要先改配置', atMe: false },
-    { messageId: 'm3', ts: new Date('2026-11-11T10:05:00').getTime(), senderId: 'ou_u1', senderType: 'user', kind: 'text', text: '那按这个来吧' + 'z'.repeat(60), atMe: true },
-    { messageId: 'm4', ts: new Date('2026-11-11T10:06:00').getTime(), senderId: 'ou_u1', senderType: 'user', kind: '图片', text: '', atMe: false },
+    { messageId: 'm1', ts: new Date('2026-11-11T10:00:00').getTime(), senderId: 'ou_u1', senderType: 'user', kind: 'text', text: '我觉得方案A更好' },
+    { messageId: 'm2', ts: new Date('2026-11-11T10:01:00').getTime(), senderId: 'ou_u2', senderType: 'app', kind: 'text', text: '同意，但部署顺序要先改配置' },
+    { messageId: 'm3', ts: new Date('2026-11-11T10:05:00').getTime(), senderId: 'ou_u1', senderType: 'user', kind: 'text', text: '那按这个来吧' + 'z'.repeat(60) },
+    { messageId: 'm4', ts: new Date('2026-11-11T10:06:00').getTime(), senderId: 'ou_u1', senderType: 'user', kind: '图片', text: '' },
   ]
   const { text, count } = renderTopicContext(items, nameOf, { maxChars: 2500 })
   const lines = text.split('\n')
   ok(count === 4, 'count 报实际条数')
   ok(lines[0].includes('10:00') && lines[0].includes('张三') && lines[0].includes('方案A更好'), '普通轮次带时间、名字、原文')
   ok(lines[1].includes('李四（机器人）'), '机器人发送者带标注')
-  ok(lines[2].startsWith('→ ') && lines[2].includes('（已 @ 我）') && !lines[2].includes('z'.repeat(41)), '@ 过我的只给指针行（40 字截断，不给全文）')
+  ok(lines[2].includes('那按这个来吧') && lines[2].includes('z'.repeat(60)), '@ 过我的轮次同样给原文（400 字内不截断）')
   ok(lines[3].includes('[图片]'), '非文本给占位符')
 
-  // 名字取不到给完整 open_id（@ 回去要完整 id）
+  // 名字取不到给完整 id（兜底唯一性）
   const { text: t2 } = renderTopicContext([items[0]], () => '', { maxChars: 2500 })
   ok(t2.includes('ou_u1'), '名字取不到时给完整 open_id')
 
@@ -132,10 +132,6 @@ function ok(cond, name, extra = '') {
   const long = 'x'.repeat(500)
   const { text: t3 } = renderTopicContext([{ ...items[0], text: long }], nameOf, { maxChars: 2500 })
   ok(t3.includes('x'.repeat(400) + '…') && !t3.includes(long), '单条正文截断到 400')
-
-  // 指针行截断
-  const { text: t4 } = renderTopicContext([{ ...items[2], text: 'y'.repeat(100) }], nameOf, { maxChars: 2500 })
-  ok(t4.includes('y'.repeat(40) + '…'), '指针行截断到 40')
 
   // 总量保尾 + 省略注记
   const many = Array.from({ length: 12 }, (_, i) => ({ ...items[0], messageId: `mm${i}`, text: `msg${i}` }))
@@ -201,19 +197,18 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   ok(ctx.includes('方案A更好'), '没 @ 我的轮次原文在近况里')
   ok(ctx.includes('李四（机器人）') && ctx.includes('先改配置'), '其他 agent 的发言在近况里（带机器人标注）')
   ok(!ctx.includes('按刚才的方案继续'), '当前消息自身不在近况里（它就是 prompt）')
-  ok((ctx.match(/（已 @ 我）/g) || []).length === 0, '本条之前没有别的 @ 我的轮次')
 }
 
 {
-  // 话题里更早 @ 过我的轮次：正文已在会话历史，近况只给指针行
+  // 话题里更早 @ 过我的轮次：同样按原文进近况
   const { t, seen } = mkTransport()
   await t.handleImMessage(ev({ id: 'om_1', text: '方案A更好' }))
   await t.handleImMessage(ev({ id: 'om_2', text: '@_user_1 先查一下现状', mentions: ME }))
   await t.handleImMessage(ev({ id: 'om_3', text: '@_user_1 好了继续', mentions: ME }))
   const ctx = seen.at(-1)?.facts?.topicLines || ''
-  ok(ctx.includes('→ ') && ctx.includes('（已 @ 我）') && ctx.includes('先查一下现状'), '更早 @ 我的轮次给指针行')
+  ok(ctx.includes('先查一下现状'), '更早 @ 我的轮次也给原文')
   ok(!ctx.includes('好了继续'), '当前消息排除')
-  ok(ctx.includes('方案A更好'), '没 @ 我的轮次仍给全文')
+  ok(ctx.includes('方案A更好'), '没 @ 我的轮次照常给全文')
 }
 
 {
@@ -364,6 +359,9 @@ const ME = [{ key: '@_user_1', id: { open_id: 'ou_me', user_id: 'ou_me' }, name:
   const queued = store.data?.queue?.['root:om_r']?.[0]
   ok(queued?.facts?.topicLines === facts.topicLines, '排队条目带着入队时的事实快照')
 
+  // 先关 watcher 再删目录：Windows 上 fs.watch 监视的目录被删除后事件循环
+  // 会空转，成功路径没有 process.exit，进程就永不退出
+  store.close()
   rmSync(root, { recursive: true, force: true })
 }
 
