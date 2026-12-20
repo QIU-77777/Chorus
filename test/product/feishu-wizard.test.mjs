@@ -125,6 +125,37 @@ test('扫码建应用：权限缺失时进入 awaiting_user/permissions，给出
   } finally { await e.close() }
 })
 
+test('权限检测：仅缺可选权限（如 im:message.group_msg）时向导也停下并说明缺哪项、影响什么，可去开通后自动前进或确认「仍然继续」', async () => {
+  const e = await env({ hubDeps: { permissionPollMs: 60_000 } })
+  try {
+    e.mock.state.scopes.cli_a1 = REQUIRED
+    e.mock.state.wsReady.cli_a1 = true
+    // 路径一：向导停在 permissions，列出缺失的可选项与用途；确认后放行
+    let r = await e.h.api('POST', '/api/feishu/existing-app/verify', { appId: 'cli_a1', appSecret: 'secret-a1' })
+    let f = await e.until(r.json.id, (x) => x.step === 'permissions' && x.state === 'awaiting_user')
+    assert.equal(f.data.optionalOnly, true)
+    assert.deepEqual(f.data.missingScopes, [])
+    assert.deepEqual(f.data.missingOptionalScopes, ['im:message.group_msg', 'im:message:readonly', 'im:message.pins:read'])
+    assert.deepEqual(f.data.missingOptionalDetails[0], { scope: 'im:message.group_msg', reason: '补充话题近况、未 @ 时接手' })
+    assert.match(f.data.copyText, /im:message\.group_msg/)
+    assert.equal(f.data.consoleUrl, 'https://open.feishu.cn/app/cli_a1')
+    // 不确认就 recheck 不会跳过
+    await e.h.api('POST', `/api/flows/${r.json.id}/recheck`)
+    f = await e.flow(r.json.id)
+    assert.equal(f.state, 'awaiting_user')
+    const go = await e.h.api('POST', `/api/flows/${r.json.id}/input`, { confirm: true })
+    assert.equal(go.status, 200)
+    await e.until(r.json.id, (x) => x.state === 'done')
+
+    // 路径二：到开放平台补齐可选权限后，无需确认自动前进
+    r = await e.h.api('POST', '/api/feishu/existing-app/verify', { appId: 'cli_a1', appSecret: 'secret-a1' })
+    await e.until(r.json.id, (x) => x.step === 'permissions' && x.state === 'awaiting_user')
+    e.mock.state.scopes.cli_a1 = ALL
+    await e.h.api('POST', `/api/flows/${r.json.id}/recheck`)
+    await e.until(r.json.id, (x) => x.state === 'done')
+  } finally { await e.close() }
+})
+
 test('recheck 立即重新检测；接口查不到已开通权限（indeterminate）时可由用户确认放行', async () => {
   const e = await env({ hubDeps: { permissionPollMs: 60_000 } })
   try {

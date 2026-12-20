@@ -340,7 +340,9 @@ test('令牌：JWT 形状与签名、缓存与到期刷新、绑定安装、失�
     assert.deepEqual(JSON.parse(Buffer.from(hd, 'base64url')), { alg: 'RS256', typ: 'JWT' })
     const payload = JSON.parse(Buffer.from(pl, 'base64url'))
     assert.equal(payload.iss, '4242')
-    assert.ok(payload.exp - Math.floor(Date.now() / 1000) <= 600)
+    assert.ok(payload.exp - Math.floor(Date.now() / 1000) <= 540)
+    // GitHub 要求整个 JWT 生命周期不超过 10 分钟；留出时钟偏差余量
+    assert.ok(payload.exp - payload.iat <= 600)
     assert.ok(payload.iat <= Math.floor(Date.now() / 1000) - 30)
     assert.throws(() => assertPrivateKey('nope'), (e) => e.code === 'invalid_private_key')
 

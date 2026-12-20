@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { writeFileSync } from 'node:fs'
 import { FlowManager } from '../../src/daemon/flows.js'
 import { EventBus } from '../../src/daemon/events.js'
-import { memorySecrets, startTestDaemon } from './helpers.mjs'
+import { memorySecrets, startTestDaemon, tempHome } from './helpers.mjs'
 
 const until = async (fn, ms = 2000) => {
   const end = Date.now() + ms
@@ -77,7 +79,87 @@ test('flow：暂存的手填密钥过期后被清扫', async () => {
   now += 31 * 60_000
   await fm.sweep()
   assert.equal(await secrets.get(ref), null)
-  await assert.rejects(() => fm.adoptSecrets({ a: ref }, 'm1'), (e) => e.code === 'secret_ref_expired')
+  await assert.rejects(() => fm.adoptSecrets({ a: ref }, 'm1'), (e) => {
+    assert.equal(e.code, 'secret_ref_expired')
+    assert.match(e.message, /已过期/)
+    return true
+  })
+})
+
+test('flow：手填暂存密钥跨优雅停机与重启恢复，仍可过户给成员', async () => {
+  const t = tempHome()
+  try {
+    const layout = { flowSecretsJson: join(t.dir, 'secrets.json') }
+    const secrets = memorySecrets()
+    let now = 1_000_000
+    const fm1 = new FlowManager({ secrets, layout, now: () => now })
+    const { ref } = await fm1.stage('feishu.appSecret', 'fs-secret')
+    await fm1.dispose()
+    assert.equal(await secrets.get(ref), 'fs-secret', '优雅停机不应删除暂存密钥')
+
+    now += 60_000
+    const fm2 = new FlowManager({ secrets, layout, now: () => now })
+    await fm2.sweepOrphans()
+    const adopted = await fm2.adoptSecrets({ feishu: { appSecretRef: ref } }, 'm1')
+    assert.equal(adopted.feishu.appSecretRef, 'secret://m1/feishu.appSecret')
+    assert.equal(await secrets.get('secret://m1/feishu.appSecret'), 'fs-secret')
+    assert.equal(await secrets.get(ref), null)
+    await fm2.dispose()
+  } finally {
+    t.cleanup()
+  }
+})
+
+test('flow：重启恢复保留未过期暂存密钥，同时清理过期项与旧版日志里的 flow 密钥', async () => {
+  const t = tempHome()
+  try {
+    const journal = join(t.dir, 'secrets.json')
+    const secrets = memorySecrets()
+    const staged = 'secret://_flow-sabc123/github.privateKey'
+    const oldFlow = 'secret://_flow-fl000001/feishu.appSecret'
+    await secrets.set(staged, 'pem')
+    await secrets.set(oldFlow, 'old-flow-secret')
+    // 模拟旧版（v1）日志：没有 staged 过期时间，flow 作用域密钥不能在重启后恢复
+    const legacy = { version: 1, refs: [staged, oldFlow] }
+    const now = 5_000_000
+    const fm = new FlowManager({ secrets, layout: { flowSecretsJson: journal }, now: () => now })
+    writeFileSync(journal, JSON.stringify(legacy))
+    await fm.sweepOrphans()
+    assert.equal(await secrets.get(oldFlow), null, 'flow 作用域密钥重启后应清理')
+    assert.equal(await secrets.get(staged), 'pem', '未过期的旧版暂存密钥应恢复')
+    const adopted = await fm.adoptSecrets({ github: { app: { privateKeyRef: staged } } }, 'm1')
+    assert.equal(adopted.github.app.privateKeyRef, 'secret://m1/github.privateKey')
+
+    // v2 日志：过期暂存密钥不再恢复
+    const { ref: expRef } = await fm.stage('github.pat', 'tok')
+    await fm.dispose()
+    const later = new FlowManager({ secrets, layout: { flowSecretsJson: journal }, now: () => now + 31 * 60_000 })
+    await later.sweepOrphans()
+    assert.equal(await secrets.get(expRef), null, '已过期暂存密钥应清理')
+    assert.equal(secrets.map.has(expRef), false)
+    await later.dispose()
+  } finally {
+    t.cleanup()
+  }
+})
+
+test('flow：adoptSecrets 预校验全部引用，部分过期时不消耗已有效的密钥并说明具体字段', async () => {
+  const secrets = memorySecrets()
+  const fm = new FlowManager({ secrets })
+  const good = await fm.stage('feishu.appSecret', 'fs')
+  const missing = 'secret://_flow-sffffffffffff/github.privateKey'
+  await assert.rejects(
+    () => fm.adoptSecrets({ feishu: { appSecretRef: good.ref }, github: { app: { privateKeyRef: missing } } }, 'm1'),
+    (e) => {
+      assert.equal(e.code, 'secret_ref_expired')
+      assert.equal(e.extra.field, 'github.app.privateKeyRef')
+      assert.match(e.message, /GitHub App 私钥/)
+      return true
+    },
+  )
+  assert.equal(await secrets.get(good.ref), 'fs', '失败时不应提前删除有效暂存密钥')
+  assert.equal(secrets.map.has('secret://m1/feishu.appSecret'), false)
+  await fm.dispose()
 })
 
 test('SSE：/api/events 发送 hello 与事件，支持 topics 过滤与 Last-Event-ID 回放', async () => {

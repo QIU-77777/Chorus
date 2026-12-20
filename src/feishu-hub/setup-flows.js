@@ -42,11 +42,14 @@ export function createSetupFlows(ctx, deps = {}) {
   /** 一轮检测的展示数据 */
   function permissionData(r, creds) {
     const urls = consoleUrls(creds.appId, creds.domain)
+    const optional = r.missingOptionalScopes || []
     // 接口查不到已开通权限时，清单列全部必需项让用户对照开放平台页面确认
-    const scopesToList = r.indeterminate ? SCOPES.filter((s) => s.required).map((s) => s.scope) : r.missingScopes
+    const scopesToList = r.indeterminate ? SCOPES.filter((s) => s.required).map((s) => s.scope) : [...r.missingScopes, ...optional]
     return {
       missingScopes: r.missingScopes,
-      missingOptionalScopes: r.missingOptionalScopes,
+      missingOptionalScopes: optional,
+      // 可选权限附上用途：只显示 scope 名用户不知道开了有什么用
+      missingOptionalDetails: SCOPES.filter((s) => !s.required && optional.includes(s.scope)).map((s) => ({ scope: s.scope, reason: s.reason })),
       missingEvents: r.missingEvents,
       indeterminate: r.indeterminate,
       copyText: buildCopyText({ scopes: scopesToList, events: r.missingEvents.length > 0 || r.indeterminate }),
@@ -67,11 +70,13 @@ export function createSetupFlows(ctx, deps = {}) {
       st.inflight = (async () => {
         try {
           const r = await api.checkRequirements(creds, { signal: h.signal })
-          if (r.ok || (r.indeterminate && st.confirmed && r.missingEvents.length === 0)) {
+          const optionalMissing = (r.missingOptionalScopes || []).length > 0
+          // 必需项齐全但可选项缺失：也停下来告诉用户缺什么，确认「仍然继续」后才放行
+          if ((r.ok && (!optionalMissing || st.confirmed)) || (r.indeterminate && st.confirmed && r.missingEvents.length === 0)) {
             st.passed = true
             return r
           }
-          h.update({ state: 'awaiting_user', step: 'permissions', data: { ...permissionData(r, creds), checkError: null } })
+          h.update({ state: 'awaiting_user', step: 'permissions', data: { ...permissionData(r, creds), optionalOnly: r.ok, checkError: null } })
           return r
         } catch (err) {
           if (err?.code === 'invalid_credentials') throw err
@@ -96,7 +101,7 @@ export function createSetupFlows(ctx, deps = {}) {
           await check()
         }
         // 权限就绪后清掉清单数据，前端不再显示缺失项
-        h.update({ state: 'running', data: { missingScopes: [], missingOptionalScopes: [], missingEvents: [], copyText: '', checkError: null } })
+        h.update({ state: 'running', data: { missingScopes: [], missingOptionalScopes: [], missingOptionalDetails: [], optionalOnly: false, missingEvents: [], copyText: '', checkError: null } })
       },
       async recheck() {
         await check()
@@ -104,6 +109,7 @@ export function createSetupFlows(ctx, deps = {}) {
       },
       confirm() {
         st.confirmed = true
+        wake.fn?.()
       },
     }
   }

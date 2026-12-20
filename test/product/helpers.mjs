@@ -31,7 +31,6 @@ export async function startTestDaemon(extra = {}) {
   const base = createPlatform({ homeDir: t.dir, env: { CHORUS_HOME: join(t.dir, 'chorus-home') }, exec: async () => ({ code: 1, stdout: '', stderr: 'mock' }) })
   const platform = { ...base, secrets }
   const daemon = await createDaemon({ home: join(t.dir, 'chorus-home'), port: 0, platform, publicDir: null, ...extra })
-  await daemon.start()
   const url = (p) => daemon.origin + p
   /** 无 Cookie 的请求 */
   const raw = (p, init = {}) => fetch(url(p), { redirect: 'manual', ...init, headers: { ...(init.headers || {}) } })
@@ -41,7 +40,15 @@ export async function startTestDaemon(extra = {}) {
     cookie = r.headers.get('set-cookie').split(';')[0]
     return cookie
   }
-  await login()
+  // 启动/登录失败时清理守护进程与临时目录，避免测试进程被残留定时器拖住不退出
+  try {
+    await daemon.start()
+    await login()
+  } catch (err) {
+    await daemon.stop().catch(() => {})
+    t.cleanup()
+    throw err
+  }
   /** 带会话 Cookie 的 JSON 请求 */
   const api = async (method, p, body) => {
     const r = await fetch(url(p), {

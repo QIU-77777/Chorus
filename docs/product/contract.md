@@ -42,7 +42,7 @@
 ├── registry/
 │   ├── registry.json           ACP 注册表缓存（T1 拥有内容）
 │   └── probe.json              本地 agent探测结果缓存（T1 拥有内容）
-├── flows/secrets.json          { version:1, refs:[...] } 向导暂存密钥引用清单，崩溃后启动时据此清扫
+├── flows/secrets.json          { version:2, refs:[...], staged:{<ref>: expiresAtMs} } 向导暂存密钥引用与过期时间；启动时恢复未过期的手填暂存项、清理其余遗留项
 ├── secrets/<scope>/<key>.dpapi 仅 Windows：内部作用域（_flow-*、env-*）的 DPAPI 密文
 ├── environments/<id>/
 │   └── environment.json        环境：工作目录与共享变量（§3.3）
@@ -234,7 +234,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 | HTTP | error | 含义 |
 |---|---|---|
 | 400 | `invalid_request` / `invalid_json` / `invalid_member` / `invalid_settings` / `invalid_path` | 参数问题；`invalid_member` 与 `invalid_settings` 带 `field` |
-| 400 | `secret_ref_expired` | 向导暂存的密钥已失效，需要重新验证 |
+| 400 | `secret_ref_expired` | 向导暂存的密钥已失效，需要重新验证；带 `field`（如 `feishu.appSecretRef`、`github.app.privateKeyRef`）与 `label` 指明具体密钥 |
 | 401 | `unauthorized` | 无有效会话 |
 | 403 | `bad_host` / `bad_origin` / `forbidden` | 来源不被允许 |
 | 404 | `not_found` / `member_not_found` / `flow_not_found` | |
@@ -383,7 +383,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 
 **`GET /api/fs/drives`** → `{drives:string[]}`。目录选择器的盘符列表，Windows 上形如 `["C:\\\\", "D:\\\\"]`，macOS 为空数组（所有卷都在 `/` 下，不走这个接口也能逐级点到）。单独成接口而不是塞进 `/api/fs/dirs`：原目录在已断开的网络盘上时，目录读取会失败，选择器仍需要盘符与路径输入才能自救。探测异步、逐盘 500ms 超时，结果缓存 30 秒；断开的网络盘不会阻塞守护进程。
 
-**`POST /api/secrets/stage`** 请求 `{key, value}` → `{ref, expiresAt}`。`ref` 形如 `secret://_flow-s<hex>/<key>`，30 分钟有效。用于「已有应用」手填 appSecret、PAT 等：前端提交明文一次，之后创建智体时只传 `ref`。
+**`POST /api/secrets/stage`** 请求 `{key, value}` → `{ref, expiresAt}`。`ref` 形如 `secret://_flow-s<hex>/<key>`，30 分钟有效。用于「已有应用」手填 appSecret、PAT 等：前端提交明文一次，之后创建智体时只传 `ref`。未过期的手填暂存密钥在守护进程重启后恢复，不会被重启误清；到期后仍由清扫删除。
 
 **智体**
 
@@ -529,7 +529,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - `POST /api/flows/:id/recheck`：立即重新检测一次（如权限是否已配好），返回最新 Flow；kind 不支持时 400 `flow_no_recheck`。
 - `POST /api/flows/:id/input`：向 flow 提交用户输入；kind 不接受时 400 `flow_no_input`；已结束 409 `flow_finished`。
 - `DELETE /api/flows/:id`：取消（触发 `signal` 中止、清理暂存密钥）；已结束的 flow 原样返回。
-- 密钥暂存：flow 拿到的密钥用 `handle.storeSecret(key, value)` 存入作用域 `_flow-<flowId>`，result 里只放引用。创建智体时引用被过户（§5.3）。flow 终止或过期后未被过户的暂存密钥会被删除；守护进程崩溃遗留的由启动清扫处理（`flows/secrets.json`）。
+- 密钥暂存：flow 拿到的密钥用 `handle.storeSecret(key, value)` 存入作用域 `_flow-<flowId>`，result 里只放引用。创建智体时引用被过户（§5.3）。flow 终止、过期或守护进程重启后，未被过户的 flow 作用域密钥会被删除；手填暂存密钥（`_flow-s<hex>`，`POST /api/secrets/stage`）按 `expiresAt` 跨正常重启保留，过期后清扫删除（`flows/secrets.json`）。过户是一批引用先全部预检再统一写入与删除，任一失效不会消耗其余有效密钥。
 - 实现者使用 `ctx.flows.start({kind, owner, params, run, onRecheck?, onInput?})`，`run(handle)` 里调 `handle.update({state, step, data})`、`handle.succeed(result)`、`handle.fail(code, message)`，并监听 `handle.signal`。run 抛出的错误自动变成 `failed`，错误码取 `err.code`（缺省 `flow_failed`）。
 
 ### 5.5 SSE：`GET /api/events`
@@ -618,7 +618,7 @@ admin 与飞书可以同时运行，发送端按 `chatId` 的 `admin:` 前缀选
 
   `step` 序列（`state` 与 `data` 如下，`data` 为浅合并，已过期的字段会被置 null）：
   1. `scan`（`running` → `awaiting_user`）：`data:{verificationUrl, userCode, qrText, expiresAt}`。`qrText` 与 `verificationUrl` 相同，前端自行渲染二维码；`expiresAt` 是 ISO 时间。用户在浏览器（或飞书扫码）里确认创建。
-  2. `permissions`：检测权限与长连接订阅。全部就绪则直接进入下一步；否则 `awaiting_user`，`data:{missingScopes, missingOptionalScopes, missingEvents, indeterminate, copyText, consoleUrl, consoleUrls:{app,permissions,events,bot}, checkError}`。`copyText` 只含缺失项；`consoleUrl` 是应用直达链接。flow 每 5 秒后台检测，也可 `recheck`，配好后自动前进。`indeterminate:true` 表示飞书没有返回已开通权限（无法判断），此时 `missingScopes` 列出全部必需权限，用户配好后向 `POST /api/flows/:id/input` 提交 `{confirm:true}` 放行。公开接口无法用应用凭证自动开通权限与事件订阅，所以没有「自动开启」动作，以检测加清单为准；具体订阅了哪些事件接口查不到，`missingEvents` 只反映长连接订阅方式是否启用。
+  2. `permissions`：检测权限与长连接订阅。必需项与可选项都就绪则直接进入下一步；否则 `awaiting_user`，`data:{missingScopes, missingOptionalScopes, missingOptionalDetails:[{scope, reason}], optionalOnly, missingEvents, indeterminate, copyText, consoleUrl, consoleUrls:{app,permissions,events,bot}, checkError}`。仅缺可选项（`required:false`，如 `im:message.group_msg`）时 `optionalOnly:true`，向导同样停下来说明缺哪项、影响什么能力，用户可去开放平台开通（后台自动检测前进）或向 `POST /api/flows/:id/input` 提交 `{confirm:true}` 选择「仍然继续」。`copyText` 只含缺失项（含缺失的可选项）；`consoleUrl` 是应用直达链接。flow 每 5 秒后台检测，也可 `recheck`，配好后自动前进。`indeterminate:true` 表示飞书没有返回已开通权限（无法判断），此时 `missingScopes` 列出全部必需权限，用户配好后向 `POST /api/flows/:id/input` 提交 `{confirm:true}` 放行。公开接口无法用应用凭证自动开通权限与事件订阅，所以没有「自动开启」动作，以检测加清单为准；具体订阅了哪些事件接口查不到，`missingEvents` 只反映长连接订阅方式是否启用。
   3. `verify`：读取智体信息。应用没有启用智体能力时 `awaiting_user`，`data:{botDisabled:true, message, consoleUrl}`（智体能力页），启用后自动继续。
   4. `done`：`result:{appId, domain, appSecretRef, botOpenId, botName, ownerOpenId}`。`appSecretRef` 为 `_flow-` 暂存引用；`domain` 以飞书返回的租户品牌为准；`ownerOpenId` 是扫码创建者本人的 open_id（本应用视角）。
   失败码：`registration_unavailable`（飞书暂不可用）、`registration_denied`（用户在浏览器里取消）、`registration_expired`（二维码过期）、`registration_failed`、`invalid_credentials`。

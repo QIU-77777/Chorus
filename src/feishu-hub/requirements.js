@@ -3,7 +3,7 @@
  * 清单是纯数据：向导、权限检测、「复制权限清单」都读这一份，改清单只改这里。
  */
 
-/** required:false 的权限缺失时不阻塞向导，只在 data 里提示 */
+/** required:false 的权限缺失时不阻塞任务执行，但向导权限步骤会列出所缺项与用途，需用户确认「仍然继续」才跳过 */
 export const SCOPES = [
   { scope: 'im:message', reason: '收发消息、更新卡片', required: true },
   { scope: 'im:message:send_as_bot', reason: '以机器人身份发消息', required: true },

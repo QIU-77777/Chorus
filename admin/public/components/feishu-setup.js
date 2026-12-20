@@ -111,6 +111,17 @@ export function FeishuSetup({ value = null, compact = false, autoStart = true, o
     setRechecking(false)
   }
 
+  const continueWithoutOptional = async () => {
+    setRechecking(true)
+    try {
+      await api.flowInput(flow.id, { confirm: true })
+    } catch (err) {
+      setError(err)
+    } finally {
+      setRechecking(false)
+    }
+  }
+
   const progress = (f) => {
     const d = f.data || {}
     if (f.state === 'failed') {
@@ -146,12 +157,20 @@ export function FeishuSetup({ value = null, compact = false, autoStart = true, o
           <span class="grow"><strong>${t.feishu.permTitle}</strong></span><${Hint} text=${t.feishu.permHint} />
         </div>
         <p class="muted">${t.feishu.permText}</p>
+        ${d.optionalOnly ? html`<p class="muted">${t.feishu.permOptionalOnly}</p>` : null}
         ${(d.missingScopes || []).length
           ? html`<div class="stack-sm">
               <span class="label">${t.feishu.permScopes}</span>
               <div class="chips">
                 ${d.missingScopes.map((s) => html`<span class="chip" key=${s}>${s}</span>`)}
               </div>
+            </div>`
+          : null}
+        ${(d.missingOptionalDetails || []).length
+          ? html`<div class="stack-sm">
+              <span class="label">${t.feishu.permOptionalScopes}</span>
+              ${d.missingOptionalDetails.map((x) => html`<div class="muted" key=${x.scope}><code>${x.scope}</code> · ${x.reason}</div>`)}
+              <span class="muted">${t.feishu.permOptionalHint}</span>
             </div>`
           : null}
         ${(d.missingEvents || []).length
@@ -168,6 +187,7 @@ export function FeishuSetup({ value = null, compact = false, autoStart = true, o
             ? html`<a class="btn" href=${d.consoleUrl} target="_blank" rel="noopener noreferrer">${t.feishu.permConsole}</a>`
             : null}
           <button class="btn btn-primary" onClick=${recheck} disabled=${rechecking}>${t.feishu.permRecheck}</button>
+          ${d.optionalOnly ? html`<button class="btn" onClick=${continueWithoutOptional} disabled=${rechecking}>${t.feishu.permContinue}</button>` : null}
         </div>
       </div>`
     }
@@ -187,6 +207,7 @@ export function FeishuSetup({ value = null, compact = false, autoStart = true, o
         </div>
         <button class="btn btn-sm" onClick=${startScan}>${compact ? t.feishu.replace : t.feishu.restart}</button>
       </div>
+      ${result.ownerOpenId ? null : html`<div class="banner banner-warn" data-testid="feishu-owner-hint">${t.feishu.existingOwnerHint}</div>`}
     </div>`
   }
 

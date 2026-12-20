@@ -559,7 +559,9 @@ export const coreHandlers = {
     if (inlineEnv) ctx.environments.validate(inlineEnv)
     normalizeProfile(body.profile)
 
-    // 成员自己的密钥过户到成员作用域，环境变量过户到 env-<环境 id> 作用域
+    // 先统一预检全部暂存引用，再按作用域过户：任一密钥失效都不会提前消耗掉另一个
+    const adoptionInput = inlineEnv ? { environment: inlineEnv, member: memberBody } : { member: memberBody }
+    await ctx.flows.assertAdoptable(adoptionInput)
     const adoptedEnv = inlineEnv ? await ctx.flows.adoptSecrets(inlineEnv, `env-${envId}`) : null
     const adopted = await ctx.flows.adoptSecrets(memberBody, id)
     let m

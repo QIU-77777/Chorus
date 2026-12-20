@@ -13,8 +13,8 @@ import { createGithubApi, GithubError } from './api.js'
 
 /** 剩余时间少于此值就换新的，避开时钟偏差导致的临界失败 */
 export const REFRESH_MARGIN_MS = 5 * 60_000
-/** JWT 有效期：GitHub 规定最长 10 分钟 */
-const JWT_TTL_SEC = 600
+/** JWT 有效期：GitHub 规定最长 10 分钟；留 2 分钟余量，避免本机时钟比 GitHub 快时被判 exp 超出上限 */
+const JWT_TTL_SEC = 480
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url')
 

@@ -3,8 +3,9 @@
  * 模式：POST 创建 flow → 立即返回 Flow（202）→ 前端轮询 GET /api/flows/:id，或订阅 SSE `flow.updated`。
  *
  * 密钥暂存：向导拿到的 appSecret / 私钥先存到作用域 `_flow-<flowId>`，flow 结果里只回引用；
- * 创建成员时引用被「过户」到成员作用域（adoptSecrets）。没被过户的暂存密钥在 flow 终止后清理，
- * 崩溃遗留的由启动时的日志清扫处理，保证系统钥匙串里不会堆积孤儿条目。
+ * 创建成员时引用被「过户」到成员作用域（adoptSecrets）。手填暂存的密钥（_flow-s 作用域）
+ * 按 TTL 保留并在守护进程重启后恢复，避免重启让向导里已填好的凭证失效；过期后由清扫删除。
+ * 没被过户的 flow 作用域密钥在 flow 终止或重启时清理，保证系统钥匙串里不会堆积孤儿条目。
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
@@ -12,10 +13,27 @@ import { ApiError } from './api-error.js'
 import { atomicWriteJson, isInternalScope, makeSecretRef, parseSecretRef } from '../platform/common.js'
 
 const TERMINAL = new Set(['done', 'failed', 'cancelled'])
+/** 手填暂存密钥的作用域（_flow-s<hex>），与 flow 自身作用域（_flow-fl<hex>）区分 */
+const STAGED_SCOPE_RE = /^secret:\/\/_flow-s[0-9a-f]+\//
 export const FLOW_TTL_MS = 60 * 60_000
 /** 终态后保留多久：给前端读结果、创建成员留时间 */
 export const FLOW_RETAIN_MS = 30 * 60_000
 export const STAGE_TTL_MS = 30 * 60_000
+
+/** 暂存字段路径 → 用户能看懂的密钥名称与所在向导步骤 */
+function describeStagedField(path) {
+  const p = String(path || '').replace(/^(member|environment)\./, '')
+  if (p === 'feishu.appSecretRef') return '飞书 App Secret（连接 → 飞书）'
+  if (p === 'github.app.privateKeyRef') return 'GitHub App 私钥（连接 → GitHub）'
+  if (p === 'github.pat.tokenRef') return 'GitHub 个人令牌（连接 → GitHub）'
+  if (/^env\[\d+\]\.valueRef$/.test(p)) return '环境变量密钥（环境 → 共享变量）'
+  return p || '密钥'
+}
+
+function expiredSecretError(path) {
+  const label = describeStagedField(path)
+  return new ApiError(400, 'secret_ref_expired', `暂存的「${label}」已过期，请回到对应步骤重新填写`, { field: path, label })
+}
 
 /**
  * @typedef {'pending'|'running'|'awaiting_user'|'done'|'failed'|'cancelled'} FlowState
@@ -68,23 +86,35 @@ export class FlowManager {
     return { ref, expiresAt: this.staged.get(ref) }
   }
 
-  /** 启动时清理上次崩溃遗留的暂存密钥 */
+  /** 启动时恢复未过期的手填暂存密钥，清理其他上次运行遗留的密钥 */
   async sweepOrphans() {
     if (!this.layout || !this.secrets || !existsSync(this.layout.flowSecretsJson)) return 0
-    let refs = []
+    let journal = {}
     try {
-      refs = JSON.parse(readFileSync(this.layout.flowSecretsJson, 'utf8')).refs || []
+      journal = JSON.parse(readFileSync(this.layout.flowSecretsJson, 'utf8')) || {}
     } catch {
       /* 损坏则忽略 */
     }
+    const refs = Array.isArray(journal.refs) ? journal.refs : []
+    const savedStaged = journal.staged && typeof journal.staged === 'object' ? journal.staged : {}
+    const legacy = !(journal.version >= 2)
+    const now = this.now()
+    const keep = new Map()
     let n = 0
     for (const ref of refs) {
+      // v1 日志没有记录过期时间：按手填暂存引用的命名（_flow-s<hex>）识别，按一个 TTL 恢复
+      const exp = typeof savedStaged[ref] === 'number' ? savedStaged[ref] : legacy && STAGED_SCOPE_RE.test(ref) ? now + STAGE_TTL_MS : 0
+      if (exp > now && (await this.secrets.get(ref).catch(() => null)) != null) {
+        keep.set(ref, exp)
+        continue
+      }
       try {
         if (await this.secrets.delete(ref)) n++
       } catch {
         /* 删不掉就算了，下次不再重复记录 */
       }
     }
+    this.staged = keep
     this.#saveJournal()
     return n
   }
@@ -96,7 +126,13 @@ export class FlowManager {
     return refs
   }
   #saveJournal() {
-    if (this.layout) atomicWriteJson(this.layout.flowSecretsJson, { version: 1, refs: this.#journalRefs() })
+    if (this.layout) {
+      atomicWriteJson(this.layout.flowSecretsJson, {
+        version: 2,
+        refs: this.#journalRefs(),
+        staged: Object.fromEntries([...this.staged].map(([ref, expiresAt]) => [ref, expiresAt])),
+      })
+    }
   }
 
   startSweeper(intervalMs = 60_000) {
@@ -141,8 +177,7 @@ export class FlowManager {
       await this.#disposeSecrets(f)
     }
     this.flows.clear()
-    for (const ref of this.staged.keys()) await this.secrets?.delete(ref).catch(() => {})
-    this.staged.clear()
+    // 手填暂存密钥不随优雅停机删除：重启后未过期的由 sweepOrphans 恢复，过期由 sweeper 清理
     clearInterval(this.timer)
     this.timer = null
   }
@@ -268,14 +303,45 @@ export class FlowManager {
     return publicView(rec.view)
   }
 
+  /** 只校验对象里的暂存密钥是否都还可用，不做过户；供需要分作用域过户的调用方先统一预检 */
+  async assertAdoptable(obj) {
+    const check = async (v, path) => {
+      if (typeof v === 'string' && v.startsWith('secret://')) {
+        let p
+        try {
+          p = parseSecretRef(v)
+        } catch {
+          return
+        }
+        if (!isInternalScope(p.scope) || !p.scope.startsWith('_flow-')) return
+        const flowId = p.scope.slice('_flow-'.length)
+        const rec = this.flows.get(flowId)
+        if (!(rec?.secrets.has(v) || this.staged.has(v))) throw expiredSecretError(path)
+        if ((await this.secrets.get(v)) == null) throw expiredSecretError(path)
+        return
+      }
+      if (Array.isArray(v)) {
+        for (let i = 0; i < v.length; i++) await check(v[i], `${path}[${i}]`)
+        return
+      }
+      if (v && typeof v === 'object') {
+        for (const [k, x] of Object.entries(v)) await check(x, path ? `${path}.${k}` : k)
+      }
+    }
+    await check(obj, '')
+  }
+
   /**
    * 创建成员时调用：把向导暂存引用过户到成员作用域，返回改写后的对象。
-   * 非 `_flow-` 引用原样保留。
+   * 非 `_flow-` 引用原样保留。整批引用先全部校验，再统一写入与删除。
    * @param {object} obj 含 secret:// 字符串的任意 JSON
    * @param {string} memberId
    */
   async adoptSecrets(obj, memberId) {
-    const walk = async (v, path) => {
+    /** @type {Map<string, {value:string, dest:string, flowId:string}>} */
+    const moves = new Map()
+    // 第一遍只校验并读取全部引用，不改动密钥存储：任何一个失效都不会让前面的引用被提前消耗
+    const scan = async (v, path) => {
       if (typeof v === 'string' && v.startsWith('secret://')) {
         let p
         try {
@@ -287,26 +353,44 @@ export class FlowManager {
         const flowId = p.scope.slice('_flow-'.length)
         const rec = this.flows.get(flowId)
         const owned = rec?.secrets.has(v) || this.staged.has(v)
-        if (!owned) throw new ApiError(400, 'secret_ref_expired', `向导暂存的密钥已失效，请重新验证（${path}）`, { field: path })
-        const value = await this.secrets.get(v)
-        if (value == null) throw new ApiError(400, 'secret_ref_expired', `向导暂存的密钥已失效，请重新验证（${path}）`, { field: path })
-        const dest = makeSecretRef(memberId, p.key)
-        await this.secrets.set(dest, value)
-        await this.secrets.delete(v)
-        rec?.secrets.delete(v)
-        this.staged.delete(v)
-        this.#saveJournal()
-        return dest
+        if (!owned) throw expiredSecretError(path)
+        if (!moves.has(v)) {
+          const value = await this.secrets.get(v)
+          if (value == null) throw expiredSecretError(path)
+          moves.set(v, { value, dest: makeSecretRef(memberId, p.key), flowId })
+        }
+        return v
       }
-      if (Array.isArray(v)) return Promise.all(v.map((x, i) => walk(x, `${path}[${i}]`)))
+      if (Array.isArray(v)) {
+        const out = []
+        for (let i = 0; i < v.length; i++) out.push(await scan(v[i], `${path}[${i}]`))
+        return out
+      }
       if (v && typeof v === 'object') {
         const out = {}
-        for (const [k, x] of Object.entries(v)) out[k] = await walk(x, path ? `${path}.${k}` : k)
+        for (const [k, x] of Object.entries(v)) out[k] = await scan(x, path ? `${path}.${k}` : k)
         return out
       }
       return v
     }
-    return walk(obj, '')
+    const scanned = await scan(obj, '')
+    if (!moves.size) return scanned
+    // 第二遍先写入目标作用域，再删除暂存源，最后把返回值里的引用替换为新引用
+    for (const { value, dest } of moves.values()) await this.secrets.set(dest, value)
+    for (const [ref, { flowId }] of moves) {
+      await this.secrets.delete(ref)
+      this.flows.get(flowId)?.secrets.delete(ref)
+      this.staged.delete(ref)
+    }
+    this.#saveJournal()
+    const written = new Map([...moves].map(([ref, { dest }]) => [ref, dest]))
+    const rewrite = (v) => {
+      if (typeof v === 'string') return written.get(v) ?? v
+      if (Array.isArray(v)) return v.map(rewrite)
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, rewrite(x)]))
+      return v
+    }
+    return rewrite(scanned)
   }
 }
 

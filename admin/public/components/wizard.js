@@ -27,6 +27,16 @@ import { thoughtName } from '../core/activity.js'
 const STEPS = ['identity', 'brain', 'environment', 'connections', 'confirm']
 const GITHUB_OFF = { mode: 'off', gitName: null, gitEmail: null, app: null, pat: null }
 
+/** 把后端返回的密钥字段路径翻译成用户看得懂的密钥名称和向导步骤 */
+function expiredInfo(field) {
+  const p = String(field || '').replace(/^(member|environment)\./, '')
+  if (p === 'feishu.appSecretRef') return { label: t.wizard.secretFeishu, step: 'connections' }
+  if (p === 'github.app.privateKeyRef') return { label: t.wizard.secretGithubKey, step: 'connections' }
+  if (p === 'github.pat.tokenRef') return { label: t.wizard.secretGithubToken, step: 'connections' }
+  if (/^env\[\d+\]\.valueRef$/.test(p)) return { label: t.wizard.secretEnv, step: 'environment' }
+  return { label: p || t.wizard.secretUnknown, step: null }
+}
+
 /** 第一步：决定 Bot 的名称与头像（内置预设或本地智能体品牌头像）。 */
 function IdentityStep({ name, onName, avatar, onAvatar }) {
   return html`<${IdentityFields} name=${name} onName=${onName} avatar=${avatar} onAvatar=${onAvatar} />`
@@ -269,7 +279,16 @@ export function Wizard({ route }) {
       navigate(`/m/${encodeURIComponent(member.id)}`)
     } catch (err) {
       setCreating(false)
-      setError(err.code === 'secret_ref_expired' ? t.wizard.expired : `${t.wizard.createFailed}：${err.message}`)
+      if (err.code === 'secret_ref_expired') {
+        const info = expiredInfo(err.data?.field)
+        const stepName = info.step ? t.wizard.steps[info.step] : ''
+        setError({
+          text: stepName
+            ? t.wizard.expiredStep.replace('{name}', info.label).replace('{step}', stepName)
+            : err.message || t.wizard.expired,
+          step: info.step,
+        })
+      } else setError({ text: `${t.wizard.createFailed}：${err.message}` })
     }
   }
 
@@ -302,7 +321,10 @@ export function Wizard({ route }) {
               <${ConfirmView} name=${name} avatar=${avatar} feishu=${feishu} brain=${brain} env=${env} github=${github} />
             </div>
           </div>
-          <div id="wz-error">${error ? html`<div class="banner banner-error" role="alert">${error}</div>` : null}</div>
+          <div id="wz-error">${error ? html`<div class="banner banner-error" role="alert">
+            <span>${typeof error === 'string' ? error : error.text}</span>
+            ${typeof error === 'object' && error.step ? html`<button class="btn btn-sm" type="button" onClick=${() => go(STEPS.indexOf(error.step))}>${t.wizard.expiredGo.replace('{step}', t.wizard.steps[error.step])}</button>` : null}
+          </div>` : null}</div>
         </div>
         <div class="wizard-foot">
           <button class="btn btn-ghost" onClick=${leave}>${t.wizard.leave}</button>
@@ -343,5 +365,6 @@ function ConfirmView({ name, avatar, feishu, brain, env, github }) {
       ${row(t.wizard.summary.dirs, dirs.length ? dirs.map((dir) => pathBase(dir.path)).join('、') : '—')}
       ${row(t.wizard.summary.github, ghText)}
     </div>
+    ${feishu && !feishu.ownerOpenId ? html`<div class="banner banner-warn" data-testid="wizard-owner-hint">${t.feishu.existingOwnerHint}</div>` : null}
   </div>`
 }
