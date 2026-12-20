@@ -6,7 +6,7 @@
 
 | 文件 | 职责 |
 |---|---|
-| `index.js` | 模块工厂 `createIdentityModule(ctx, opts?)`；`opts` 只用于测试注入 GitHub 地址 |
+| `index.js` | 模块工厂 `createIdentityModule(ctx, opts?)`；`opts` 用于测试注入 GitHub 地址、刷新周期与时钟；`start()` 启动宿主侧令牌缓存刷新定时器 |
 | `identity-env.js` | `buildEnv` / `prepareSandbox` / `describe` / `teardownSandbox` |
 | `sandbox.js` | 沙盒目录与白名单链接（目录符号链接，Windows 用目录联接；文件按 符号链接 → 硬链接 → 复制 回退） |
 | `passthrough.json` + `passthrough.js` | 各 ACP 智能体登录数据白名单，键为注册表条目 id，每项写明依据与置信度 |
@@ -14,7 +14,7 @@
 | `env-vars.js` | 环境变量 CRUD |
 | `github/api.js` | GitHub REST 客户端（地址与 fetch 可注入） |
 | `github/token.js` | JWT、installation token、磁盘缓存、成员令牌解析 |
-| `github/shims.js` + `github/cli.mjs` | gh 包装脚本（Windows 为 `.cmd`）与 git 凭证助手；独立短命进程，运行时读取成员密钥 |
+| `github/shims.js` + `github/cli.mjs` | gh 包装脚本（Windows 为 `.cmd`）与 git 凭证助手；独立短命进程，只读宿主维护的明文令牌缓存 |
 | `github/service.js` | 手填 App / PAT 校验、成员 GitHub 状态、安装与仓库 |
 | `github/app-flow.js` | App Manifest 流程与 `/github/*` 页面 |
 | `routes.js` | 路由表 |
@@ -26,7 +26,8 @@
 - 只设 `HOME` 时 lark-cli 使用 `$HOME/.lark-cli`，不是 `.config/lark-cli`，所以必须显式设置 `LARKSUITE_CLI_CONFIG_DIR`。
 - 用 `LARKSUITE_CLI_APP_ID` / `LARKSUITE_CLI_APP_SECRET` 环境变量提供凭证时，lark-cli 把凭证视为外部提供，`config`、`auth` 子命令不可用，且机器人调用报 `token_missing`。因此成员配置目录里写 `config.json`（权限 600，每次启动内容不同才重写）。
 - macOS 的 `security` 命令与系统接口按 `$HOME/Library/Keychains` 查找登录钥匙串。`HOME` 改成沙盒后，同一条目返回 exit 44（找不到）；把真实 `~/Library/Keychains` 链接进沙盒后恢复正常。所以把钥匙串存放登录状态的智能体（`keychain:true`）在 macOS 上额外透传 `Library/Keychains`。
-- 凭证助手与 gh 包装脚本在沙盒 HOME 下运行，读取成员密钥时用 `--real-home` 还原 `HOME` 再调用 `security`。
+- 凭证助手与 gh 包装脚本在沙盒 HOME 下运行。macOS 上宿主的 `cli.mjs` 不再直接访问 Keychain：宿主在 `buildEnv` 解析令牌时把明文令牌缓存写到成员目录，identity 模块运行期间每 60 秒刷新运行中成员的缓存；短命 CLI 只读缓存，避免 Windows 沙盒用户（如 `CodexSandboxOffline`）无法解密宿主用户 DPAPI 密文的问题。
+- Windows `gh.cmd` 的 `for /f` 若命令以引号开头会被 `cmd.exe` 剥掉首尾引号，把含空格的 node 路径拆坏；生成脚本时整条反引号命令外再包一层引号（`` ""C:\Program Files\nodejs\node.exe" ..." ``）。
 
 ## 威胁模型
 

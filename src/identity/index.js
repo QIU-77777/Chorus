@@ -10,16 +10,23 @@ import { createEnvVars } from './env-vars.js'
 import { createGithubApi } from './github/api.js'
 import { createGithubService } from './github/service.js'
 import { createAppFlows } from './github/app-flow.js'
+import { readCachedMemberToken, resolveMemberToken, REFRESH_MARGIN_MS } from './github/token.js'
+
+/** 宿主刷新运行中成员 GitHub 令牌缓存的周期：令牌 1 小时有效，提前 5 分钟换新，1 分钟轮询足够 */
+export const TOKEN_REFRESH_INTERVAL_MS = 60_000
 
 /**
  * @param {DaemonContext} ctx
- * @param {{githubApiBase?:string, githubWebBase?:string, fetchImpl?:typeof fetch, githubPollMs?:number, realEnv?:Record<string,string|undefined>, nodePath?:string}} [opts] 测试注入
+ * @param {{githubApiBase?:string, githubWebBase?:string, fetchImpl?:typeof fetch, githubPollMs?:number, realEnv?:Record<string,string|undefined>, nodePath?:string, tokenRefreshMs?:number, now?:()=>number}} [opts] 测试注入
  * @returns {import('../daemon/context.js').IdentityModule}
  */
 export function createIdentityModule(ctx, opts = {}) {
   const secrets = createSecretsApi({ platform: ctx.platform, flows: ctx.flows })
   const github = { apiBase: opts.githubApiBase, fetchImpl: opts.fetchImpl }
   const api = createGithubApi({ apiBase: opts.githubApiBase, fetchImpl: opts.fetchImpl })
+  const tokenCachePath = (id) => join(ctx.layout.memberHome(id), '.config', 'chorus', 'github-token.json')
+  const now = opts.now || Date.now
+  const refreshIntervalMs = opts.tokenRefreshMs ?? TOKEN_REFRESH_INTERVAL_MS
   const identity = createIdentityEnv({
     platform: ctx.platform,
     layout: ctx.layout,
@@ -36,7 +43,59 @@ export function createIdentityModule(ctx, opts = {}) {
     envVars: createEnvVars(ctx, { secrets }),
     appFlows: createAppFlows(ctx, { api, webBase: opts.githubWebBase, pollMs: opts.githubPollMs }),
     githubService: createGithubService({ api, secrets }),
-    tokenCachePath: (id) => join(ctx.layout.memberHome(id), '.config', 'chorus', 'github-token.json'),
+    tokenCachePath,
   })
-  return { routes, identity, async start() {}, async stop() {} }
+
+  const failedRefresh = new Set()
+  /**
+   * 宿主侧刷新运行中成员的明文令牌缓存。
+   * 沙盒里的 gh 包装脚本 / git 凭证助手只读缓存，不做 DPAPI/Keychain 解密；
+   * App 的私钥解密和 installation token 换新都由宿主用户在这里完成。
+   */
+  async function refreshRunningTokens() {
+    if (!ctx.members || typeof ctx.members.list !== 'function') return
+    for (const member of ctx.members.list()) {
+      if (!member.enabled || !member.github || member.github.mode === 'off') continue
+      if (ctx.supervisor?.isRunning && !ctx.supervisor.isRunning(member.id)) continue
+      try {
+        const cachePath = tokenCachePath(member.id)
+        // App 缓存还够新就不碰密钥存储与 GitHub；PAT 不会过期，但可能被替换，每轮重读以更新缓存
+        if (member.github.mode !== 'pat' && readCachedMemberToken({ member, cachePath, now, minRemainingMs: REFRESH_MARGIN_MS })) {
+          failedRefresh.delete(member.id)
+          continue
+        }
+        await resolveMemberToken({ member, secrets, cachePath, api, now })
+        failedRefresh.delete(member.id)
+      } catch (err) {
+        // 同一成员持续失败（例如断网）只记一次，恢复后再失败会重新提示
+        if (!failedRefresh.has(member.id)) {
+          failedRefresh.add(member.id)
+          ctx.logger?.warn?.(`刷新成员 ${member.id} 的 GitHub 令牌缓存失败：${err.message}`)
+        }
+      }
+    }
+  }
+  let timer = null
+  let refreshing = null
+
+  return {
+    routes,
+    identity,
+    async start() {
+      if (timer || !ctx.members || !(refreshIntervalMs > 0)) return
+      timer = setInterval(() => {
+        // 上一轮还没跑完（例如 GitHub 不可达正在等超时）就跳过本次，避免叠请求
+        if (refreshing) return
+        refreshing = refreshRunningTokens()
+          .catch((err) => ctx.logger?.warn?.(`刷新 GitHub 令牌缓存失败：${err.message}`))
+          .finally(() => { refreshing = null })
+      }, refreshIntervalMs)
+      timer.unref?.()
+    },
+    async stop() {
+      if (timer) clearInterval(timer)
+      timer = null
+      if (refreshing) await refreshing
+    },
+  }
 }

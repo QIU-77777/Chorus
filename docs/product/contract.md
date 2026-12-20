@@ -787,6 +787,8 @@ Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任�
 
 CLI 可用性：`buildEnv` 现读 `settings.larkCliPath`，并通过 `getEnvironment`（`ctx.environments.get`）取环境的共享变量；成员引用的环境不存在时抛 `env_not_found`。可用的自定义 CLI 所在目录优先于 `<CHORUS_HOME>/tools/lark-cli/node_modules/.bin`，两者进入沙盒 PATH 并去重；对应 CLI 文件不存在时不添加目录。Windows 使用 `.cmd` 文件、Windows 目录解析与分号分隔。独立 HOME、`FEISHU_APP_ID/FEISHU_APP_SECRET/FEISHU_DOMAIN`、`LARKSUITE_CLI_CONFIG_DIR` 与 lark-cli 配置中的 `strictMode:'bot'` 保持不变。命令通过当前 CLI 的 `--help` 查询，CLI 的 execute 类权限请求仍遵守成员的 `askKinds`。
 
+GitHub 令牌缓存：`resolveMemberToken` 把当前令牌写到成员目录的 `.config/chorus/github-token.json`（App 与 PAT 都写）。identity 模块 `start()` 后每 60 秒按需刷新运行中成员的缓存：App 缓存缺失或剩余不足 5 分钟时由宿主用户解密私钥并换新 installation token；PAT 每轮重读以跟随密钥替换。`gh` 包装脚本与 git 凭证助手调用的 `github/cli.mjs` 只读这份明文缓存，不在沙盒进程里访问 DPAPI/Keychain；Windows 沙盒用户与宿主用户不同时仍可刷新令牌。缓存缺失、过期或与当前配置不匹配时 CLI 返回明确错误且不输出旧令牌。
+
 约束：`buildEnv` 对任一密钥读取失败时抛出带 `code`（如 `secret_missing`）的错误，由 supervisor 记入状态；不得静默降级为守护进程自身环境。
 
 ### 6.3 FeishuHub（T3）与 Workspace 抽象

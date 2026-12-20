@@ -34,7 +34,7 @@ export function credentialHelperValue(o) {
 
 /**
  * 写 gh 包装脚本，返回脚本所在目录；找不到真实 gh 时返回 ''。
- * 每次调用现取有效令牌再转交真实 gh；取不到时不设置 GH_TOKEN，让 gh 自己报认证错误。
+ * 每次调用读取宿主守护进程维护的令牌缓存再转交真实 gh；取不到时不设置 GH_TOKEN，让 gh 自己报认证错误。
  */
 export function writeGhShim({ binDir, realGh, platformId, nodePath, ...rest }) {
   if (!realGh) return ''
@@ -44,10 +44,13 @@ export function writeGhShim({ binDir, realGh, platformId, nodePath, ...rest }) {
   let content
   if (platformId === 'win32') {
     file = join(binDir, 'gh.cmd')
+    // cmd 执行 for /f 反引号里的命令时，若命令以引号开头会剥掉首尾引号；
+    // 整条命令外再包一层引号，含空格的 node 路径才不会被拆成 D:\Software。
+    const command = `${cmdq(nodePath)} ${cmdq(GITHUB_CLI)} token ${args.map(cmdq).join(' ')}`
     content = [
       '@echo off',
-      'rem 成员的 gh：每次调用现取有效令牌，启动时导出的 GH_TOKEN 一小时后会过期。',
-      `for /f "usebackq delims=" %%T in (\`${cmdq(nodePath)} ${cmdq(GITHUB_CLI)} token ${args.map(cmdq).join(' ')}\`) do set "GH_TOKEN=%%T"`,
+      'rem 成员的 gh：每次调用读取守护进程维护的令牌缓存，启动时导出的 GH_TOKEN 一小时后会过期。',
+      `for /f "usebackq delims=" %%T in (\`"${command}"\`) do set "GH_TOKEN=%%T"`,
       `${cmdq(realGh)} %*`,
       'exit /b %errorlevel%',
       '',
@@ -56,7 +59,7 @@ export function writeGhShim({ binDir, realGh, platformId, nodePath, ...rest }) {
     file = join(binDir, 'gh')
     content = [
       '#!/bin/sh',
-      '# 成员的 gh：每次调用现取有效令牌，启动时导出的 GH_TOKEN 一小时后会过期。',
+      '# 成员的 gh：每次调用读取宿主守护进程维护的令牌缓存，启动时导出的 GH_TOKEN 一小时后会过期。',
       '# 取令牌失败时错误信息写到 stderr，gh 随后会自己报认证错误。',
       `tok="$(${shq(nodePath)} ${shq(GITHUB_CLI)} token ${args.map(shq).join(' ')})"`,
       '[ -n "$tok" ] && export GH_TOKEN="$tok"',
