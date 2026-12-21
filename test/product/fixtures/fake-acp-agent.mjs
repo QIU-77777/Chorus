@@ -8,6 +8,9 @@
  *   FAKE_AUTH           agent（默认，authMethods 为 agent 类型）| terminal（终端类型）| none
  *   FAKE_RESUME         =1：声明 sessionCapabilities.resume；否则只声明 loadSession
  *   FAKE_BANNER         =1：启动时往 stdout 打印一行非 JSON 横幅
+ *   FAKE_INIT_DELAY_MS   延迟 initialize 的响应（模拟 npx 冷装慢启动）
+ *   FAKE_INIT_EXIT       =1：读到 initialize 前就退出（模拟残缺缓存导致适配器 import 失败）
+ *   FAKE_INIT_EXIT_ONCE  标记文件路径：文件存在时退出一次并删除标记（测试「清理后重试成功」）
  *   FAKE_BACKGROUND_FOLLOWUP_DELAY_MS  后台续接文字延迟（默认 80ms）
  *   FAKE_CANCEL_RESIDUAL_MS  取消后残余文字延迟（默认 80ms）
  *   FAKE_TOOL_FINAL_DELAY_MS  普通工具完成后的最终文字延迟（默认 120ms）
@@ -48,9 +51,17 @@
  *   其他     回复 "echo: <原文>"，分两块流式输出
  */
 import { Readable, Writable } from 'node:stream'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import * as acp from '@agentclientprotocol/sdk'
+
+// 模拟 npx 适配器因残缺缓存 import 失败：没响应 initialize 就退出。
+// FAKE_INIT_EXIT_ONCE 给出标记文件：只在文件还在时退出一次（并删掉标记），之后正常启动。
+if (process.env.FAKE_INIT_EXIT === '1' || (process.env.FAKE_INIT_EXIT_ONCE && existsSync(process.env.FAKE_INIT_EXIT_ONCE))) {
+  if (process.env.FAKE_INIT_EXIT_ONCE) rmSync(process.env.FAKE_INIT_EXIT_ONCE, { force: true })
+  process.stderr.write("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '@anthropic-ai/claude-agent-sdk/sdk.mjs'\n")
+  process.exit(1)
+}
 
 const stateDir = process.env.FAKE_STATE_DIR || ''
 const requireAuth = process.env.FAKE_REQUIRE_AUTH === '1'
@@ -84,6 +95,9 @@ class FakeAgent {
   }
 
   async initialize(params) {
+    // 模拟冷装慢启动：initialize 响应前先等一段时间
+    const initDelay = Number(process.env.FAKE_INIT_DELAY_MS)
+    if (Number.isFinite(initDelay) && initDelay > 0) await sleep(initDelay)
     log({ m: 'initialize', params })
     const authMethods =
       authMode === 'none'

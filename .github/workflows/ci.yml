@@ -53,18 +53,23 @@ jobs:
         run: npm pack --dry-run
 
   # Windows 全量产品测试：平台层用例（盘符、junction、PATHEXT、DPAPI、.cmd 垫片）
-  # 与跨平台用例都在这条真实 Windows 环境上跑；playwright-core 由 npm ci 安装，
-  # 浏览器优先使用 windows-latest 自带的 Chrome / Edge，缺失时相关用例按原因 skip。
+  # 与跨平台用例都在真实 Windows 环境上按 Node 20/22 两格跑；playwright-core 由 npm ci
+  # 安装，浏览器优先使用 windows-latest 自带的 Chrome / Edge，缺失时相关用例按原因 skip。
   windows-product:
-    name: windows-latest / 全量产品测试
+    name: windows-latest / Node ${{ matrix.node }} / 全量产品测试
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      # 两格独立结算：Node 20 失败不影响 Node 22 的结果与排障日志。
+      fail-fast: false
+      matrix:
+        node: [20, 22]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - name: 安装依赖

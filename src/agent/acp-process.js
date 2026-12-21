@@ -144,6 +144,15 @@ export class AcpProcess extends EventEmitter {
       ])
     } catch (err) {
       initP.catch(() => {})
+      // SDK 在进程死掉时只会报「ACP connection closed」，真实原因（比如残缺缓存的 import
+      // 失败）在 stderr 里。等一下退出信息，换成带退出码与 stderr 尾部的 exited_early，
+      // 上层（driver 的残缺缓存清理）才能把它与普通连接问题区分开。
+      if (!err.code && /connection closed/i.test(String(err.message)) && !this.exited) {
+        const info = await Promise.race([this.exitPromise, new Promise((r) => setTimeout(() => r(null), 250))])
+        if (info) {
+          err = Object.assign(new Error(`智能体在初始化时退出（${info.signal || `code ${info.code}`}）${this.#stderrHint()}`), { code: 'exited_early' })
+        }
+      }
       await this.close()
       throw err
     } finally {

@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { atomicWriteJson, defaultExec } from '../platform/common.js'
-import { detectAgent, loadHints, productVersionOf } from './detect.js'
+import { detectAgent, loadHints, productVersionOf, RUNNER_LAUNCH_TIMEOUT_MS } from './detect.js'
 import { displayNameOf } from './brand.js'
 import { probeLaunch } from './probe.js'
 import { launchCandidates } from './registry.js'
@@ -256,9 +256,8 @@ function launchKey(launch) {
 /**
  * 探测超时。npx / uvx 型首次要现下载并解包适配器（claude-agent-acp 用本机 CLI 时约 71 MB、
  * 一分钟上下），25 秒的默认值必然把它判成失败；装过一次就命中缓存，1–2 秒就回。
- * 所以只给运行器型放宽，其他类型仍用探针默认值。
+ * 所以只给运行器型放宽（与成员启动共用 detect.js 的常量），其他类型仍用探针默认值。
  */
-const PROBE_RUNNER_TIMEOUT_MS = 3 * 60_000
 function probeTimeoutOf(launch) {
-  return launch?.via === 'npx' || launch?.via === 'uvx' ? PROBE_RUNNER_TIMEOUT_MS : undefined
+  return launch?.via === 'npx' || launch?.via === 'uvx' ? RUNNER_LAUNCH_TIMEOUT_MS : undefined
 }

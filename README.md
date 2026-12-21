@@ -528,7 +528,7 @@ curl -X POST http://127.0.0.1:18733/api/routines/trigger \
 | `npm run test:install` | 安装与自启相关测试（`test:product` 已包含） |
 | `npm run smoke:install` | `npm pack`、在临时目录全局安装、`chorus start`、健康检查、`chorus stop`；macOS 上再用 `install.sh` 安装一遍 |
 
-持续集成在 macOS 上使用 Node 20 与 22 运行同样的命令（[.github/workflows/ci.yml](.github/workflows/ci.yml)）。Windows 原生验证尚未加入必过矩阵。推送 `v*` 标签时，[release.yml](.github/workflows/release.yml) 把 `npm pack` 的产物 `qiu77777-chorus-${version}.tgz` 与固定别名 `chorus.tgz` 上传到 GitHub Release，不会自动执行 `npm publish`。
+持续集成在 macOS 上使用 Node 20 与 22 运行同样的命令（[.github/workflows/ci.yml](.github/workflows/ci.yml)）；Windows 在 windows-latest 上以 Node 20/22 矩阵运行全量产品测试（`windows-product` job）。推送 `v*` 标签时，[release.yml](.github/workflows/release.yml) 把 `npm pack` 的产物 `qiu77777-chorus-${version}.tgz` 与固定别名 `chorus.tgz` 上传到 GitHub Release，不会自动执行 `npm publish`。
 
 品牌名与命令名集中在 [src/brand.js](src/brand.js)，更名时同时修改 `package.json` 与 `install/` 下脚本开头的常量，`npm run test:product` 会校验它们一致。
 

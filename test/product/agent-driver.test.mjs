@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createAcpDriver } from '../../src/agent/driver.js'
+import { createAcpDriver, npxCacheDirOf } from '../../src/agent/driver.js'
 import { runLogin, shellLine } from '../../src/agent/login.js'
 import { tempHome } from './helpers.mjs'
 
@@ -913,4 +913,95 @@ test('停止：stop 之后进程已结束，进行中的回合以错误收尾', 
     assert.ok(r instanceof Error || r.stopReason === 'cancelled')
     assert.equal(s.driver.status().running, false)
   } finally { t.cleanup() }
+})
+
+// ---------- npx/uvx 型成员启动：超时对齐与残缺缓存恢复（issue #101） ----------
+
+/** 成员沙盒的环境覆盖：让驱动把 npx 缓存解析到测试目录里。
+ *  同时显式设置沙盒内的 npm_config_cache——`npm run test:product` 会把宿主的 npm_config_cache
+ *  继承进测试进程，不覆盖的话清理逻辑不应（也不会）把宿主缓存当成成员缓存来读。 */
+function sandboxEnvFor(sandbox) {
+  return process.platform === 'win32'
+    ? { LOCALAPPDATA: sandbox, npm_config_cache: join(sandbox, 'npm-cache') }
+    : { HOME: sandbox, npm_config_cache: join(sandbox, '.npm') }
+}
+
+function npxCacheDirOfSandbox(sandbox) {
+  return process.platform === 'win32' ? join(sandbox, 'npm-cache', '_npx') : join(sandbox, '.npm', '_npx')
+}
+
+test('npx 缓存解析：只接受沙盒内的 npm_config_cache，宿主注入的缓存路径不会成为清理目标', () => {
+  const win = process.platform === 'win32'
+  const sandbox = win ? 'C:\\chorus\\members\\alice\\home\\AppData\\Local' : '/chorus/members/alice/home'
+  const expected = win ? join(sandbox, 'npm-cache', '_npx') : join(sandbox, '.npm', '_npx')
+  const hostCache = win ? 'C:\\Users\\host\\AppData\\Local\\npm-cache' : '/Users/host/.npm'
+  assert.equal(npxCacheDirOf(win ? { LOCALAPPDATA: sandbox, npm_config_cache: hostCache } : { HOME: sandbox, npm_config_cache: hostCache }), expected)
+  assert.equal(npxCacheDirOf({ [win ? 'LOCALAPPDATA' : 'HOME']: sandbox }), expected)
+  // 沙盒内显式缓存路径按原样解析
+  const nested = win ? join(sandbox, 'custom-cache') : join(sandbox, 'custom-cache')
+  assert.equal(npxCacheDirOf({ [win ? 'LOCALAPPDATA' : 'HOME']: sandbox, npm_config_cache: nested }), join(nested, '_npx'))
+})
+
+test('npx 启动：初始化慢时按运行器超时等待，不受直启默认超时影响', async () => {
+  const t = tempHome()
+  // 直启默认 60ms 必杀 250ms 的慢初始化；运行器超时 1500ms 应等到它完成
+  const s = setup(t, { FAKE_INIT_DELAY_MS: '250' }, { startTimeoutMs: 60, runnerStartTimeoutMs: 1500 })
+  s.launch.via = 'npx'
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    assert.equal(s.driver.status().running, true)
+    const r = await s.driver.prompt({ sessionKey: 'slow-init', text: '你好', cwd: t.dir })
+    assert.equal(r.stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('直启不放宽：初始化慢仍按默认超时失败', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_INIT_DELAY_MS: '250' }, { startTimeoutMs: 60, runnerStartTimeoutMs: 1500 })
+  try {
+    await assert.rejects(() => s.driver.start(s.member, { env: s.env }), (e) => e.code === 'agent_start_failed' && /超时/.test(e.message))
+    assert.equal(s.driver.status().running, false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('npx 残缺缓存：初始化早退会清理成员沙盒的 _npx，下一次启动自动恢复', async () => {
+  const t = tempHome()
+  const sandbox = join(t.dir, 'sandbox')
+  const npxDir = npxCacheDirOfSandbox(sandbox)
+  mkdirSync(join(npxDir, 'abc123', 'node_modules'), { recursive: true })
+  writeFileSync(join(npxDir, 'abc123', 'node_modules', 'leftover'), 'broken')
+  const s = setup(t, { FAKE_INIT_EXIT: '1', ...sandboxEnvFor(sandbox) })
+  s.launch.via = 'npx'
+  try {
+    // 残缺缓存让适配器 import 失败：两次尝试都早退，启动报错，但缓存已被清掉
+    await assert.rejects(() => s.driver.start(s.member, { env: s.env }), (e) => e.code === 'agent_start_failed')
+    assert.equal(existsSync(npxDir), false, '残缺 _npx 目录应被清理')
+    // 直接重试：不再复用半成品目录，正常启动
+    delete s.env.FAKE_INIT_EXIT
+    await s.driver.start(s.member, { env: s.env })
+    assert.equal(s.driver.status().running, true)
+    const r = await s.driver.prompt({ sessionKey: 'k', text: '你好', cwd: t.dir })
+    assert.equal(r.stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('npx 残缺缓存：同一次启动里清理后自动重试一次即可恢复', async () => {
+  const t = tempHome()
+  const sandbox = join(t.dir, 'sandbox')
+  const npxDir = npxCacheDirOfSandbox(sandbox)
+  mkdirSync(join(npxDir, 'abc123'), { recursive: true })
+  writeFileSync(join(npxDir, 'abc123', 'leftover'), 'broken')
+  // 标记文件在时早退一次（模拟残缺缓存只在第一次触发）；清缓存重试后标记已耗掉
+  const once = join(t.dir, 'exit-once')
+  writeFileSync(once, '1')
+  const s = setup(t, { FAKE_INIT_EXIT_ONCE: once, ...sandboxEnvFor(sandbox) })
+  s.launch.via = 'npx'
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    assert.equal(s.driver.status().running, true)
+    assert.equal(existsSync(npxDir), false, '残缺 _npx 目录应被清理')
+    assert.equal(existsSync(once), false, '早退只发生一次')
+    const r = await s.driver.prompt({ sessionKey: 'k', text: '你好', cwd: t.dir })
+    assert.equal(r.stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
 })

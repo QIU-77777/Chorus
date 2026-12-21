@@ -11,6 +11,13 @@ import { BRAND } from '../brand.js'
 
 const HINTS_PATH = join(dirname(fileURLToPath(import.meta.url)), 'agent-hints.json')
 
+/**
+ * npx / uvx 型启动的初始化超时（毫秒）。首次要现下载并解包适配器（冷装可达分钟级），
+ * 30 秒的默认值会把冷装杀在半路、留下残缺的 _npx 目录；探测（catalog.probeTimeoutOf）
+ * 与成员启动（driver）共用这一个值，避免两边漂移。
+ */
+export const RUNNER_LAUNCH_TIMEOUT_MS = 3 * 60_000
+
 export function loadHints() {
   try {
     const raw = JSON.parse(readFileSync(HINTS_PATH, 'utf8'))

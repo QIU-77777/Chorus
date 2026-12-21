@@ -40,8 +40,11 @@
  * @property {(permissionRequestId:string, optionId:string|null) => boolean} answerPermission  null 表示拒绝/取消
  */
 import { EventEmitter } from 'node:events'
+import { existsSync, rmSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { ApiError } from '../daemon/api-error.js'
 import { AcpProcess, isAuthRequired } from './acp-process.js'
+import { RUNNER_LAUNCH_TIMEOUT_MS } from './detect.js'
 import { optionsFromConfig, probeLaunch } from './probe.js'
 import { runLogin } from './login.js'
 
@@ -90,6 +93,47 @@ export function buildRedactor(env = {}, extra = []) {
   return (s) => list.reduce((acc, v) => acc.split(v).join('***'), String(s))
 }
 
+/** 判断 target 是否位于 root 内（同盘符/同根时 relative 不以 .. 开头） */
+function isInsideDir(root, target) {
+  const rel = relative(resolve(root), resolve(target))
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+/** npx 的 _npx 缓存目录：按子进程自己的环境解析（成员沙盒的 HOME/LOCALAPPDATA 指向沙盒内，
+ *  所以算出来的是成员自己的缓存，不碰真实用户的那份）。显式 npm_config_cache 也只有在沙盒内时才认，
+ *  避免宿主进程继承来的 npm_config_cache 让清理误删真实用户的 npm 缓存。 */
+export function npxCacheDirOf(env = {}) {
+  const win = process.platform === 'win32'
+  const sandboxBase = win ? env.LOCALAPPDATA : env.HOME || env.USERPROFILE
+  const fallback = sandboxBase ? join(sandboxBase, win ? 'npm-cache' : '.npm', '_npx') : null
+  const explicit = env.npm_config_cache
+  if (explicit) {
+    const dir = join(explicit, '_npx')
+    return sandboxBase && isInsideDir(sandboxBase, dir) ? dir : fallback
+  }
+  return fallback
+}
+
+/**
+ * 删除残缺的 _npx 缓存目录。npx 冷装被超时杀掉时可能留下写了一半的 _npx/<hash>，
+ * 而 npx 复用该目录时不会补装缺失的包，适配器 import 失败直接早退——不清掉就永远起不来。
+ * 只删 `_npx` 这一个子目录（npm 下次启动重建），不碰缓存里的其他内容；失败只记日志。
+ * @returns {boolean} 目录存在且已删除时 true
+ */
+export function cleanNpxCache(env = {}, logger) {
+  const dir = npxCacheDirOf(env)
+  if (!dir) return false
+  try {
+    if (!existsSync(dir)) return false
+    rmSync(dir, { recursive: true, force: true })
+    logger?.info?.(`已清理可能残缺的 npx 缓存目录: ${dir}`)
+    return true
+  } catch (err) {
+    logger?.warn?.(`清理 npx 缓存目录失败: ${err.message}`)
+    return false
+  }
+}
+
 /**
  * @param {object} o
  * @param {string} o.registryId
@@ -106,9 +150,11 @@ export function buildRedactor(env = {}, extra = []) {
  * @param {number} [o.pendingToolIdleMs] 普通工具调用未更新超时
  * @param {number} [o.finalizeDebounceMs] 状态完成后的输出防抖
  * @param {number} [o.lateFollowupMs] 已结束运行接收迟到文字的时间
+ * @param {number} [o.startTimeoutMs] 直启型成员的初始化超时
+ * @param {number} [o.runnerStartTimeoutMs] npx/uvx 型成员的初始化超时（首次要冷装适配器，与探测对齐）
  * @returns {AgentDriver}
  */
-export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 15_000, backgroundWaitMs = 600_000, pendingToolIdleMs = 180_000, finalizeDebounceMs = 250, lateFollowupMs = 60_000 }) {
+export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform, logger, baseEnv = () => ({ ...process.env }), getProfile = () => null, clientVersion = '0', promptOnlyIdleMs = 15_000, emptyAnswerIdleMs = 15_000, backgroundWaitMs = 600_000, pendingToolIdleMs = 180_000, finalizeDebounceMs = 250, lateFollowupMs = 60_000, startTimeoutMs = 30_000, runnerStartTimeoutMs = RUNNER_LAUNCH_TIMEOUT_MS }) {
   const log = logger || console
   const events = new EventEmitter()
   events.setMaxListeners(50)
@@ -617,18 +663,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (starting) return starting
     starting = (async () => {
       const launch = launchFor()
-      const p = new AcpProcess({
-        command: launch.command,
-        args: launch.args,
-        env: { ...(env || baseEnv()), ...launch.env },
-        cwd: member?.agent?.cwd,
-        handlers: { sessionUpdate: onSessionUpdate, requestPermission: onRequestPermission },
-        logger: log,
-        redact,
-        platform,
-        clientVersion,
-      })
-      p.on('exit', (info) => onProcExit(p, info))
+      const childEnv = { ...(env || baseEnv()), ...launch.env }
+      // npx/uvx 型首次启动要冷装适配器（分钟级），超时与探测侧对齐；直启维持默认值
+      const timeoutMs = launch.via === 'npx' || launch.via === 'uvx' ? runnerStartTimeoutMs : startTimeoutMs
       // 当前 SDK 的 v1 ClientSideConnection 会拒绝 v2 状态通知。旁路读取这两类通知，
       // 其余更新仍由 SDK 校验；重复快照由状态机幂等处理。
       let pending = Buffer.alloc(0)
@@ -657,11 +694,41 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           }
         }
       }
+      const boot = () => {
+        const p = new AcpProcess({
+          command: launch.command,
+          args: launch.args,
+          env: childEnv,
+          cwd: member?.agent?.cwd,
+          handlers: { sessionUpdate: onSessionUpdate, requestPermission: onRequestPermission },
+          logger: log,
+          redact,
+          platform,
+          clientVersion,
+        })
+        p.on('exit', (info) => onProcExit(p, info))
+        return p.start({ timeoutMs }).then(() => {
+          p.child?.stdout.on('data', readV2States)
+          return p
+        })
+      }
+      let p = null
       try {
-        await p.start()
-        p.child?.stdout.on('data', readV2States)
+        p = await boot()
       } catch (err) {
-        throw new ApiError(500, 'agent_start_failed', `本地智能体启动失败：${err.message}`, { owner: 'T1' })
+        // npx 冷装超时被杀、或适配器因残缺 _npx 缓存 import 失败早退：清掉成员自己的
+        // _npx 残留（childEnv 的 HOME/LOCALAPPDATA 指向成员沙盒），让下一次启动全新安装，
+        // 不再复用写了一半的 _npx/<hash>。env 为空说明跑在真实环境里（没有沙盒），不动真实用户的缓存。
+        const staleNpx = launch.via === 'npx' && env && (err.code === 'init_timeout' || err.code === 'exited_early')
+        if (staleNpx) cleanNpxCache(childEnv, log)
+        // 早退多半是残缺缓存：清理后立刻重试一次；仍失败按原错误上报（下次启动也会全新安装）
+        if (staleNpx && err.code === 'exited_early') {
+          try {
+            p = await boot()
+            log.info?.('清理 npx 缓存后重试启动成功')
+          } catch { /* 沿用第一次的错误 */ }
+        }
+        if (!p) throw new ApiError(500, 'agent_start_failed', `本地智能体启动失败：${err.message}`, { owner: 'T1' })
       }
       proc = p
       return p
