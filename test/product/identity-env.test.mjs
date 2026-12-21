@@ -224,8 +224,9 @@ test('沙盒内读不到真实 HOME 的凭证；只透传本成员智能体的�
     assert.equal(readFileSync(join(hb, '.codex', 'auth.json'), 'utf8'), 'CODEX-LOGIN')
     assert.equal(existsSync(join(hb, '.claude')), false)
     assert.ok(lstatSync(join(ha, '.claude')).isSymbolicLink())
-    // Node 20 的 realpathSync 在 Windows junction 上可能保留尾部分隔符，比较前统一去掉
-    const realDir = (p) => realpathSync(p).replace(/[\\/]+$/, '')
+    // Node 20 的 realpathSync / readlinkSync 在 Windows junction 上可能保留尾部分隔符，比较前统一去掉
+    const trimSep = (p) => String(p).replace(/[\\/]+$/, '')
+    const realDir = (p) => trimSep(realpathSync(p))
     assert.equal(realDir(join(ha, '.claude')), realDir(join(s.realHome, '.claude')))
     // 钥匙串目录只在 macOS 对声明 keychain 的智能体透传（claude 是，codex 也是；opencode 不是）
     if (s.platform.id === 'darwin') assert.ok(lstatSync(join(ha, 'Library', 'Keychains')).isSymbolicLink())
@@ -234,7 +235,7 @@ test('沙盒内读不到真实 HOME 的凭证；只透传本成员智能体的�
     // 幂等：再次调用不重复创建，链接保持不变
     const again = await s.identity.prepareSandbox(alice)
     assert.deepEqual(again.created, [])
-    assert.equal(readlinkSync(join(ha, '.claude')), join(s.realHome, '.claude'))
+    assert.equal(trimSep(readlinkSync(join(ha, '.claude'))), trimSep(join(s.realHome, '.claude')))
     // 通过沙盒链接写入的是真实目录（登录刷新能回写）
     writeFileSync(join(ha, '.claude', 'new-token'), 'refreshed')
     assert.equal(readFileSync(join(s.realHome, '.claude', 'new-token'), 'utf8'), 'refreshed')
