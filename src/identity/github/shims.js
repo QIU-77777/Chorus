@@ -49,8 +49,12 @@ export function writeGhShim({ binDir, realGh, platformId, nodePath, ...rest }) {
     const command = `${cmdq(nodePath)} ${cmdq(GITHUB_CLI)} token ${args.map(cmdq).join(' ')}`
     content = [
       '@echo off',
-      'rem 成员的 gh：每次调用读取守护进程维护的令牌缓存，启动时导出的 GH_TOKEN 一小时后会过期。',
-      `for /f "usebackq delims=" %%T in (\`"${command}"\`) do set "GH_TOKEN=%%T"`,
+      'rem 成员的 gh：每次调用读取最新令牌；读取失败时清掉启动时继承的旧 GH_TOKEN，避免沿用旧身份。',
+      'set "CHORUS_GH_TOKEN_NEXT="',
+      `for /f "usebackq delims=" %%T in (\`"${command}"\`) do set "CHORUS_GH_TOKEN_NEXT=%%T"`,
+      'set "GH_TOKEN="',
+      'if defined CHORUS_GH_TOKEN_NEXT set "GH_TOKEN=%CHORUS_GH_TOKEN_NEXT%"',
+      'set "CHORUS_GH_TOKEN_NEXT="',
       `${cmdq(realGh)} %*`,
       'exit /b %errorlevel%',
       '',
@@ -59,10 +63,14 @@ export function writeGhShim({ binDir, realGh, platformId, nodePath, ...rest }) {
     file = join(binDir, 'gh')
     content = [
       '#!/bin/sh',
-      '# 成员的 gh：每次调用读取宿主守护进程维护的令牌缓存，启动时导出的 GH_TOKEN 一小时后会过期。',
+      '# 成员的 gh：每次调用读取最新令牌；读取失败时清掉启动时继承的旧 GH_TOKEN，避免沿用旧身份。',
       '# 取令牌失败时错误信息写到 stderr，gh 随后会自己报认证错误。',
       `tok="$(${shq(nodePath)} ${shq(GITHUB_CLI)} token ${args.map(shq).join(' ')})"`,
-      '[ -n "$tok" ] && export GH_TOKEN="$tok"',
+      'if [ -n "$tok" ]; then',
+      '  export GH_TOKEN="$tok"',
+      'else',
+      '  unset GH_TOKEN',
+      'fi',
       `exec ${shq(realGh)} "$@"`,
       '',
     ].join('\n')

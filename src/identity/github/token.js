@@ -6,7 +6,7 @@
  * gh 包装脚本与 git 凭证助手在每次调用时读取这份明文缓存。缓存由宿主守护进程维护
  * （启动成员时解析，运行期间定期刷新）；沙盒里的短命进程只读缓存，不做 DPAPI/Keychain 解密，
  * 这样 Windows 沙盒用户与宿主用户不同时也能刷新令牌。
- * 缓存只含令牌，不含私钥；私钥始终留在密钥存储里。
+ * 缓存只含 App 的短时 installation token，不含私钥；PAT 是长期凭证，不写这份明文缓存。
  */
 import { readFileSync, rmSync, existsSync } from 'node:fs'
 import { createSign, createPrivateKey } from 'node:crypto'
@@ -56,40 +56,47 @@ function readCache(path, appId, installationId) {
   return null
 }
 
+/** 写入失败返回告警文本而不是静默吞掉：缓存在运行时是沙盒 shim 的唯一令牌来源 */
 function writeCache(path, data) {
   try {
     atomicWriteFile(path, JSON.stringify(data), { mode: 0o600 })
+    return null
+  } catch (err) {
+    return `写入 GitHub 令牌缓存失败（${path}）：${err.message}`
+  }
+}
+
+/** 清掉成员令牌缓存；返回是否成功删除或文件本就不存在 */
+export function clearMemberTokenCache(cachePath) {
+  if (!cachePath) return false
+  try {
+    rmSync(cachePath, { force: true })
+    return true
   } catch {
-    /* 缓存写不进去不影响使用：下次再写 */
+    return false
   }
 }
 
 /**
- * 只读成员对应的明文令牌缓存，不访问密钥存储。供沙盒里的 gh 包装脚本 / git 凭证助手使用。
- * App 缓存要求 App 与安装匹配且在有效期内；PAT 缓存要求 tokenRef 匹配。
+ * 只读成员对应的 App installation token 明文缓存，不访问密钥存储。
+ * 供沙盒里的 gh 包装脚本 / git 凭证助手使用；PAT 不落明文缓存，这里始终返回 null。
+ * App 缓存要求 App 与安装匹配且在有效期内。
  * @param {{member:import('../../daemon/member-schema.js').Member, cachePath:string, now?:()=>number, minRemainingMs?:number}} o
- * @returns {{token:string, expiresAt:number|null}|null}
+ * @returns {{token:string, expiresAt:number}|null}
  */
 export function readCachedMemberToken({ member, cachePath, now = Date.now, minRemainingMs = 0 }) {
   const g = member?.github
-  if (!cachePath || !g || g.mode === 'off') return null
+  if (!cachePath || !g || g.mode !== 'app') return null
   const d = readCacheData(cachePath)
   if (!d || typeof d.token !== 'string' || !d.token) return null
   const at = typeof now === 'function' ? now() : now
-  if (g.mode === 'pat') {
-    if (d.mode !== 'pat' || String(d.tokenRef || '') !== String(g.pat?.tokenRef || '')) return null
-    return { token: d.token, expiresAt: null }
-  }
-  if (g.mode === 'app') {
-    if (d.mode && d.mode !== 'app') return null
-    if (String(d.appId || '') !== String(g.app?.appId || '')) return null
-    // 旧配置 installationId 为空时由守护进程按第一个安装解析并写入缓存；这里只校验 App
-    const wantInstall = g.app?.installationId ? String(g.app.installationId) : null
-    if (wantInstall && String(d.installationId || '') !== wantInstall) return null
-    if (!Number.isFinite(d.expiresAt) || d.expiresAt - at <= minRemainingMs) return null
-    return { token: d.token, expiresAt: d.expiresAt }
-  }
-  return null
+  if (d.mode && d.mode !== 'app') return null
+  if (String(d.appId || '') !== String(g.app?.appId || '')) return null
+  // 旧配置 installationId 为空时由守护进程按第一个安装解析并写入缓存；这里只校验 App
+  const wantInstall = g.app?.installationId ? String(g.app.installationId) : null
+  if (wantInstall && String(d.installationId || '') !== wantInstall) return null
+  if (!Number.isFinite(d.expiresAt) || d.expiresAt - at <= minRemainingMs) return null
+  return { token: d.token, expiresAt: d.expiresAt }
 }
 
 /** 进程内 single-flight：同一缓存文件的并发调用只换一次 */
@@ -108,14 +115,19 @@ export async function getInstallationToken({ appId, installationId, privateKey, 
   if (inFlight.has(key)) return inFlight.get(key)
   const task = (async () => {
     const res = await api.createInstallationToken(signAppJwt(appId, privateKey, now()), installationId).catch((err) => {
-      // 缓存里可能躺着已被 GitHub 作废的令牌：失败时清掉，下次重新换。
-      // 网络不可达时保留尚未过期的缓存，让沙盒里的 gh / git 仍能用旧令牌撑到下次刷新。
-      if (cachePath && err?.code !== 'github_unreachable' && existsSync(cachePath)) rmSync(cachePath, { force: true })
+      // 刷新失败（5xx、429/限流、断网等）时，只要旧缓存仍匹配且尚未过期就保留给 gh / git 继续用；
+      // 只有缓存已过期或与当前 App/安装不匹配才清理，避免一次瞬时故障让令牌立刻失效。
+      if (cachePath && existsSync(cachePath)) {
+        const cached = readCache(cachePath, appId, installationId)
+        if (!cached || !(Number(cached.expiresAt) > now())) rmSync(cachePath, { force: true })
+      }
       throw err
     })
     const expiresAt = Date.parse(res.expires_at)
-    if (cachePath) writeCache(cachePath, { version: 2, mode: 'app', token: res.token, expiresAt, appId: String(appId), installationId: String(installationId) })
-    return { token: res.token, expiresAt, fromCache: false }
+    const cacheWarning = cachePath
+      ? writeCache(cachePath, { version: 2, mode: 'app', token: res.token, expiresAt, appId: String(appId), installationId: String(installationId) })
+      : null
+    return { token: res.token, expiresAt, fromCache: false, ...(cacheWarning ? { cacheWarning } : {}) }
   })()
   inFlight.set(key, task)
   try {
@@ -132,17 +144,25 @@ export async function getInstallationToken({ appId, installationId, privateKey, 
  */
 export async function resolveMemberToken({ member, secrets, cachePath, api, now }) {
   const g = member.github
-  if (!g || g.mode === 'off') return null
+  if (!g || g.mode === 'off') {
+    // 关掉 GitHub 身份时清掉遗留缓存，避免 shim 继续读到旧令牌
+    clearMemberTokenCache(cachePath)
+    return null
+  }
   if (g.mode === 'pat') {
+    // PAT 是长期凭证，不落明文缓存：启动时注入的 GH_TOKEN 不会过期，shim / 凭证助手直接使用它；
+    // 同时清掉旧版本可能留在磁盘上的 PAT 缓存。
+    clearMemberTokenCache(cachePath)
     const token = await secrets.get(g.pat.tokenRef)
     if (!token) throw secretMissing(g.pat.tokenRef)
-    // PAT 也不过期，但同样写缓存，沙盒里的短命进程无需再解密密钥
-    if (cachePath) writeCache(cachePath, { version: 2, mode: 'pat', token, expiresAt: null, tokenRef: g.pat.tokenRef })
     return { token, expiresAt: null }
   }
   const a = g.app
   const privateKey = await secrets.get(a.privateKeyRef)
-  if (!privateKey) throw secretMissing(a.privateKeyRef)
+  if (!privateKey) {
+    clearMemberTokenCache(cachePath)
+    throw secretMissing(a.privateKeyRef)
+  }
   const client = api || createGithubApi()
   // 安装 ID 留空的旧配置或手动配置：按「使用第一个安装」兜底，不再直接判坏配置
   let installationId = a.installationId
@@ -152,7 +172,7 @@ export async function resolveMemberToken({ member, secrets, cachePath, api, now 
     installationId = String(list[0].id)
   }
   const r = await getInstallationToken({ appId: a.appId, installationId, privateKey, cachePath, api: client, now })
-  return { token: r.token, expiresAt: r.expiresAt }
+  return { token: r.token, expiresAt: r.expiresAt, ...(r.cacheWarning ? { cacheWarning: r.cacheWarning } : {}) }
 }
 
 export function secretMissing(ref) {

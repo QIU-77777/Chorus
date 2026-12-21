@@ -10,7 +10,7 @@ import { createEnvVars } from './env-vars.js'
 import { createGithubApi } from './github/api.js'
 import { createGithubService } from './github/service.js'
 import { createAppFlows } from './github/app-flow.js'
-import { readCachedMemberToken, resolveMemberToken, REFRESH_MARGIN_MS } from './github/token.js'
+import { clearMemberTokenCache, readCachedMemberToken, resolveMemberToken, REFRESH_MARGIN_MS } from './github/token.js'
 
 /** 宿主刷新运行中成员 GitHub 令牌缓存的周期：令牌 1 小时有效，提前 5 分钟换新，1 分钟轮询足够 */
 export const TOKEN_REFRESH_INTERVAL_MS = 60_000
@@ -51,21 +51,40 @@ export function createIdentityModule(ctx, opts = {}) {
    * 宿主侧刷新运行中成员的明文令牌缓存。
    * 沙盒里的 gh 包装脚本 / git 凭证助手只读缓存，不做 DPAPI/Keychain 解密；
    * App 的私钥解密和 installation token 换新都由宿主用户在这里完成。
+   * PAT 不写明文缓存（长期凭证），成员切到 off / 禁用时清掉遗留缓存。
    */
   async function refreshRunningTokens() {
     if (!ctx.members || typeof ctx.members.list !== 'function') return
     for (const member of ctx.members.list()) {
-      if (!member.enabled || !member.github || member.github.mode === 'off') continue
+      const g = member.github
+      const cachePath = tokenCachePath(member.id)
+      if (!member.enabled || !g || g.mode === 'off') {
+        clearMemberTokenCache(cachePath)
+        failedRefresh.delete(member.id)
+        continue
+      }
       if (ctx.supervisor?.isRunning && !ctx.supervisor.isRunning(member.id)) continue
       try {
-        const cachePath = tokenCachePath(member.id)
-        // App 缓存还够新就不碰密钥存储与 GitHub；PAT 不会过期，但可能被替换，每轮重读以更新缓存
-        if (member.github.mode !== 'pat' && readCachedMemberToken({ member, cachePath, now, minRemainingMs: REFRESH_MARGIN_MS })) {
+        if (g.mode === 'pat') {
+          // PAT 由启动时注入的 GH_TOKEN 提供且不会过期；同时清理旧版本可能留下的明文缓存
+          clearMemberTokenCache(cachePath)
           failedRefresh.delete(member.id)
           continue
         }
-        await resolveMemberToken({ member, secrets, cachePath, api, now })
-        failedRefresh.delete(member.id)
+        // App 缓存还够新就不碰密钥存储与 GitHub
+        if (readCachedMemberToken({ member, cachePath, now, minRemainingMs: REFRESH_MARGIN_MS })) {
+          failedRefresh.delete(member.id)
+          continue
+        }
+        const r = await resolveMemberToken({ member, secrets, cachePath, api, now })
+        if (r?.cacheWarning) {
+          if (!failedRefresh.has(member.id)) {
+            failedRefresh.add(member.id)
+            ctx.logger?.warn?.(`成员 ${member.id}：${r.cacheWarning}`)
+          }
+        } else {
+          failedRefresh.delete(member.id)
+        }
       } catch (err) {
         // 同一成员持续失败（例如断网）只记一次，恢复后再失败会重新提示
         if (!failedRefresh.has(member.id)) {

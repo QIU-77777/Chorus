@@ -24,9 +24,8 @@ import { BRAND } from '../brand.js'
 import { loadPassthrough, passthroughFor } from './passthrough.js'
 import { prepareSandboxDirs, removeSandboxLinks } from './sandbox.js'
 import { createGithubApi } from './github/api.js'
-import { resolveMemberToken } from './github/token.js'
+import { resolveMemberToken, clearMemberTokenCache, secretMissing } from './github/token.js'
 import { credentialHelperValue, writeGhShim } from './github/shims.js'
-import { secretMissing } from './github/token.js'
 
 /**
  * 子进程基线环境的白名单：只放让命令行工具正常工作的最小变量，不含任何凭证。
@@ -123,6 +122,11 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
   async function ghToken(member, warnings) {
     try {
       const r = await resolveMemberToken({ member, secrets, cachePath: paths(member.id).tokenCache, api })
+      if (r?.cacheWarning) {
+        // 缓存是运行时 shim 的唯一令牌来源；写失败要可见，不能当成功静默过去
+        warnings.push(r.cacheWarning)
+        logger?.warn?.(`成员 ${member.id}：${r.cacheWarning}`)
+      }
       return r?.token
     } catch (err) {
       if (err.code === 'github_unreachable' || err.code === 'github_error') {
@@ -260,6 +264,7 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
 
   async function buildEnv(member) {
     const p = paths(member.id)
+    if (!member.github || member.github.mode === 'off') clearMemberTokenCache(p.tokenCache)
     if (!fs.existsSync(p.home)) await prepareSandbox(member)
     const warnings = []
     const redactions = new Set()

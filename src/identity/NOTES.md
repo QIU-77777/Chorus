@@ -26,7 +26,11 @@
 - 只设 `HOME` 时 lark-cli 使用 `$HOME/.lark-cli`，不是 `.config/lark-cli`，所以必须显式设置 `LARKSUITE_CLI_CONFIG_DIR`。
 - 用 `LARKSUITE_CLI_APP_ID` / `LARKSUITE_CLI_APP_SECRET` 环境变量提供凭证时，lark-cli 把凭证视为外部提供，`config`、`auth` 子命令不可用，且机器人调用报 `token_missing`。因此成员配置目录里写 `config.json`（权限 600，每次启动内容不同才重写）。
 - macOS 的 `security` 命令与系统接口按 `$HOME/Library/Keychains` 查找登录钥匙串。`HOME` 改成沙盒后，同一条目返回 exit 44（找不到）；把真实 `~/Library/Keychains` 链接进沙盒后恢复正常。所以把钥匙串存放登录状态的智能体（`keychain:true`）在 macOS 上额外透传 `Library/Keychains`。
-- 凭证助手与 gh 包装脚本在沙盒 HOME 下运行。macOS 上宿主的 `cli.mjs` 不再直接访问 Keychain：宿主在 `buildEnv` 解析令牌时把明文令牌缓存写到成员目录，identity 模块运行期间每 60 秒刷新运行中成员的缓存；短命 CLI 只读缓存，避免 Windows 沙盒用户（如 `CodexSandboxOffline`）无法解密宿主用户 DPAPI 密文的问题。
+- 凭证助手与 gh 包装脚本在沙盒 HOME 下运行。macOS 上宿主的 `cli.mjs` 不再直接访问 Keychain：宿主在 `buildEnv` 解析 App 令牌时把明文 installation token 缓存写到成员目录，identity 模块运行期间每 60 秒刷新运行中成员的缓存；短命 CLI 只读缓存，避免 Windows 沙盒用户（如 `CodexSandboxOffline`）无法解密宿主用户 DPAPI 密文的问题。
+- PAT 是长期凭证，不写明文缓存：宿主启动成员时把 PAT 注入 `GH_TOKEN`（不过期），`cli.mjs` 在 PAT 模式直接返回进程环境里的 `GH_TOKEN`；`resolveMemberToken` 与刷新循环会清掉旧版本遗留的 PAT 缓存。成员切到 off、禁用或 `secret_missing` 时同样清理遗留缓存。
+- App 令牌刷新遇到 5xx / 429 / 403 / 断网时，只要缓存仍匹配且尚未过期就保留给沙盒里的 `gh` / `git` 继续使用；只有缓存过期或绑定不匹配才清掉。缓存写失败返回 `cacheWarning`，由 `buildEnv` 与刷新循环记录 warning，不再静默忽略。
+- `gh` 包装在调用 `cli.mjs` 前保存新令牌到临时变量，读取失败时清掉启动时继承的旧 `GH_TOKEN`（Windows `set "GH_TOKEN="`，POSIX `unset GH_TOKEN`），避免沿用旧身份。
+- Windows `gh.cmd` 通过批处理 `%*` 转发参数，无法保留参数里的换行：例如 `gh issue create --body` 携带多行正文时只有第一行被传入（#113 的现象）。需要多行内容时用 `--body-file -`（stdin）或先写临时文件再 `--body-file <file>`；换用非 `.cmd` 启动器前保留此限制。
 - Windows `gh.cmd` 的 `for /f` 若命令以引号开头会被 `cmd.exe` 剥掉首尾引号，把含空格的 node 路径拆坏；生成脚本时整条反引号命令外再包一层引号（`` ""C:\Program Files\nodejs\node.exe" ..." ``）。
 
 ## 威胁模型
