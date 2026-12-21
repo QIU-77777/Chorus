@@ -224,7 +224,9 @@ test('沙盒内读不到真实 HOME 的凭证；只透传本成员智能体的�
     assert.equal(readFileSync(join(hb, '.codex', 'auth.json'), 'utf8'), 'CODEX-LOGIN')
     assert.equal(existsSync(join(hb, '.claude')), false)
     assert.ok(lstatSync(join(ha, '.claude')).isSymbolicLink())
-    assert.equal(realpathSync(join(ha, '.claude')), realpathSync(join(s.realHome, '.claude')))
+    // Node 20 的 realpathSync 在 Windows junction 上可能保留尾部分隔符，比较前统一去掉
+    const realDir = (p) => realpathSync(p).replace(/[\\/]+$/, '')
+    assert.equal(realDir(join(ha, '.claude')), realDir(join(s.realHome, '.claude')))
     // 钥匙串目录只在 macOS 对声明 keychain 的智能体透传（claude 是，codex 也是；opencode 不是）
     if (s.platform.id === 'darwin') assert.ok(lstatSync(join(ha, 'Library', 'Keychains')).isSymbolicLink())
     else assert.equal(existsSync(join(ha, 'Library', 'Keychains')), false)

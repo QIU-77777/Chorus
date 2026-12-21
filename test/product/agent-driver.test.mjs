@@ -175,7 +175,7 @@ test('逻辑运行：两个子代理乱序完成，全部结束后才收敛', as
 
 test('迟到输出：同一会话产生 followup_text continuation，携带原运行身份', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100, lateFollowupMs: 1000 })
   try {
     await s.driver.start(s.member, { env: s.env })
     const r = await s.driver.prompt({ sessionKey: 'late', text: 'lifecycle-late', cwd: t.dir, runId: 'origin-run', turnId: 'origin-turn' })
@@ -195,7 +195,7 @@ test('迟到输出：同一会话产生 followup_text continuation，携带原�
 
 test('迟到输出：无 messageId 的多个块按防抖合并为一个 continuation', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '60', FAKE_LIFECYCLE_LATE_OMIT_MESSAGE_IDS: '1' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '60', FAKE_LIFECYCLE_LATE_OMIT_MESSAGE_IDS: '1' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100, lateFollowupMs: 1000 })
   try {
     await s.driver.start(s.member, { env: s.env })
     await s.driver.prompt({ sessionKey: 'late-no-id', text: 'lifecycle-late', cwd: t.dir, runId: 'origin-no-id' })
@@ -261,7 +261,7 @@ test('空回答等待：普通工具完成后按空回答窗口等待最终文�
 
 test('空回答等待：ACP v2 状态结束后也按空回答窗口等待最终文字', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 180, finalizeDebounceMs: 20 })
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 180, finalizeDebounceMs: 100 })
   try {
     await s.driver.start(s.member, { env: s.env })
     const started = Date.now()
@@ -700,7 +700,7 @@ test('忙时排队：同一会话的第二条等第一条结束；onBusy=cancel 
 
 test('忙时取消：新回合结束后的迟到文字仍按原运行交付', async () => {
   const t = tempHome()
-  const s = setup(t, { FAKE_CANCEL_RESIDUAL_MS: '500', FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 20, lateFollowupMs: 1000 })
+  const s = setup(t, { FAKE_CANCEL_RESIDUAL_MS: '500', FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100, lateFollowupMs: 1000 })
   try {
     await s.driver.start(s.member, { env: s.env })
     const running = waitForEvent(s.driver, (e) => e.type === 'turn_state' && e.sessionId === 'busy-cancel-late' && e.data.state === 'running')
