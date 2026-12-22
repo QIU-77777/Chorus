@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createAcpDriver, npxCacheDirOf } from '../../src/agent/driver.js'
@@ -746,6 +746,109 @@ test('未登录：prompt 失败并给出 auth_required；login 走 authenticate 
     assert.deepEqual(s.calls().filter((c) => c.m === 'authenticate'), [{ m: 'authenticate', methodId: 'fake-login' }])
     const r = await s.driver.prompt({ sessionKey: 'a', text: 'hi', cwd: t.dir })
     assert.equal(r.stopReason, 'end_turn')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+// ---------- 登录实调验证与运行期认证失败（issue #116） ----------
+
+test('登录验证：握手自报已登录但实际调用被拒时，登录失败并附原始错误', async () => {
+  const t = tempHome()
+  try {
+    // 软性认证失效：session/new 照常成功（握手判定 loggedIn），prompt 返回 AUTH_REQUIRED
+    const env = { ...process.env, FAKE_STATE_DIR: join(t.dir, 'fs'), FAKE_PROMPT_AUTH_ERROR: '1' }
+    const launch = { command: FAKE, args: [], env: {}, via: 'direct' }
+    await assert.rejects(
+      () => runLogin({ launch, env, probeCwd: join(t.dir, 'p') }),
+      (e) => e.code === 'login_failed' && /Invalid credential/.test(e.message) && /实际调用被拒绝/.test(e.message),
+      '不能秒回成功：凭证失效必须报 login_failed 且带 raw 错误',
+    )
+  } finally { t.cleanup() }
+})
+
+test('登录验证：authenticate 完成后同样要实调验证，验证被拒时报 login_failed', async () => {
+  const t = tempHome()
+  try {
+    const env = { ...process.env, FAKE_STATE_DIR: join(t.dir, 'fs'), FAKE_REQUIRE_AUTH: '1', FAKE_PROMPT_AUTH_ERROR: '1' }
+    const launch = { command: FAKE, args: [], env: {}, via: 'direct' }
+    await assert.rejects(
+      () => runLogin({ launch, env, probeCwd: join(t.dir, 'p') }),
+      (e) => e.code === 'login_failed' && /Invalid credential/.test(e.message),
+    )
+  } finally { t.cleanup() }
+})
+
+test('登录验证：握手与实调都通过时照常秒回 already（无回归）', async () => {
+  const t = tempHome()
+  try {
+    const env = { ...process.env, FAKE_STATE_DIR: join(t.dir, 'fs') }
+    const launch = { command: FAKE, args: [], env: {}, via: 'direct' }
+    const seen = []
+    const logFile = join(t.dir, 'login-verify.log')
+    assert.deepEqual(await runLogin({ launch, env: { ...env, FAKE_LOG: logFile }, probeCwd: join(t.dir, 'p'), logger: { warn: (m) => seen.push(m) } }), { loggedIn: true, already: true })
+    // 验证调用真的发生过：握手之外还发了一次极小 prompt
+    const calls = readFileSync(logFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    assert.ok(calls.some((c) => c.m === 'newSession'))
+    assert.ok(calls.some((c) => c.m === 'prompt' && c.text === 'Reply with exactly: OK'))
+    assert.equal(seen.length, 0, '正常路径不应记录验证警告')
+  } finally { t.cleanup() }
+})
+
+test('运行期认证失败：投递消息与事件带原始错误，成员状态回卷为 needs_login', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_PROMPT_AUTH_ERROR: '1' })
+  try {
+    assert.equal((await s.driver.probe()).state, 'ready', '失效前握手判定照常')
+    await s.driver.start(s.member, { env: s.env })
+    const authEvents = []
+    s.driver.events.on('auth_required', (e) => authEvents.push(e))
+    await assert.rejects(() => s.driver.prompt({ sessionKey: 'soft-auth', text: 'hi', cwd: t.dir }), /Invalid credential/)
+    // 用户可见的失败消息：带 raw 原文与引导文案，不再只有笼统的「还没登录」
+    const err = s.events.find((e) => e.type === 'error')
+    assert.equal(err.data.code, 'auth_required')
+    assert.match(err.data.message, /认证被拒绝/)
+    assert.match(err.data.message, /Invalid credential/)
+    assert.match(err.data.message, /去登录/)
+    // 事件载荷同样带 raw（daemon 侧转发与日志用）
+    assert.equal(authEvents.length, 1)
+    assert.match(authEvents[0].error, /Invalid credential/)
+    assert.equal(authEvents[0].methods[0].id, 'fake-login')
+    // 状态回卷：握手再说 ready 也不能信，probe 停留在 needs_login 并带原始错误
+    const rolled = await s.driver.probe()
+    assert.equal(rolled.state, 'needs_login')
+    assert.equal(rolled.loggedIn, false)
+    assert.match(rolled.error, /Invalid credential/)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('状态回卷：凭证修复后成功回合清除标记，probe 回到 ready', async () => {
+  const t = tempHome()
+  const marker = join(t.dir, 'soft-auth-once')
+  writeFileSync(marker, '1')
+  const s = setup(t, { FAKE_PROMPT_AUTH_ERROR: '1', FAKE_PROMPT_AUTH_ERROR_ONCE: marker })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await assert.rejects(() => s.driver.prompt({ sessionKey: 'recover', text: 'hi', cwd: t.dir }))
+    assert.equal((await s.driver.probe()).state, 'needs_login', '失败后先回卷')
+    // 用户在智能体侧修好凭证（删标记）：下一次成功回合证明凭证可用，回卷解除
+    rmSync(marker)
+    const r = await s.driver.prompt({ sessionKey: 'recover', text: 'hi', cwd: t.dir })
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal((await s.driver.probe()).state, 'ready')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('状态回卷：重新登录（含实调验证）成功后清除标记', async () => {
+  const t = tempHome()
+  const marker = join(t.dir, 'soft-auth-once')
+  writeFileSync(marker, '1')
+  const s = setup(t, { FAKE_PROMPT_AUTH_ERROR: '1', FAKE_PROMPT_AUTH_ERROR_ONCE: marker })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    await assert.rejects(() => s.driver.prompt({ sessionKey: 'relogin', text: 'hi', cwd: t.dir }))
+    assert.equal((await s.driver.probe()).state, 'needs_login')
+    rmSync(marker)
+    assert.deepEqual(await s.driver.login({}), { loggedIn: true, already: true })
+    assert.equal((await s.driver.probe()).state, 'ready', '登录验证通过后不再声称 needs_login')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 

@@ -102,7 +102,7 @@ export function createAgentModule(ctx, inject = {}) {
         throw new ApiError(409, 'agent_unmapped', '这个成员还没有选择本地智能体，请在成员详情里选择后再启动', { owner: 'T1' })
       }
       const id = member.id
-      return createAcpDriver({
+      const driver = createAcpDriver({
         registryId: member.agent.registryId,
         resolveLaunch: () => catalog.launchOf(member.agent.registryId),
         probeCwd: catalog.probeCwd,
@@ -113,6 +113,20 @@ export function createAgentModule(ctx, inject = {}) {
         clientVersion: ctx.version,
         ...inject.driverOptions,
       })
+      // 状态回卷（issue #116）：成员运行期真实调用被拒时，把握手缓存里可能仍写着 ready 的
+      // 判定改写为 needs_login（页面经 agents.updated 刷新），并按 hub.js 的既有模式补发一次
+      // member.status，让订阅状态页面的消费者同步刷新；错误原文随事件带给上层日志。
+      driver.events.on('auth_required', (e) => {
+        const raw = typeof e?.error === 'string' && e.error ? e.error : null
+        try {
+          catalog.markAuthFailure(member.agent.registryId, raw)
+          ctx.events.emit('member.status', { id, status: ctx.supervisor.status(id) })
+        } catch (err) {
+          ctx.logger.warn(`成员 ${id} 认证失败回卷状态失败: ${err.message}`)
+        }
+        ctx.logger.warn(`成员 ${id} 的本地智能体认证被拒绝${raw ? `：${raw}` : ''}`)
+      })
+      return driver
     },
 
     /** 把 Bridge 编排接到 driver 与 hub 上，返回交给 FeishuHub.connect 的回调 */

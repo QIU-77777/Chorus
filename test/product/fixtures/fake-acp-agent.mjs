@@ -6,6 +6,9 @@
  *   FAKE_STATE_DIR      会话持久化目录（跨进程重启时 loadSession / resumeSession 靠它）
  *   FAKE_REQUIRE_AUTH   =1：未认证时 session/new 返回 AUTH_REQUIRED；认证状态存在 FAKE_AUTH_FILE（缺省 FAKE_STATE_DIR/authed）
  *   FAKE_AUTH           agent（默认，authMethods 为 agent 类型）| terminal（终端类型）| none
+ *   FAKE_PROMPT_AUTH_ERROR  =1：session/new 照常成功，但 prompt 返回 AUTH_REQUIRED（issue #116 的
+ *                            「握手自报已登录、实际调用 401」软性失效；FAKE_PROMPT_AUTH_ERROR_ONCE
+ *                            给标记文件，文件存在时才生效，删掉即恢复）
  *   FAKE_RESUME         =1：声明 sessionCapabilities.resume；否则只声明 loadSession
  *   FAKE_BANNER         =1：启动时往 stdout 打印一行非 JSON 横幅
  *   FAKE_INIT_DELAY_MS   延迟 initialize 的响应（模拟 npx 冷装慢启动）
@@ -77,6 +80,13 @@ if (process.env.FAKE_BANNER === '1') process.stdout.write('fake-acp-agent starti
 // 登录状态独立于会话目录：真实智能体的登录目录由所有成员共享，会话目录按成员隔离
 const authedFile = process.env.FAKE_AUTH_FILE || (stateDir && join(stateDir, 'authed'))
 const isAuthed = () => !requireAuth || (authedFile && existsSync(authedFile))
+// issue #116 的软性认证失效：握手（session/new）照常成功，真实调用（prompt）才报认证错误。
+// 只在标记文件存在时生效，删掉文件即「修好凭证」，用于验证状态回卷能恢复。
+const promptAuthFail = () => {
+  if (process.env.FAKE_PROMPT_AUTH_ERROR !== '1') return false
+  const once = process.env.FAKE_PROMPT_AUTH_ERROR_ONCE
+  return once ? existsSync(once) : true
+}
 const sessFile = (id) => join(stateDir, `session-${id}.json`)
 const MODELS = [
   { value: 'fake-small', name: 'Fake Small' },
@@ -349,6 +359,8 @@ class FakeAgent {
     const s = this.sessions.get(sessionId)
     if (!s) throw acp.RequestError.resourceNotFound(sessionId)
     s.cancelled = false
+    // 软性认证失效要放在关键字匹配之前：任何 prompt 都被拒，模拟真实模型调用 401
+    if (promptAuthFail()) throw acp.RequestError.authRequired({ provider: 'fake' }, 'Invalid credential')
     const full = prompt.map((b) => (b.type === 'text' ? b.text : '')).join('')
     // 真实桥接给模型的正文带 <profile>/<context> 说明段，里面有 tool、error 等普通词；关键字只在 <task> 段里匹配
     const task = /<task>([\s\S]*?)<\/task>/.exec(full)

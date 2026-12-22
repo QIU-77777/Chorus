@@ -577,7 +577,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - `POST /api/agents/scan` → 202 `{scanId}`；结果通过 SSE `agents.updated` 与随后的 `GET /api/agents` 获得。
 - `GET /api/agents/:registryId/install-guide` → `{command, url, steps:string[]}`。
 - `GET /api/agents/:registryId/models` → `{models:[{id,name}], default:string|null, thoughtLevel:{configId, options:[{id,name}], current}|null, mcp:{http:boolean}}`；agent 不提供模型列表时 `models:[]`。`thoughtLevel` 只在智能体上报了 `category:"thought_level"` 的会话配置项时非 null，界面据此决定是否显示思考强度下拉；`mcp.http` 来自握手声明的 MCP 能力，决定档案里能不能加 `http` 类型的 MCP 服务器。
-- `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`。
+- `POST /api/agents/:registryId/login` 请求 `{methodId?:string}` → 202 `Flow`（kind `agent.login`）。步骤：`starting` → `awaiting_user`（`data:{url?, code?, message}`）→ `done`（`result:{loggedIn:true}`）。失败 `failed`，`error.code` 如 `login_unsupported`、`login_timeout`、`login_failed`。登录判定在握手之外还做一次**真实调用验证**（issue #116）：智能体自报已登录时，用默认模型发一个极小 prompt 确认真的能调通——验证被拒则 `login_failed`，message 带智能体的原始错误原文（如 `Invalid credential`）。运行期回合因认证失败被打断后，agent 目录条目回卷为 `needs_login` 并带原始错误，直到登录或成功回合恢复。
 - `GET /api/members/:id/sessions?limit=50&cursor=…` → `{sessions:[{key, kind:'admin'|'chat'|'thread', chatId, chatName|null, threadId|null, title|null, updatedAt, messageCount}], nextCursor|null}`。admin 会话键为 `admin:<memberId>`。
 - `GET /api/members/:id/runs?limit=30&cursor=…&outcome=…` → `{runs: RunSummary[], nextCursor|null}`，最新在前，`cursor` 不透明（当前实现为偏移量）。`RunSummary`：`{runId, memberId, sessionKey, chatId, chatName, threadRootId, trigger:{type:'user'|'bot'|'schedule'|'manual'|'unknown', name, openId?, appId?, addressed?}, profileHash, profileUpdatedAt, profileVersion?, model, thoughtLevel, startedAt, endedAt, steps, tokens:{input, output, cacheRead}|null, outcome, outcomeDetail, delivery:{segments, confirmedAt, uncertain}|null}`。`outcome` 取值 `delivered` `pass` `uncertain` `failed` `cancelled` `chain_stopped` `interrupted`，运行中为 `null`。存储见 §2 的 `runs/` 与 `usage.json`。- `GET /api/members/:id/runs/:runId` → `{run: RunSummary, events:[{at, type:'text'|'thought'|'tool_call'|'tool_update'|'permission'|'plan', …}]}`。运行中的事件取自内存，已结束的取自会话消息上的 `events`；没有 `runId` 的旧消息不给时间线。不存在 404 `not_found`。
 - `GET /api/members/:id/runs/:runId/trace` → `{turn:TraceTurn|null, truncated:boolean}`。没有轨迹的旧运行返回 `{turn:null, truncated:false}`。
@@ -713,7 +713,7 @@ Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任�
 
 | 智体 | 说明 |
 |---|---|
-| `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage turn_state done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods}` |
+| `events` | EventEmitter。`'event'`：`{type, sessionId, data}`，type ∈ `text thought tool_call tool_update plan usage turn_state done error permission_request`；`'exit'`：`{code, signal}`；`'auth_required'`：`{methods, error}`，`error` 是触发本回合的原始错误原文（如 `Invalid credential`），投递消息、失败卡片与 trace 都带它——过期、激活凭证不对等原因靠它区分，不再折叠成一句「还没登录」 |
 | `probe()` | 不启动会话，探测可否启动与登录状态 → `AgentProbeResult` |
 | `login({methodId, signal, onInteraction})` | 走 ACP `authenticate`；`onInteraction({url?, code?, message?})` 回调给 flow 展示 |
 | `start(member, {env, redactions?, vars?})` | 用 `env`（IdentityEnv.buildEnv 的结果）启动 ACP 子进程并 `initialize`，`cwd` 取 `member.agent.cwd`（环境主目录）。启动时先把档案里 MCP 的 `{{env.KEY}}` 用 `vars` 解析一遍，缺变量抛 `mcp_env_missing` |

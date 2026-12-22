@@ -225,3 +225,30 @@ test('目录分类：智能体被卸载后缓存清掉并发出更新', async ()
     assert.ok(events.some((e) => e.data.registryId === 'fake-acp' && e.data.state === 'not_installed'))
   } finally { t.cleanup() }
 })
+
+// ---------- 运行期认证失败的状态回卷（issue #116） ----------
+
+test('状态回卷：markAuthFailure 把握手缓存改写为 needs_login 并发更新；重新探测后恢复', async () => {
+  const t = tempHome()
+  try {
+    const { catalog, layout, events } = makeCatalog(t)
+    await catalog.scan()
+    assert.equal(catalog.get('fake-acp').state, 'ready')
+    events.length = 0
+    assert.equal(catalog.markAuthFailure('fake-acp', 'Authentication required: Invalid credential'), true)
+    const fake = catalog.get('fake-acp')
+    assert.equal(fake.state, 'needs_login', '真实调用 401 后不能再声称 ready')
+    assert.equal(fake.group, 'login')
+    assert.equal(fake.loggedIn, false)
+    assert.match(fake.error, /Invalid credential/, '目录条目带原始错误')
+    assert.ok(events.some((e) => e.type === 'agents.updated' && e.data.registryId === 'fake-acp' && e.data.state === 'needs_login'))
+    // 回卷同样落盘：重启后页面读缓存仍看到 needs_login
+    const disk = JSON.parse(readFileSync(layout.probeCache, 'utf8'))
+    assert.equal(disk.entries['fake-acp'].state, 'needs_login')
+    // 登录流程后的重新握手（runLogin 含实调验证）恢复正常
+    assert.equal(await catalog.probeOne('fake-acp'), 'ready')
+    assert.equal(catalog.get('fake-acp').state, 'ready')
+    // 没有握手缓存的条目不凭空造状态
+    assert.equal(catalog.markAuthFailure('other-bin', 'x'), false)
+  } finally { t.cleanup() }
+})

@@ -272,6 +272,32 @@ test('端到端：未登录提示；/login authenticate 后继续正常对话', 
   } finally { await s.d.close() }
 })
 
+test('端到端：凭证软性失效——运行失败带原始错误，目录回卷 needs_login，/login 卡片摊开 raw', async () => {
+  // FAKE_PROMPT_AUTH_ERROR：session/new 照常成功（目录说 ready），真实 prompt 调用才 401（issue #116）
+  const s = await setup({ FAKE_PROMPT_AUTH_ERROR: '1' })
+  try {
+    await s.d.api('POST', '/api/agents/scan')
+    // 等 handshake 真正完成（loggedIn 只在握手后才有；「已装未握手」的默认值也是 ready，等 ready 会竞态）
+    await waitFor(async () => (await s.d.api('GET', '/api/agents/fake-acp')).json.loggedIn === true, { what: '目录握手完成' })
+    // 真实调用被拒：投递给用户的消息带 raw 原文，不再只有笼统的「还没登录」
+    await s.say('你好')
+    const reply = await s.nextReply()
+    assert.match(reply.text, /认证被拒绝/)
+    assert.match(reply.text, /Invalid credential/)
+    // 状态回卷：成员运行期认证失败后，目录不再声称 ready
+    const agent = (await s.d.api('GET', '/api/agents/fake-acp')).json
+    assert.equal(agent.state, 'needs_login')
+    assert.equal(agent.group, 'login')
+    assert.match(agent.error, /Invalid credential/)
+    // /login 走到实调验证被拒：登录卡片把原始错误摊给人看
+    await s.say('/login')
+    const card = await waitFor(() => s.d.out.cards.find((c) => titleOf(c.card).includes('登录')))
+    await waitFor(() => /登录失败/.test(titleOf(s.latestCard(card.id))), { what: '登录失败卡片' })
+    assert.match(cardText(s.latestCard(card.id)), /Invalid credential/)
+    assert.match(cardText(s.latestCard(card.id)), /实际调用被拒绝/)
+  } finally { await s.d.close() }
+})
+
 test('端到端：登录等待期间普通消息进入任务，取消只作用于登录话题', async () => {
   const s = await setup()
   let login

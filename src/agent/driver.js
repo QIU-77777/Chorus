@@ -216,6 +216,11 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   const turns = new Map()
   /** 权限请求：id → {resolve, sessionKey} */
   const perms = new Map()
+  /**
+   * 运行期认证失败的回卷证据（issue #116）：{at, message}。握手层的 newSession 照常成功，
+   * 只有真实调用会暴露凭证失效——记住它，probe 不再声称 ready，直到登录或成功回合清除。
+   */
+  let authFailure = null
   /** 最近结束的运行：sessionKey → ACP 会话的迟到文字投递目标 */
   const recentlyEnded = new Map()
   /** 已取消的会话：删除回合后仍吞掉适配器补发的残余输出。 */
@@ -939,6 +944,8 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         }
       }
       const result = await Promise.race([turn.finished, turn.aborted])
+      // prompt 完整返回说明真实模型调用跑通了：凭证又可用了，清掉运行期认证失败的回卷标记
+      if (turn.promptDone) authFailure = null
       clearIdleTimer(turn)
       cancelPermissions(sessionKey)
       const stopReason = turn.cancelled ? 'cancelled' : result.stopReason
@@ -959,8 +966,15 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       }
       turn.ended = true
       if (isAuthRequired(err)) {
-        events.emit('auth_required', { methods: proc?.authMethods || [] })
-        emit('error', sessionKey, { code: 'auth_required', message: '这个本地智能体还没有登录。到「本地智能体」页面点「去登录」，或在群里发送 /login。' })
+        // raw 错误原文透传给用户与事件（issue #116）：笼统的「还没登录」会把过期 key、
+        // 激活槽位错误折叠成同一句，掩盖真实病因。err 即触发本回合的 session 执行错误。
+        const raw = redact(err.message || String(err))
+        authFailure = { at: Date.now(), message: raw }
+        events.emit('auth_required', { methods: proc?.authMethods || [], error: raw })
+        emit('error', sessionKey, {
+          code: 'auth_required',
+          message: `这个本地智能体的认证被拒绝：${raw}——凭证可能已过期、不是当前激活的，或登录已失效。到「本地智能体」页面点「去登录」重新验证，或在群里发送 /login。`,
+        })
       } else {
         emit('error', sessionKey, { code: err.code || 'agent_error', message: redact(err.message || String(err)) })
       }
@@ -975,6 +989,11 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       const launch = resolveLaunch()
       if (!launch) return { registryId, state: 'not_installed', installed: false, loggedIn: null, version: null, binPath: null, authMethods: [], error: null }
       const r = await probeLaunch({ launch, env: env || baseEnv(), probeCwd, platform, logger: log })
+      // 状态回卷（issue #116）：运行期真实调用被拒过的凭证，握手再顺利也不能声称 ready；
+      // needs_login 与原始错误一直保留，直到登录流程（含实调验证）或成功回合把它清掉
+      if (authFailure && r.ok && r.loggedIn !== false) {
+        return { registryId, state: 'needs_login', installed: true, loggedIn: false, version: r.version, binPath: launch.command, authMethods: r.authMethods, error: authFailure.message }
+      }
       const state = !r.ok ? 'error' : r.loggedIn === false ? 'needs_login' : 'ready'
       return { registryId, state, installed: true, loggedIn: r.loggedIn, version: r.version, binPath: launch.command, authMethods: r.authMethods, error: r.error }
     },
@@ -983,7 +1002,10 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       const launch = resolveLaunch()
       if (!launch) throw Object.assign(new Error('这个本地智能体没有安装'), { code: 'agent_not_installed' })
       // 成员运行中用成员的环境（登录目录经白名单指向同一份凭据），否则用真实环境
-      return runLogin({ launch, env: env || baseEnv(), probeCwd, platform, logger: log, methodId, signal, onInteraction })
+      const result = await runLogin({ launch, env: env || baseEnv(), probeCwd, platform, logger: log, methodId, signal, onInteraction })
+      // 登录流程自带真实调用验证：成功即证明凭证可用，清掉运行期失败的回卷标记
+      authFailure = null
+      return result
     },
 
     async start(m, o = {}) {

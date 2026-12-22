@@ -208,6 +208,27 @@ export class AgentCatalog {
   }
 
   /**
+   * 运行期认证失败的回卷（issue #116）：此刻握手缓存已被证伪——newSession 照常成功而真实
+   * 调用 401。把缓存状态改写为 needs_login 并带上原始错误，页面经 agents.updated 收到与
+   * 事实一致的状态；下一次 probeOne（登录流程含实调验证）会重新握手并恢复 ready。
+   * 没有缓存条目时不凭空造状态（未握手过的条目本来就不在本方法的职责内）。
+   */
+  markAuthFailure(registryId, error) {
+    const probe = this.probes[registryId]
+    if (!probe) return false
+    this.probes[registryId] = {
+      ...probe,
+      checkedAt: this.now(),
+      state: 'needs_login',
+      loggedIn: false,
+      error: error || '运行期认证失败',
+    }
+    this.#saveProbeCache()
+    this.events?.emit('agents.updated', { registryId, state: 'needs_login' })
+    return true
+  }
+
+  /**
    * 全量扫描：静态探测全部条目，对已安装且缓存过期（或 force）的做握手。
    * 并发扫描请求合并成一次。
    */
