@@ -340,6 +340,11 @@ export class Store {
     this.watcher = null
   }
 
+  /** 直接改写 store.data 后标记待落盘（例如清理会话续接路由）。 */
+  markDirty() {
+    this.dirty = true
+  }
+
   scheduleSave() {
     this.dirty = true
     if (this.timer) return

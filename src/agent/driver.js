@@ -188,7 +188,7 @@ export function cleanNpxCache(env = {}, logger) {
  * @param {number} [o.backgroundWaitMs] 后台无活动及 unknown 状态的最长等待时间
  * @param {number} [o.pendingToolIdleMs] 普通工具调用未更新超时
  * @param {number} [o.finalizeDebounceMs] 状态完成后的输出防抖
- * @param {number} [o.lateFollowupMs] 已结束运行接收迟到文字的时间
+ * @param {number} [o.lateFollowupMs] 已取消回合忽略残余输出的期限（正常结束后连接上的续接不按时间过期）
  * @param {number} [o.startTimeoutMs] 直启型成员的初始化超时
  * @param {number} [o.runnerStartTimeoutMs] npx/uvx 型成员的初始化超时（首次要冷装适配器，与探测对齐）
  * @returns {AgentDriver}
@@ -221,11 +221,11 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
    * 只有真实调用会暴露凭证失效——记住它，probe 不再声称 ready，直到登录或成功回合清除。
    */
   let authFailure = null
-  /** 最近结束的运行：sessionKey → ACP 会话的迟到文字投递目标 */
-  const recentlyEnded = new Map()
+  /** 最近结束的运行：sessionKey → { acpId, runId }，活到进程/成员停止或会话被替换，不按墙钟过期 */
+  const endedSessions = new Map()
   /** 已取消的会话：删除回合后仍吞掉适配器补发的残余输出。 */
   const cancelledTurns = new Map()
-  /** 迟到消息按 messageId 缓冲，防抖结束后只发一个 continuation。 */
+  /** 连接上异步到达的助手正文按 messageId 聚合；只在消息块到达后做流式收尾，不等待后台任务时长。 */
   const lateMessages = new Map()
 
   const emit = (type, sessionId, data = {}, turn = turns.get(sessionId)) =>
@@ -271,8 +271,10 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       if (stopReason === 'end_turn' || stopReason === 'empty_answer') log.info?.(message)
       else log.warn?.(message)
     }
-    if (stopReason === 'background_timeout') turn.lastBackgroundEndSequence = turn.output.length - 1
-    else rememberEndedTurn(turn)
+    if (stopReason === 'background_timeout') {
+      turn.lastBackgroundEndSequence = turn.output.length - 1
+      turn.lastBackgroundEndPromptDone = false
+    } else rememberEndedTurn(turn)
     turn.finish({ stopReason })
   }
 
@@ -294,7 +296,10 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (!active) {
       if (turn.backgroundUntil !== null) {
         // 后台结束前的进度文字没有最终交付资格；必须出现更晚的消息。
+        // 记录后台结束时 prompt 是否已经提交：只有 prompt 已返回时，先前文字才是该回合的提交答复；
+        // 若后台先结束、prompt 后返回，先前文字仍是进度，不能回退交付。
         turn.lastBackgroundEndSequence = turn.output.length - 1
+        turn.lastBackgroundEndPromptDone = turn.promptDone
         turn.startNewOutputMessage = true
       }
       turn.backgroundUntil = null
@@ -393,11 +398,13 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   }
 
   function isBackgroundTool(u) {
+    // execute 是普通 shell 命令：它的 background 标记只表示命令异步运行，结果由连接上的
+    // 后续消息续接交付，不能把整个逻辑运行拖进后台等待。其余后台子代理/任务工具才改变生命周期。
+    if (u.kind === 'execute') return false
     if (u.rawInput?.run_in_background === true || u.rawInput?.background === true || u.rawInput?.task === 'background') return true
     if (childSessionId(u)) return true
     if (/^ses_[^:]+:call_/.test(String(u.toolCallId || ''))) return true
     // execute 工具的 title 是命令全文；按子串匹配会把命令里提到 background/subagent 的普通工具误判成后台任务。
-    if (u.kind === 'execute') return false
     if (String(u.kind || '').toLowerCase() === 'agent') return true
     const title = String(u.title || u.name || '').trim().toLowerCase()
     return /^(?:agent|subagent|sub-agent|background|background[\s_-]?task|启动后台子代理|后台任务|后台子代理|子代理)$/.test(title)
@@ -419,12 +426,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   function rememberEndedTurn(turn) {
     const acpId = turn.acpSessionId
     if (!acpId) return
-    const entry = { acpId, runId: turn.runId, endedAt: Date.now() }
-    recentlyEnded.set(turn.sessionKey, entry)
-    const timer = setTimeout(() => {
-      if (recentlyEnded.get(turn.sessionKey) === entry) recentlyEnded.delete(turn.sessionKey)
-    }, lateFollowupMs)
-    timer.unref?.()
+    endedSessions.set(turn.sessionKey, { acpId, runId: turn.runId, endedAt: Date.now() })
   }
 
   function rememberCancelledTurn(sessionKey, acpId) {
@@ -441,20 +443,51 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     return Boolean(entry && entry.until > Date.now() && (!entry.acpId || !acpId || entry.acpId === acpId))
   }
 
+  function flushLatePending(key, pending) {
+    if (lateMessages.get(key) === pending) lateMessages.delete(key)
+    if (pending.timer) {
+      clearTimeout(pending.timer)
+      pending.timer = null
+    }
+    if (!pending.text) return
+    events.emit('event', {
+      type: 'followup_text',
+      sessionId: pending.session.key,
+      data: { sessionID: pending.session.key, text: pending.text, messageId: pending.id, runId: pending.runId, at: pending.at },
+    })
+  }
+
+  function clearLateState() {
+    for (const pending of lateMessages.values()) {
+      if (pending.timer) clearTimeout(pending.timer)
+    }
+    lateMessages.clear()
+    endedSessions.clear()
+  }
+
   function emitLateText(session, delta, messageId, source = 'sdk') {
     if (isCancelledTurn(session.key, session.acpId)) return
     const now = Date.now()
-    const origin = recentlyEnded.get(session.key)
-    if (!origin || origin.acpId !== session.acpId || now - origin.endedAt > lateFollowupMs) {
-      log.warn?.(`会话 ${session.key} 收到超出保留期的迟到文字，已记录 messageId=${messageId || 'unknown'}`)
+    // ACP 的无请求 session/update 无法携带历史 prompt 身份，续接按会话归属：
+    // 没有活动回合时归到该会话最近一次结束的运行（有新回合时文字进入当前回合输出）。
+    const target = endedSessions.get(session.key)
+    if (!target || target.acpId !== session.acpId) {
+      log.warn?.(`会话 ${session.key} 没有可归属的已结束回合，已忽略异步文字 messageId=${messageId || 'unknown'}`)
       return
     }
     const id = messageId || null
-    const key = `${session.key}\0${session.acpId}\0${id || ''}`
+    const prefix = `${session.key}\0${session.acpId}\0`
+    const key = `${prefix}${id || ''}`
+    // 同一会话进入下一条助手消息时，上一条已完整，立即收尾，不等下一条的防抖。
+    for (const [k, p] of [...lateMessages]) {
+      if (k !== key && k.startsWith(prefix) && p.id !== id) flushLatePending(k, p)
+    }
     let pending = lateMessages.get(key)
     if (!pending) {
-      pending = { session, origin, text: '', at: now, timer: null, recent: [] }
+      pending = { session, runId: target.runId, id, text: '', at: now, timer: null, recent: [] }
       lateMessages.set(key, pending)
+    } else {
+      pending.runId = target.runId
     }
     // 同一行更新会同时经 SDK 回调与 stdout 旁路各到达一次，两条通道的到达顺序还可能是
     // raw1/raw2/sdk1/sdk2。按「内容相同、来自另一条通道、尚未被配对」逐条抵消，避免文字翻倍；
@@ -474,24 +507,26 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
     if (pending.timer) clearTimeout(pending.timer)
     pending.timer = setTimeout(() => {
       pending.timer = null
-      if (lateMessages.get(key) === pending) lateMessages.delete(key)
-      if (Date.now() - origin.endedAt > lateFollowupMs) {
-        log.warn?.(`会话 ${session.key} 的迟到消息在缓冲期间超过保留期，已记录 messageId=${id || 'unknown'}`)
-        return
-      }
-      events.emit('event', {
-        type: 'followup_text',
-        sessionId: session.key,
-        data: { sessionID: session.key, text: pending.text, messageId: id, originRunId: origin.runId, at: pending.at },
-      })
+      flushLatePending(key, pending)
     }, finalizeDebounceMs)
     pending.timer.unref?.()
   }
 
   function finalOutputText(turn, stopReason) {
     if (stopReason === 'empty_answer') return ''
-    const message = turn.output.findLast((item) => item.sequence > turn.lastBackgroundEndSequence)
-    return message?.text || ''
+    const isPass = (item) => item.text.trim().toLowerCase() === '[pass]'
+    const messages = turn.output.filter((item) => item.sequence > turn.lastBackgroundEndSequence && String(item.text || '').trim())
+    const meaningful = messages.findLast((item) => !isPass(item))
+    if (meaningful) return meaningful.text
+    // 后台结束后的续接只追加了 [PASS]：仅当 prompt 以 end_turn 正常提交，且回退候选产生于
+    // prompt 返回之前时，它才是已提交答复；prompt 返回后的进度或 prompt_only 不能回退交付。
+    if (stopReason === 'end_turn' && turn.lastBackgroundEndPromptDone && turn.promptStopReason === 'end_turn') {
+      const boundary = turn.promptEndOutputSequence
+      const whole = turn.output.findLast((item) => (boundary < 0 || item.sequence < boundary)
+        && String(item.text || '').trim() && !isPass(item))
+      if (whole) return whole.text
+    }
+    return messages.at(-1)?.text || ''
   }
 
   function appendOutput(turn, delta, messageId) {
@@ -643,6 +678,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           && !hasPendingOrdinaryTools(turn) && !turn.pendingPermissions.size) {
           turn.backgroundCompletionInferred = true
           turn.lastBackgroundEndSequence = turn.promptEndOutputSequence - 1
+          turn.lastBackgroundEndPromptDone = turn.promptDone
           turn.finalizeAt = Date.now() + finalizeDebounceMs
         }
         turn.continuationBoundarySet = false
@@ -794,6 +830,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   function onProcExit(p, info) {
     if (proc !== p) return
     proc = null
+    clearLateState()
     for (const [key, s] of [...live]) {
       if (s.proc === p) {
         live.delete(key)
@@ -923,6 +960,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       if (outcome.kind === 'prompt') {
         const res = outcome.res
         turn.promptDone = true
+        turn.promptStopReason = res.stopReason || null
         turn.promptEndOutputSequence = turn.output.length
         const u = res.usage
         if (u) {
@@ -1031,9 +1069,27 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       cancelPermissions()
       const p = proc
       proc = null
+      clearLateState()
       live.clear()
       byAcp.clear()
       if (p) await p.close()
+    },
+
+    /** 会话被删除/切换时，丢弃该会话已结束回合与尚未交付的异步续接缓冲。 */
+    clearSessionContinuation(sessionKey) {
+      if (!sessionKey) return
+      for (const [key, pending] of [...lateMessages]) {
+        if (pending.session?.key !== sessionKey && !key.startsWith(`${sessionKey}\0`)) continue
+        if (pending.timer) clearTimeout(pending.timer)
+        lateMessages.delete(key)
+      }
+      endedSessions.delete(sessionKey)
+      cancelledTurns.delete(sessionKey)
+    },
+
+    /** 成员停止/连接断开/重启清理：丢弃整条连接的异步续接状态。 */
+    clearContinuationState() {
+      clearLateState()
     },
 
     async prompt(req) {
@@ -1058,6 +1114,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         foreground: 'unknown',
         protocolState: false,
         promptDone: false,
+        promptStopReason: null,
         promptEndOutputSequence: -1,
         continuationBoundarySet: false,
         backgroundCompletionInferred: false,
@@ -1067,6 +1124,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
         backgroundUntil: null,
         unknownUntil: null,
         lastBackgroundEndSequence: -1,
+        lastBackgroundEndPromptDone: false,
         startNewOutputMessage: false,
         backgroundChildren: new Map(),
         backgroundTools: new Map(),

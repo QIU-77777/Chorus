@@ -19,7 +19,22 @@ async function env(t, { appId = 'cli_a1', mock: shared, storePath, emptyAnswerGr
   const store = new Store(storePath || join(dir, 'state.json'))
   const config = { feishu: { appId, appSecret: mock.state.apps[appId], botOpenId: appId === 'cli_a1' ? 'ou_bot_a' : 'ou_bot_b', requireMention: true }, agent: { defaultDirectory: '/tmp' }, behavior: { streamIntervalMs: 1, maxParallel: 0, idleTimeoutMs: 0, topicContext: true, emptyAnswerGraceMs } }
   const prompts = []
-  const backend = { health: async () => ({ ok: true }), location: async () => ({ directory: '/tmp' }), subscribe: () => () => {}, createSession: async () => ({ id: `s${prompts.length}`, location: { directory: '/tmp' } }), getSession: async (id) => ({ id, location: { directory: '/tmp' } }), prompt: async (...args) => { prompts.push(args) }, interrupt: async () => true }
+  const clearedSessions = []
+  const clearedAll = []
+  let statusListener = null
+  const backend = {
+    health: async () => ({ ok: true }),
+    location: async () => ({ directory: '/tmp' }),
+    subscribe: (_onEvent, onStatus) => { statusListener = onStatus; return () => {} },
+    createSession: async () => ({ id: `s${prompts.length}`, location: { directory: '/tmp' } }),
+    getSession: async (id) => ({ id, location: { directory: '/tmp' } }),
+    listSessions: async () => [],
+    deleteSession: async () => true,
+    clearSessionContinuation: (id) => clearedSessions.push(id),
+    clearContinuationState: () => clearedAll.push(true),
+    prompt: async (...args) => { prompts.push(args) },
+    interrupt: async () => true,
+  }
   let bridge
   const transport = new FeishuTransport(config, { client: mock.deps.clientFactory({ appId, appSecret: config.feishu.appSecret }), onMessage: (msg) => bridge.onMessage(msg), onCardAction: () => {}, memberId: appId, logger: { info() {}, warn() {}, error() {} } })
   transport.cards = cards
@@ -33,7 +48,8 @@ async function env(t, { appId = 'cli_a1', mock: shared, storePath, emptyAnswerGr
     await Promise.all([...bridge.runs.values()].map((r) => r.deliveryPromise))
   }
   t.after(async () => { bridge.stop(); store.close(); if (!shared) await mock.close(); rmSync(dir, { recursive: true, force: true }) })
-  return { dir, mock, store, config, prompts, backend, transport, bridge, emit, query, settle }
+  const status = (value) => statusListener?.(value)
+  return { dir, mock, store, config, prompts, backend, transport, bridge, emit, query, settle, status, clearedSessions, clearedAll }
 }
 const replies = (h) => h.mock.log.filter((x) => x.method === 'POST' && (x.path.endsWith('/reply') || x.path === '/open-apis/im/v1/messages'))
 const additions = (h) => h.mock.log.filter((x) => x.method === 'POST' && x.path.endsWith('/reactions'))
@@ -47,7 +63,7 @@ test('迟到助手文字：运行结束后按原会话追加，保持顺序并�
   await h.settle()
   const event = (messageId, text, at = Date.now()) => h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId, text, at },
+    data: { sessionID: 's0', runId: run.runId, messageId, text, at },
   })
   const firstAt = Date.now()
   await Promise.all([event('late-1', '第一段', firstAt), event('late-2', '第二段', firstAt)])
@@ -57,12 +73,402 @@ test('迟到助手文字：运行结束后按原会话追加，保持顺序并�
   assert.ok(replies(h).every((x) => x.path.endsWith('/old-root/reply')))
   assert.equal(new Set(replies(h).map((x) => x.body.uuid)).size, 3)
 
-  // 原运行对象已经清理时，仍从持久化的投递位置恢复。
+  // 运行对象已经清理时，仍从持久化的投递位置恢复。
   h.bridge.runs.delete('s0')
   await event('late-3', '第三段')
   assert.equal(replies(h).at(-1).path, '/open-apis/im/v1/messages/old-root/reply')
   assert.equal(JSON.parse(replies(h).at(-1).body.content).text, '第三段')
   assert.equal(h.prompts.length, 1)
+})
+
+test('迟到助手文字：不按运行结束时间或固定保留窗口丢弃，连接存活即可长期续接', async (t) => {
+  const h = await env(t)
+  await h.query('long-followup', { rootId: 'long-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  // 把运行结束时间与续接到达时间都推进到几小时后；生命周期未结束，仍应交付。
+  const future = Date.now() + 5 * 60 * 60_000
+  const route = h.bridge.store.data.followupRoutes?.s0
+  assert.ok(route)
+  route.endedAt = new Date(future - 5 * 60 * 60_000).toISOString()
+  h.bridge.store.data.deliveries = {}
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'hours-later', text: '几小时后的后台结果', at: future },
+  })
+  assert.equal(JSON.parse(replies(h).at(-1).body.content).text, '几小时后的后台结果')
+  assert.equal(h.prompts.length, 1)
+})
+
+test('续接路由按会话保留最近运行，旧续接记录随路由替换回收', async (t) => {
+  const h = await env(t)
+  await h.query('first', { rootId: 'same-thread' })
+  const firstRun = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '第一回合答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const firstTaskId = firstRun.task.taskId
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: firstRun.runId, messageId: 'late-first', text: '旧回合续接', at: Date.now() },
+  })
+  assert.equal(h.store.data.deliveries[firstTaskId]?.continuation, true)
+  assert.deepEqual(Object.keys(h.store.data.followupRoutes), ['s0'])
+
+  await h.query('second', { rootId: 'same-thread' })
+  const secondRun = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '第二回合答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  assert.deepEqual(Object.keys(h.store.data.followupRoutes), ['s0'])
+  assert.equal(h.store.data.followupRoutes.s0.sessionId, 's0')
+  assert.equal(h.store.data.followupRoutes.s0.task.taskId, secondRun.task.taskId)
+  assert.equal(h.store.data.followupRoutes.s0.runId, secondRun.runId || null)
+  assert.equal(h.store.data.deliveries[firstTaskId], undefined, '旧运行的路由被替换后续接记录随之回收')
+  assert.equal(h.prompts.length, 2)
+})
+
+test('成员停止清理会话路由与续接交付记录并落盘', async (t) => {
+  const h = await env(t)
+  await h.query('stop', { rootId: 'stop-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-stop', text: '续接答复', at: Date.now() },
+  })
+  const taskId = run.task.taskId
+  assert.equal(h.store.data.deliveries[taskId]?.continuation, true)
+  assert.ok(h.store.data.followupRoutes.s0)
+
+  h.bridge.stop()
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+  const disk = JSON.parse(readFileSync(join(h.dir, 'state.json'), 'utf8'))
+  assert.equal(disk.deliveries?.[taskId], undefined)
+  assert.deepEqual(disk.followupRoutes || {}, {})
+})
+
+test('ACP 连接断开清理路由与续接交付记录', async (t) => {
+  const h = await env(t)
+  await h.bridge.start()
+  await h.query('exit', { rootId: 'exit-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-exit', text: '续接答复', at: Date.now() },
+  })
+  const taskId = run.task.taskId
+  assert.equal(h.store.data.deliveries[taskId]?.continuation, true)
+  assert.ok(h.store.data.followupRoutes.s0)
+
+  h.status({ connected: false, reason: '智能体进程退出' })
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+})
+
+test('删除会话与启动 reconcile 清理该会话的续接路由和记录', async (t) => {
+  const h = await env(t)
+  await h.query('drop', { rootId: 'drop-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-drop', text: '续接答复', at: Date.now() },
+  })
+  const taskId = run.task.taskId
+  assert.equal(h.store.data.deliveries[taskId]?.continuation, true)
+  await h.bridge.cmdDelete({ key: 'root:drop-root', chatId: 'oc_1', replyTo: 'drop-root' }, 's0')
+  assert.ok(h.clearedSessions.includes('s0'))
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+  const repliesBeforeStale = replies(h).length
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-after-delete', text: '删除后的续接', at: Date.now() },
+  })
+  await sleep(20)
+  assert.equal(replies(h).length, repliesBeforeStale)
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+
+  await h.query('reconcile', { rootId: 'reconcile-root' })
+  const next = [...h.bridge.runs.values()].at(-1)
+  const nextSid = next.state.sessionId
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: nextSid, runId: next.runId, messageId: 'late-reconcile', text: '续接答复', at: Date.now() },
+  })
+  const nextTaskId = next.task.taskId
+  assert.ok(h.store.data.followupRoutes[nextSid])
+  assert.equal(h.store.data.deliveries[nextTaskId]?.continuation, true)
+  await h.bridge.reconcileInflight()
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  assert.equal(h.store.data.deliveries[nextTaskId], undefined)
+})
+
+test('生命周期清理后晚到续接不得回退内存运行重建记录或交付', async (t) => {
+  const h = await env(t)
+  await h.query('after-clean', { rootId: 'after-clean-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const taskId = run.task.taskId
+  h.bridge._clearMemberFollowupState('s0')
+  assert.ok(h.clearedSessions.includes('s0'))
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  const before = replies(h).length
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-after-clean', text: '清理后的续接', at: Date.now() },
+  })
+  await sleep(20)
+  assert.equal(replies(h).length, before)
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+})
+
+test('清理发生在追加阶段时取消尚未发送的续接交付', async (t) => {
+  const h = await env(t)
+  await h.query('race', { rootId: 'race-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const before = replies(h).length
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const append = h.bridge.delivery.append.bind(h.bridge.delivery)
+  let calls = 0
+  t.mock.method(h.bridge.delivery, 'append', async (...args) => {
+    calls++
+    await gate
+    return append(...args)
+  })
+  const event = (messageId, text) => h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId, text, at: Date.now() },
+  })
+  const first = event('race-1', '在途片段')
+  const second = event('race-2', '排队片段')
+  await sleep(20)
+  h.bridge.stop()
+  release()
+  await Promise.all([first, second])
+  await sleep(30)
+  assert.equal(calls, 1, '清理后排队中的续接不再进入追加')
+  assert.equal(replies(h).length, before, '清理后尚未发送的续接不发送')
+  assert.equal(h.store.data.deliveries[run.task.taskId], undefined)
+  assert.ok(h.clearedAll.length >= 1)
+})
+
+test('清理发生在 transport 发送阶段时，发送完成后仍记录会话历史与轨迹', async (t) => {
+  const h = await env(t)
+  const messages = []
+  h.backend.sessions = { appendMessage: (sessionId, message) => messages.push({ sessionId, ...message }) }
+  const traces = []
+  h.bridge.traces = { appendLateText: (...args) => traces.push(args) }
+  await h.query('send-race', { rootId: 'send-race-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  let startedResolve
+  const sendStarted = new Promise((resolve) => { startedResolve = resolve })
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const sendText = h.transport.sendText.bind(h.transport)
+  let held = false
+  t.mock.method(h.transport, 'sendText', async (...args) => {
+    if (!held && args[1] === '发送中的续接') {
+      held = true
+      startedResolve()
+      await gate
+    }
+    return sendText(...args)
+  })
+  const before = replies(h).length
+  const pending = h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: 'run-send-race', messageId: 'late-send-race', text: '发送中的续接', at: Date.now() },
+  })
+  await sendStarted
+  h.bridge._clearMemberFollowupState('s0')
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  release()
+  await pending
+  assert.equal(replies(h).length, before + 1)
+  assert.equal(JSON.parse(replies(h).at(-1).body.content).text, '发送中的续接')
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].sessionId, 's0')
+  assert.equal(messages[0].text, '发送中的续接')
+  assert.equal(traces.length, 1)
+  assert.equal(traces[0][2], '发送中的续接')
+})
+
+test('发送阶段清理后 transport 失败不残留孤儿续接记录', async (t) => {
+  const h = await env(t)
+  const messages = []
+  h.backend.sessions = { appendMessage: (sessionId, message) => messages.push({ sessionId, ...message }) }
+  const traces = []
+  h.bridge.traces = { appendLateText: (...args) => traces.push(args) }
+  await h.query('send-fail-race', { rootId: 'send-fail-race-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const taskId = run.task.taskId
+  let startedResolve
+  const sendStarted = new Promise((resolve) => { startedResolve = resolve })
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const sendText = h.transport.sendText.bind(h.transport)
+  let held = false
+  t.mock.method(h.transport, 'sendText', async (...args) => {
+    if (!held && args[1] === '发送失败的续接') {
+      held = true
+      startedResolve()
+      await gate
+      throw new Error('发送失败')
+    }
+    return sendText(...args)
+  })
+  const before = replies(h).length
+  const pending = h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: 'run-send-fail-race', messageId: 'late-send-fail', text: '发送失败的续接', at: Date.now() },
+  })
+  await sendStarted
+  h.bridge._clearMemberFollowupState('s0')
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  release()
+  await pending
+  assert.equal(replies(h).length, before)
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+  const disk = JSON.parse(readFileSync(join(h.dir, 'state.json'), 'utf8'))
+  assert.equal(disk.deliveries?.[taskId], undefined)
+  assert.equal(disk.followupRoutes?.s0, undefined)
+  assert.equal(messages.length, 0, '未送达的续接不写会话历史')
+  assert.equal(traces.length, 0, '未送达的续接不写执行轨迹')
+})
+
+test('多片续接发送阶段清理后部分失败：仅按已送达片段记录并清理孤儿记录', async (t) => {
+  const h = await env(t)
+  const messages = []
+  h.backend.sessions = { appendMessage: (sessionId, message) => messages.push({ sessionId, ...message }) }
+  const traces = []
+  h.bridge.traces = { appendLateText: (...args) => traces.push(args) }
+  await h.query('send-partial-race', { rootId: 'send-partial-race-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const taskId = run.task.taskId
+  h.transport.splitText = (text) => text === '第一片第二片' ? ['第一片', '第二片'] : [text]
+  let secondStartedResolve
+  const secondStarted = new Promise((resolve) => { secondStartedResolve = resolve })
+  let release
+  const gate = new Promise((resolve) => { release = resolve })
+  const sendText = h.transport.sendText.bind(h.transport)
+  t.mock.method(h.transport, 'sendText', async (...args) => {
+    if (args[1] === '第二片') {
+      secondStartedResolve()
+      await gate
+      throw new Error('第二片发送失败')
+    }
+    return sendText(...args)
+  })
+  const before = replies(h).length
+  const pending = h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: 'run-send-partial-race', messageId: 'late-send-partial', text: '第一片第二片', at: Date.now() },
+  })
+  await secondStarted
+  h.bridge._clearMemberFollowupState('s0')
+  release()
+  await pending
+  assert.equal(replies(h).length, before + 1)
+  assert.equal(JSON.parse(replies(h).at(-1).body.content).text, '第一片')
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].text, '第一片', '会话历史只记录实际送达的片段')
+  assert.equal(messages[0].runId, 'run-send-partial-race')
+  assert.equal(traces.length, 1)
+  assert.equal(traces[0][2], '第一片')
+  assert.equal(traces[0][3].incomplete, true, '不完整续接在轨迹中标记 incomplete')
+  assert.deepEqual(h.store.data.followupRoutes, {})
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+  const disk = JSON.parse(readFileSync(join(h.dir, 'state.json'), 'utf8'))
+  assert.equal(disk.deliveries?.[taskId], undefined)
+  assert.equal(disk.followupRoutes?.s0, undefined)
+})
+
+test('切换会话后旧会话续接被清理且晚到事件静默', async (t) => {
+  const h = await env(t)
+  await h.query('switch-old', { rootId: 'switch-root' })
+  const run = h.bridge.runs.get('s0')
+  h.emit('text', { delta: '原始答复' })
+  h.emit('done', { stopReason: 'end_turn' })
+  await h.settle()
+  const taskId = run.task.taskId
+  assert.ok(h.store.data.followupRoutes.s0)
+
+  await h.bridge.cmdSwitch({ key: 'root:switch-root', chatId: 'oc_1', replyTo: 'switch-root' }, 's1')
+  assert.ok(h.clearedSessions.includes('s0'))
+  assert.equal(h.store.data.followupRoutes.s0, undefined)
+  const before = replies(h).length
+  await h.bridge.onEvent({
+    type: 'followup_text',
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-after-switch', text: '切换后的续接', at: Date.now() },
+  })
+  await sleep(20)
+  assert.equal(replies(h).length, before)
+  assert.equal(h.store.data.deliveries[taskId], undefined)
+})
+
+test('无续接记录的纯会话路由在断开、停止与 reconcile 后从 state.json 消失', async (t) => {
+  const diskRoutes = (h) => JSON.parse(readFileSync(join(h.dir, 'state.json'), 'utf8')).followupRoutes || {}
+
+  const connected = await env(t)
+  await connected.bridge.start()
+  await connected.query('pure-disconnect', { rootId: 'pure-disconnect-root' })
+  connected.emit('text', { delta: '答复' })
+  connected.emit('done', { stopReason: 'end_turn' })
+  await connected.settle()
+  assert.ok(diskRoutes(connected).s0, '会话路由写入时已落盘')
+  connected.status({ connected: false, reason: '智能体进程退出' })
+  assert.deepEqual(connected.store.data.followupRoutes, {})
+  assert.equal(diskRoutes(connected).s0, undefined, '断开连接只删纯路由也要落盘')
+
+  const stopped = await env(t)
+  await stopped.query('pure-stop', { rootId: 'pure-stop-root' })
+  stopped.emit('text', { delta: '答复' })
+  stopped.emit('done', { stopReason: 'end_turn' })
+  await stopped.settle()
+  assert.ok(diskRoutes(stopped).s0)
+  stopped.bridge.stop()
+  assert.deepEqual(stopped.store.data.followupRoutes, {})
+  assert.equal(diskRoutes(stopped).s0, undefined, '成员停止只删纯路由也要落盘')
+
+  const reconciled = await env(t)
+  await reconciled.query('pure-reconcile', { rootId: 'pure-reconcile-root' })
+  reconciled.emit('text', { delta: '答复' })
+  reconciled.emit('done', { stopReason: 'end_turn' })
+  await reconciled.settle()
+  assert.ok(diskRoutes(reconciled).s0)
+  await reconciled.bridge.reconcileInflight()
+  assert.deepEqual(reconciled.store.data.followupRoutes, {})
+  assert.equal(diskRoutes(reconciled).s0, undefined, '启动 reconcile 清理纯路由也要落盘')
 })
 
 test('迟到文字交付异常被记录，后续 continuation 继续发送', async (t) => {
@@ -84,7 +490,7 @@ test('迟到文字交付异常被记录，后续 continuation 继续发送', asy
   })
   const event = (messageId, text) => h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId, text, at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId, text, at: Date.now() },
   })
   await event('failed-late', '失败片段')
   await event('next-late', '后续片段')
@@ -106,12 +512,12 @@ test('重复迟到消息不重复交付，新片段使用稳定 UUID', async (t)
   const record = await delivery.accept({ messageId: null }, { chatId: 'oc_1', replyTo: 'root' })
   record.status = 'done'
   record.phase = 'returned'
-  const first = await delivery.append(record, '后续文字', { messageId: 'late-1', originRunId: 'r_1', at: 1 })
+  const first = await delivery.append(record, '后续文字', { messageId: 'late-1', runId: 'r_1', at: 1 })
   const uuid = record.pieces[0].uuid
-  const second = await delivery.append(record, '后续文字', { messageId: 'late-1', originRunId: 'r_1', at: 1 })
+  const second = await delivery.append(record, '后续文字', { messageId: 'late-1', runId: 'r_1', at: 1 })
   assert.equal(first, true)
   assert.equal(second, false)
-  assert.equal(await delivery.append(record, '后续文字', { messageId: 'late-1', originRunId: 'r_1', at: 999 }), false)
+  assert.equal(await delivery.append(record, '后续文字', { messageId: 'late-1', runId: 'r_1', at: 999 }), false)
   assert.equal(record.pieces.length, 1)
   assert.equal(record.pieces[0].uuid, uuid)
   await delivery.deliver(record)
@@ -120,7 +526,7 @@ test('重复迟到消息不重复交付，新片段使用稳定 UUID', async (t)
   assert.equal(sent[0].options.replyTo, 'root')
   assert.equal(record.phase, 'returned')
   assert.equal(record.continuations[0].messageId, 'late-1')
-  assert.equal(await delivery.append(record, '后续文字第二块', { messageId: 'late-1', originRunId: 'r_1', at: 1 }), true)
+  assert.equal(await delivery.append(record, '后续文字第二块', { messageId: 'late-1', runId: 'r_1', at: 1 }), true)
   await delivery.deliver(record)
   assert.deepEqual(sent.map((x) => x.text), ['后续文字', '后续文字第二块'])
   assert.equal(new Set(sent.map((x) => x.options.uuid)).size, 2)
@@ -849,7 +1255,7 @@ test('桥接空回答终态后，迟到真实文字取消占位文案', async (t
 
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await sleep(300)
 
@@ -869,7 +1275,7 @@ test('桥接空回答终态后，迟到真实文字取消占位文案', async (t
 
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await sleep(300)
 
@@ -886,7 +1292,7 @@ test('迟到文字在状态清理期间到达时也取消空回答兜底', async
   const settling = h.settle()
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await settling
   await sleep(300)
@@ -906,7 +1312,7 @@ test('委托空回答等待真实文字或兜底后再回传结果', async (t) =
   assert.equal(calls.length, 0)
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await sleep(300)
 
@@ -940,7 +1346,7 @@ test('委托迟到文字在状态清理期间到达时不会先回传空结果',
   const settling = h.settle()
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-answer', text: '真实回答', at: Date.now() },
   })
   await settling
   await sleep(300)
@@ -975,7 +1381,7 @@ test('空白迟到文字不会取消空回答兜底', async (t) => {
   await h.settle()
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'blank-answer', text: '   ', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'blank-answer', text: '   ', at: Date.now() },
   })
   await sleep(300)
 

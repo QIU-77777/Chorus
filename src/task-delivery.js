@@ -7,7 +7,7 @@ const emptyAnswerText = (stopReason) => stopReason ? `${EMPTY_ANSWER_TEXT}（${s
 
 /** 通用任务交付：记录与副作用按顺序执行，失败记录与会话忙闲状态独立。 */
 export class TaskDelivery {
-  constructor(store, transport, logger, { delegationRetentionMs = 7 * 86400000, emptyAnswerGraceMs = 5_000 } = {}) {
+  constructor(store, transport, logger, { delegationRetentionMs = 7 * 86400000, emptyAnswerGraceMs = 5_000, retain = null } = {}) {
     this.store = store
     this.t = transport
     this.log = logger
@@ -16,6 +16,8 @@ export class TaskDelivery {
     this.emptyAnswerResolvers = new Map()
     this.delegationRetentionMs = Math.max(0, Number(delegationRetentionMs) || 0)
     this.emptyAnswerGraceMs = Math.max(0, Number(emptyAnswerGraceMs) || 0)
+    /** 由桥接层按会话生命周期决定续接记录是否仍可承接（而不是按时间过期） */
+    this.retain = typeof retain === 'function' ? retain : null
   }
 
   owns(record) {
@@ -96,6 +98,18 @@ export class TaskDelivery {
     for (const timer of this.emptyAnswerTimers.values()) clearTimeout(timer)
     this.emptyAnswerTimers.clear()
     this.emptyAnswerResolvers.clear()
+  }
+
+  /** 连接/会话生命周期结束时清掉不再有路由承接的续接交付记录。 */
+  clearContinuations(match = null) {
+    let removed = 0
+    for (const [taskId, record] of Object.entries(this.store.data?.deliveries || {})) {
+      if (!record || (record.continuation !== true && record.continuationPending !== true)) continue
+      if (match && !match(record)) continue
+      this.#clearRecord(taskId)
+      removed++
+    }
+    return removed
   }
 
   async accept(msg, ctx, phase = 'running', onAccepted = null, options = {}) {
@@ -183,7 +197,7 @@ export class TaskDelivery {
   }
 
   /** 追加一条迟到助手消息。同一事件重复到达时保留原片段与 uuid。 */
-  async append(record, text, { messageId = null, originRunId = null, at = Date.now() } = {}) {
+  async append(record, text, { messageId = null, runId = null, at = Date.now() } = {}) {
     if (!record || !this.owns(record)) return false
     const normalized = String(text || '').trim()
     if (record.awaitingEmptyAnswer && normalized && normalized.toLowerCase() !== '[pass]') {
@@ -195,9 +209,9 @@ export class TaskDelivery {
     const textHash = createHash('sha256').update(String(text)).digest('hex')
     // 有消息 ID 时使用稳定键；重复事件的 at 可能变化。
     const key = messageId ? `${messageId}:${textHash}`
-      : createHash('sha256').update(`${originRunId}:${at}:${text}`).digest('hex')
+      : createHash('sha256').update(`${runId}:${at}:${text}`).digest('hex')
     if (entries.some((entry) => entry.key === key)) return false
-    entries.push({ key, text, originRunId, at, ...(messageId ? { messageId } : {}) })
+    entries.push({ key, text, runId, at, ...(messageId ? { messageId } : {}) })
     record.continuation = true
     record.phase = 'pending'
     let added = 0
@@ -378,7 +392,10 @@ export class TaskDelivery {
   #retainRecord(record) {
     if (record.awaitingEmptyAnswer || !record.returnedAt) return true
     const age = Date.now() - record.returnedAt
-    if (record.continuation && age <= CONTINUATION_RETENTION_MS) return true
+    if (record.continuation) {
+      if (this.retain) return this.retain(record)
+      return age <= CONTINUATION_RETENTION_MS
+    }
     return Boolean(record.delegationTaskId && age <= this.delegationRetentionMs)
   }
 

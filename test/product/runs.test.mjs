@@ -373,7 +373,7 @@ test('桥接：送达、[PASS]、失败、中止分别写成对应结果，模�
   assert.ok(h.emitted.every((e) => !e.data.run || e.data.id === 'cli_a1'))
 })
 
-test('桥接：迟到文字写回原运行和助手历史，不新增运行记录', async (t) => {
+test('桥接：迟到文字按会话归属写回运行和助手历史，不新增运行记录', async (t) => {
   const h = await bridgeEnv(t)
   const assistantMessages = []
   h.backend.sessions = { appendMessage: (sessionId, message) => assistantMessages.push({ sessionId, ...message }) }
@@ -385,14 +385,14 @@ test('桥接：迟到文字写回原运行和助手历史，不新增运行记�
   h.bridge.runs.delete('s0')
   await h.bridge.onEvent({
     type: 'followup_text',
-    data: { sessionID: 's0', originRunId: run.runId, messageId: 'late-message', text: '补充答复', at: Date.now() },
+    data: { sessionID: 's0', runId: run.runId, messageId: 'late-message', text: '补充答复', at: Date.now() },
   })
   const rec = h.runLog.get(run.runId)
   assert.equal(rec.outcome, 'delivered')
   const continuation = rec.delivery.continuations[0]
   assert.equal(continuation.messageId, 'late-message')
   assert.equal(continuation.text, '补充答复')
-  assert.equal(continuation.originRunId, run.runId)
+  assert.equal(continuation.runId, run.runId)
   assert.equal(continuation.at, new Date(continuation.at).toISOString())
   assert.equal(h.runLog.list().runs.length, 1)
   assert.deepEqual(assistantMessages, [{ sessionId: 's0', role: 'assistant', text: '补充答复', runId: run.runId }])
@@ -447,7 +447,7 @@ test('桥接：迟到助手文字补记进执行轨迹', async (t) => {
   await h.settle()
   const followup = {
     type: 'followup_text',
-    data: { sessionID: run.state.sessionId, originRunId: run.runId, messageId: 'late-1', text: '迟到的助手回复', at: Date.now() },
+    data: { sessionID: run.state.sessionId, runId: run.runId, messageId: 'late-1', text: '迟到的助手回复', at: Date.now() },
   }
   await h.bridge.onEvent(followup)
   await h.bridge.onEvent(followup)
