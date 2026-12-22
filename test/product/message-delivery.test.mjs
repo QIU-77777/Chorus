@@ -317,6 +317,29 @@ test('M09: queue acceptance, dequeue and cancel preserve their own source status
   assert.ok(!h.mock.state.reactions.some((x) => x.message_id === 'cancel' && x.reaction_type.emoji_type === 'Get'))
 })
 
+test('M09 M15: cancelling before the queued card ID is recorded still refreshes that card', async (t) => {
+  const h = await env(t); await h.query('first')
+  // 等执行卡片先发出去，后面的延迟只作用在排队卡片上
+  await sleep(20)
+  const before = h.mock.log.length
+  h.mock.state.failures.reply = [{ delay: 120, response: { code: 0, data: { message_id: 'om_queued_card' } } }]
+  const queued = h.query('queued', { rootId: 'first' })
+  while (h.store.queueLength('root:first') === 0) await sleep(1)
+  // 卡片已经在飞书上可见，但 sendCard 的返回值还没回来：队列项上还没有 cardId
+  assert.equal(h.store.data.queue['root:first'][0].cardId, undefined)
+  const r = await h.bridge.onCardAction({ chatId: 'oc_1', action: { a: 'drop', k: 'root:first', q: 'queued' }, messageId: 'om_queued_card' })
+  assert.match(r.toast.content, /已取消/)
+  assert.equal(h.store.queueLength('root:first'), 0)
+  await queued
+  const patch = h.mock.log.slice(before).find((x) => x.method === 'PATCH' && x.path === '/open-apis/im/v1/messages/om_queued_card')
+  assert.ok(patch, '取消时用回调里的卡片 ID 翻新了排队卡片')
+  assert.match(JSON.parse(patch.body.content).header.title.content, /已取消/)
+  // 旧卡再点一次：提示要说明可能已经取消，而不只是「已经发出」
+  const again = await h.bridge.onCardAction({ chatId: 'oc_1', action: { a: 'drop', k: 'root:first', q: 'queued' }, messageId: 'om_queued_card' })
+  assert.match(again.toast.content, /不在队列里/)
+  assert.match(again.toast.content, /取消/)
+})
+
 test('M11: Get deletion failure retains cleanup without stacking DONE and permits next task', async (t) => {
   const h = await env(t); await h.query()
   h.mock.state.failures.reactionDelete = [{ response: { code: 99991672 } }]

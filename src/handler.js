@@ -770,17 +770,22 @@ export class Bridge {
   /**
    * 翻新一张排队卡片。卡片旧着不影响消息本身发出去，所以失败只记日志。
    *
-   * 没有 cardId 的条目（改动之前入的队、重启前留下的）跳过——那些卡只能
-   * 靠人工忽略，或者下次任务结束时由 reconcile 兜底
+   * 卡片一出现在飞书里就能点，而 sendCard 的返回值要等接口响应才落到队列项上。
+   * 用户在这段窗口里点按钮时，item.cardId 还是空的；回调自带的卡片 messageId
+   * 是同一张卡，用它兜底，避免第一下点击只改了队列、卡片却停在「已加入队列」。
+   *
+   * 既没有 cardId 也没有回调 ID 的条目（改动之前入的队、重启前留下的）跳过——
+   * 那些卡只能靠人工忽略，或者下次任务结束时由 reconcile 兜底。
    */
-  refreshQueuedCard(item, build) {
-    if (!item?.cardId) return
+  refreshQueuedCard(item, build, fallbackCardId = null) {
+    const cardId = item?.cardId || fallbackCardId
+    if (!item || !cardId) return
     const card = build({
       preview: item.text,
       from: this.senderLabel(item.sender),
     })
     return this.t
-      .patchCard(item.cardId, card)
+      .patchCard(cardId, card)
       .catch((e) => this.log.warn?.(`排队卡片翻新失败: ${e.message}`))
   }
 
@@ -1908,7 +1913,10 @@ export class Bridge {
           // 取消当前回合，收尾时 drainQueue 把它发出去。按 qid 找，找不到说明它
           // 已经发出去（或被取消了），按钮点不动
           const p = this.store.promoteQueued(key, a.q)
-          if (!p) return { toast: { type: 'error', content: '这条消息不在队列里（可能已经发出或被取消）' } }
+          if (!p) return { toast: { type: 'error', content: '这条消息已经不在队列里了（可能已经发出或取消）' } }
+          // 和取消一样，卡片 ID 可能还没来得及记到队列项上；先补上，drainQueue
+          // 出队翻新时才能找到这张卡
+          if (!p.cardId && messageId) this.store.setQueuedCard(key, p.qid, messageId)
           const binding2 = this.store.get(key)
           const stopped = binding2?.sessionId ? await this.oc.interrupt(binding2.sessionId) : false
           // 当前任务已经不在了（刚点过 /stop、或已结束）：没有终态事件会来，补一次排空
@@ -1925,10 +1933,11 @@ export class Bridge {
         case 'drop': {
           // 取消 = 把这条已排队的消息从队列里摘掉。摘不到说明它已经发出去了
           const p = this.store.removeQueued(key, a.q)
-          if (!p) return { toast: { type: 'error', content: '这条消息不在队列里（可能已经发出）' } }
+          if (!p) return { toast: { type: 'error', content: '这条消息已经不在队列里了（可能已经发出或取消）' } }
           await this.delivery.cancel(this.store.data.deliveries?.[p.taskId])
-          // 翻新那张「已加入队列」：消息已经取消，按钮也该撤掉
-          await this.refreshQueuedCard(p, this.cards.queuedDroppedCard)
+          // 翻新那张「已加入队列」：消息已经取消，按钮也该撤掉。
+          // messageId 是这次点击的卡片，队列项还没记上 cardId 时用它兜底
+          await this.refreshQueuedCard(p, this.cards.queuedDroppedCard, messageId)
           return { toast: { type: 'info', content: '已取消，消息没有发送' } }
         }
         case 'noop':
