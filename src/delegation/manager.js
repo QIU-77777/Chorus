@@ -173,6 +173,7 @@ export class DelegationManager {
       createdAt: this.now(),
       updatedAt: this.now(),
       dispatchedAt: null,
+      startedAt: null,
       completedAt: null,
       fallbackAt: null,
     }
@@ -235,7 +236,9 @@ export class DelegationManager {
     await this.store.mutate((draft) => {
       const task = draft.tasks[taskId]
       if (!task || task.toMemberId !== memberId || TERMINAL.has(task.executionState)) return { type: 'task.start_ignored', taskId }
+      if (task.executionState === 'running') return { type: 'task.start_ignored', taskId }
       task.executionState = 'running'
+      task.startedAt = this.now()
       task.updatedAt = this.now()
       return { type: 'task.started', taskId }
     })
@@ -527,7 +530,9 @@ export class DelegationManager {
       if (TERMINAL.has(task.executionState) && task.fallbackAt && task.fallbackAt <= this.now()) await this.#wakeParent(task)
     }
     for (const task of await this.store.listTasks({ executionState: 'running' })) {
-      if (this.now() - (task.dispatchedAt || task.createdAt) < this.recoveryMs) continue
+      // 运行中任务的恢复计时从真正开始执行算起：排队很久后才出队启动的任务，
+      // 不能拿最初入队/派发的旧 dispatchedAt 当“已跑很久无终态”。
+      if (this.now() - (task.startedAt || task.dispatchedAt || task.createdAt) < this.recoveryMs) continue
       const live = this.getLive(task.toMemberId)
       if (live?.bridge?.hasDelegationTask?.(task.id)) continue
       await this.onTaskRejected({ taskId: task.id, memberId: task.toMemberId, error: '执行进程中断，未收到终态' })

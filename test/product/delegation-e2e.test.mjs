@@ -106,6 +106,8 @@ test('真实 Bridge：Bot @ 创建委托，子任务完成后自动唤醒主 Bot
     const service = d.daemon.ctx.modules.delegation.service
     const task = await waitFor(async () => (await service.store.listTasks())[0], { what: '创建委托任务' })
     await waitFor(async () => (await service.getTask(task.id))?.executionState === 'completed', { what: '子任务完成' })
+    const childBridge = d.daemon.ctx.modules.agent.service.liveOf('lil-o').bridge
+    await waitFor(() => !childBridge.delegationClaims.has(task.id), { what: '委托运行收尾后释放活跃声明' })
     await waitFor(() => d.out.texts.some((item) => item.final && item.text.includes('【委托任务】')), { what: '子任务群内回复' })
     await waitFor(() => d.out.texts.some((item) => item.final && item.text.includes('【委托任务结果】')), { what: '主 Bot 被内部唤醒' })
     const finished = await service.getTask(task.id)

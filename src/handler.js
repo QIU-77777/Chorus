@@ -70,6 +70,8 @@ export class Bridge {
     this.runs = new Map()
     this.draining = new Set()
     this.admitting = new Map()
+    /** 委托任务从进入 Bridge 到 run 完成收尾的活跃声明，覆盖排队出队到运行建立之间的异步启动窗口。 */
+    this.delegationClaims = new Set()
     this.followupQueues = new Map()
     /** 会话续接代际：生命周期清理时递增，用来取消排队中/在途的续接交付。 */
     this.followupEpochs = new Map()
@@ -266,6 +268,7 @@ export class Bridge {
     // 成员停止时 ACP 连接也断开，不可能再有该连接的异步续接；按会话生命周期清理路由与续接记录。
     this._clearMemberFollowupState()
     this.delivery.stop()
+    this.delegationClaims?.clear()
     if (this.watchdog) clearInterval(this.watchdog)
     // 挂起的授权申请随智能体进程一起消失，登记项在这里一并清掉
     this.approvals.clear()
@@ -700,6 +703,7 @@ export class Bridge {
   _finalizeRun(sid, run) {
     if (run.flushed) return
     run.flushed = true
+    if (run.delegationTaskId) this.delegationClaims?.delete(run.delegationTaskId)
     this._endRunRecord(run)
     if (run.routineId) {
       this.oc.routineApprovals?.delete(run.state.sessionId)
@@ -982,12 +986,18 @@ export class Bridge {
 
   /** 同一会话的准入串行完成，避免表情请求延迟期间同时建立两个运行记录。 */
   async runPrompt(msg, ctx) {
+    const delegationTaskId = msg?.delegationTaskId || null
+    if (delegationTaskId) this.delegationClaims.add(delegationTaskId)
     const prior = this.admitting.get(ctx.key) || Promise.resolve()
     const pending = prior.catch(() => {}).then(() => this._runPrompt(msg, ctx))
     this.admitting.set(ctx.key, pending)
     try {
       return await pending
     } finally {
+      // 进入队列或提前返回的委托由队列/终态接管声明；已建立运行的委托保持声明到 _finalizeRun。
+      if (delegationTaskId && ![...this.runs.values()].some((run) => run.delegationTaskId === delegationTaskId)) {
+        this.delegationClaims.delete(delegationTaskId)
+      }
       if (this.admitting.get(ctx.key) === pending) this.admitting.delete(ctx.key)
     }
   }
@@ -1340,6 +1350,7 @@ export class Bridge {
   }
 
   hasDelegationTask(taskId) {
+    if (this.delegationClaims?.has(taskId)) return true
     for (const run of this.runs.values()) {
       if (run.delegationTaskId !== taskId) continue
       // 回合状态可能已经是 done/failed，但只要交付与回传还没收尾（flushed 未置位），
