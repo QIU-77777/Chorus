@@ -31,11 +31,20 @@ export async function listInstallationsWithRepos({ api, appId, privateKey }) {
   return out
 }
 
-/** App 机器人的署名：用户名 `<slug>[bot]`，邮箱是 GitHub 为机器人账号保留的 noreply 地址 */
+/** App 机器人的署名：用户名 `<slug>[bot]`，邮箱是 GitHub 为机器人账号保留的 noreply 地址。
+ *  用户资料查询失败必须让绑定/校验失败，不能把缺少署名的身份落进成员配置。 */
 export async function botSignature(api, slug) {
+  if (!slug) throw new GithubError('github_signature_incomplete', 'GitHub App 缺少 slug，无法确认机器人账号')
   const botLogin = `${slug}[bot]`
-  const u = await api.getUserByLogin(botLogin).catch(() => null)
-  return { botLogin, gitName: botLogin, gitEmail: u?.id ? noreplyEmail(u.id, botLogin) : null }
+  let u
+  try {
+    u = await api.getUserByLogin(botLogin)
+  } catch (err) {
+    if (err instanceof GithubError) throw new GithubError('github_signature_incomplete', `无法确认 GitHub App 机器人账号 ${botLogin}：${err.message}`, err.status)
+    throw err
+  }
+  if (!u?.id || !u?.login) throw new GithubError('github_signature_incomplete', `GitHub 返回的机器人账号 ${botLogin} 缺少用户 ID`)
+  return { botLogin: u.login, gitName: u.login, gitEmail: noreplyEmail(u.id, u.login) }
 }
 
 /**

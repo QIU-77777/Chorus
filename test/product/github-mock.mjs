@@ -46,7 +46,10 @@ export async function startMockGithub({ repos = ['acme/app'], installations = []
       if (!/^Bearer ghs_token_/.test(auth || '')) return send(401, { message: 'bad token' })
       return send(200, { total_count: state.repos.length, repositories: state.repos.map((full_name) => ({ full_name })) })
     }
-    if ((m = /^\/users\/(.+)$/.exec(p))) return send(200, { login: decodeURIComponent(m[1]), id: 9001 })
+    if ((m = /^\/users\/(.+)$/.exec(p))) {
+      if (state.userLookupFails) return send(500, { message: 'user lookup failed' })
+      return send(200, { login: decodeURIComponent(m[1]), id: 9001 })
+    }
     send(404, { message: 'Not Found' })
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))

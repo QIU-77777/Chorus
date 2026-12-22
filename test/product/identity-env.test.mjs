@@ -345,7 +345,7 @@ test('win32：APPDATA 指向沙盒、基线按大小写不敏感取变量、gh �
     }
     const realEnv = { Path: `C:\\Windows;${join(t.dir, 'fakebin')}`, SystemRoot: 'C:\\Windows', PATHEXT: '.EXE;.CMD', TEMP: 'C:\\Temp', GH_TOKEN: 'daemon-token', USERNAME: 'me' }
     const s = setup(t, { platformId: 'win32', realEnv, fs: fsx })
-    const m = member('alice', { github: { mode: 'pat', gitName: null, gitEmail: null, app: null, pat: { tokenRef: 'secret://alice/github.pat', login: 'alice-bot' } } })
+    const m = member('alice', { github: { mode: 'pat', gitName: 'alice-bot', gitEmail: '7+alice-bot@users.noreply.github.com', app: null, pat: { tokenRef: 'secret://alice/github.pat', login: 'alice-bot' } } })
     await seed(s, m, { 'secret://alice/github.pat': 'ghp_WINPAT' })
     const { env } = await s.identity.buildEnv(m)
     const home = s.layout.memberHome('alice')

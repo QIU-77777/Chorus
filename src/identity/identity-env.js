@@ -103,11 +103,27 @@ export function createIdentityEnv({ platform, layout, secrets, logger, realEnv =
     return env
   }
 
+  /**
+   * GitHub 身份的提交署名是绑定校验后写入成员配置的确定性事实；
+   * 缺失或非法属于无效配置，直接拒绝构造环境。
+   */
   const gitDefaults = (member) => {
     const g = member.github
-    const name = g.gitName || g.app?.botLogin || g.pat?.login || member.name
-    const email = g.gitEmail || `${member.id}@${BRAND.command}.local`
-    return { name, email }
+    if (g.mode === 'app') {
+      if (!g.gitName || !g.gitEmail) {
+        throw Object.assign(new Error(`成员 ${member.id} 的 GitHub App 提交署名不完整，请重新校验并绑定 GitHub 身份`), { code: 'github_signature_missing' })
+      }
+      return { name: g.gitName, email: g.gitEmail }
+    }
+    if (g.mode === 'pat') {
+      const name = g.gitName || g.pat?.login
+      const email = g.gitEmail
+      if (!name || !email) {
+        throw Object.assign(new Error(`成员 ${member.id} 的 GitHub PAT 提交署名不完整，请重新校验并绑定 GitHub 身份`), { code: 'github_signature_missing' })
+      }
+      return { name, email }
+    }
+    return { name: member.name, email: `${member.id}@${BRAND.command}.local` }
   }
 
   /** 成员引用的环境；环境不存在时 buildEnv 给 env_not_found（页面引导去环境标签页），describe 只是少列几项 */

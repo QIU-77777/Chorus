@@ -110,9 +110,9 @@ test('安装 ID 留空自动选中首个安装：字符串保存、数字兼容�
     const cwd = x.h.mkdir('work')
     const fs1 = await x.h.api('POST', '/api/secrets/stage', { key: 'feishu.appSecret', value: 'fs' })
     const payload = {
-      mode: 'app', gitName: null, gitEmail: null, pat: null,
+      mode: 'app', gitName: v.json.gitName, gitEmail: v.json.gitEmail, pat: null,
       app: {
-        appId: '4242', slug: null, botLogin: v.json.botLogin,
+        appId: '4242', slug: 'chorus-test-app', botLogin: v.json.botLogin,
         installationId: v.json.installations[0].id,
         privateKeyRef: v.json.stagedRefs.privateKey, clientSecretRef: null, webhookSecretRef: null,
       },

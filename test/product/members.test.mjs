@@ -178,7 +178,13 @@ test('校验：缺字段、非法 id 与环境 id、明文密钥、跨作用域�
     bad({ env: [{ key: 'FOO', valueRef: 'secret://x1/env.FOO' }, { key: 'FOO', valueRef: 'secret://x1/env.FOO2' }] })
     // 环境变量只能引用本成员、本环境或向导暂存
     bad({ env: [{ key: 'FOO', valueRef: 'secret://env-other/env.FOO' }] }, 'env[0].valueRef')
-    assert.doesNotThrow(() => r.validate(input({ id: 'x1', env: [{ key: 'NPM_TOKEN', valueRef: 'secret://x1/env.NPM_TOKEN' }], github: { mode: 'app', app: { appId: '1', privateKeyRef: 'secret://x1/github.privateKey' } } })))
+    const fullApp = {
+      mode: 'app', gitName: 'app[bot]', gitEmail: '9+app[bot]@users.noreply.github.com',
+      app: { appId: '1', slug: 'app', botLogin: 'app[bot]', installationId: '2', privateKeyRef: 'secret://x1/github.privateKey' },
+    }
+    assert.doesNotThrow(() => r.validate(input({ id: 'x1', env: [{ key: 'NPM_TOKEN', valueRef: 'secret://x1/env.NPM_TOKEN' }], github: fullApp })))
+    assert.throws(() => r.validate(input({ id: 'x1', github: { ...fullApp, gitEmail: null } })), (e) => e.extra.field === 'github.gitEmail')
+    assert.throws(() => r.validate(input({ id: 'x1', github: { ...fullApp, app: { ...fullApp.app, slug: null } } })), (e) => e.extra.field === 'github.app.slug')
     assert.throws(() => r.validate({ ...input(), id: 'Bad_ID', feishu: { appId: 'a', appSecretRef: 'secret://alice/s' } }), (e) => e.extra.field === 'id')
   } finally { t.cleanup() }
 })

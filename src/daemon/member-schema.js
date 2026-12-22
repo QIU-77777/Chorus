@@ -193,6 +193,13 @@ export function normalizeMember(input, { id, now = new Date().toISOString() } = 
     if (!isPlainObject(ga) || !str(ga.appId)) throw bad('github.app', 'GitHub App 缺少 appId')
     checkRef('github.app.privateKeyRef', ga.privateKeyRef, mid)
     for (const k of ['clientSecretRef', 'webhookSecretRef']) if (ga[k] != null) checkRef(`github.app.${k}`, ga[k], mid)
+    // App 模式必须携带完整的 bot 账号与提交署名，缺项拒绝保存
+    if (!str(ga.slug)) throw bad('github.app.slug', 'GitHub App 身份不完整：缺少 slug，请重新校验凭据')
+    if (!str(ga.botLogin)) throw bad('github.app.botLogin', 'GitHub App 身份不完整：缺少 botLogin，请重新校验凭据')
+    if (!github.gitName) throw bad('github.gitName', 'GitHub App 身份不完整：缺少提交署名名称，请重新校验凭据')
+    if (!/^\d+\+[^@\s]+@users\.noreply\.github\.com$/.test(String(github.gitEmail || ''))) {
+      throw bad('github.gitEmail', 'GitHub App 身份不完整：提交署名邮箱缺失或无效，请重新校验凭据')
+    }
     github.app = {
       appId: str(ga.appId),
       slug: str(ga.slug) || null,
