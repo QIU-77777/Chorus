@@ -1223,7 +1223,14 @@ export class Bridge {
   }
 
   hasDelegationTask(taskId) {
-    if ([...this.runs.values()].some((run) => run.delegationTaskId === taskId && run.state.status === 'running')) return true
+    for (const run of this.runs.values()) {
+      if (run.delegationTaskId !== taskId) continue
+      // 回合状态可能已经是 done/failed，但只要交付与回传还没收尾（flushed 未置位），
+      // 这条委托就仍在处理中；否则 30 秒恢复检查会在长任务收尾瞬间把它误判成执行进程中断。
+      if (run.state.status === 'running' || !run.flushed) return true
+    }
+    // 空回答等待期间 run 可能已经 finalize，但交付记录仍在等后续文字/兜底回传。
+    if (Object.values(this.store.data?.deliveries || {}).some((r) => r?.delegationTaskId === taskId && r.awaitingEmptyAnswer)) return true
     return Object.values(this.store.data?.queue || {}).some((items) => items.some((item) => item.delegationTaskId === taskId))
   }
 
