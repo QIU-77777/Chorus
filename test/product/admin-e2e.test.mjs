@@ -990,14 +990,20 @@ test('模拟层：协作——默认接手只读、接力上限、群规则、�
   await page.getByTestId('pp-ok').click()
   await page.getByTestId('people').getByText('王越').waitFor()
 
-  // 与其它 Bot：只保留接力上限 1-20
+  // 与其它 Bot：只保留接力上限 0-20（0 = 不限）
   assert.equal(await page.getByTestId('bots-enabled').count(), 0)
   assert.equal(await page.getByTestId('ext-bots').count(), 0)
   assert.equal(await page.getByText('不响应的 Bot', { exact: true }).count(), 0)
   await page.getByTestId('chain-max').fill('12')
   await page.getByTestId('chain-max').blur()
   await page.waitForFunction(() => window.__chorusMock.members.get('atlas').feishu.bots.maxChain === 12)
+  assert.equal(await page.getByTestId('chain-max').getAttribute('min'), '0')
   assert.equal(await page.getByTestId('chain-max').getAttribute('max'), '20')
+  // 0 是「不设上限」，要能原样保存，不能被夹回 1
+  await page.getByTestId('chain-max').fill('0')
+  await page.getByTestId('chain-max').blur()
+  await page.waitForFunction(() => window.__chorusMock.members.get('atlas').feishu.bots.maxChain === 0)
+  assert.equal(await page.getByTestId('chain-max').inputValue(), '0')
 
   // 提示气泡：默认不显示，点击问号后出现说明
   assert.equal(await page.locator('[data-hint] [popover]:popover-open').count(), 0)

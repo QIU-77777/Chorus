@@ -105,7 +105,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
       "allowFrom": ["ou_xxx"]          // 仅 custom 生效，open_id 数组
     },
     "bots": {                          // 群内 Bot mention 始终允许，私聊拒绝
-      "maxChain": 5                    // 同一话题内连续由 Bot 触发的轮次上限，1-20，默认 5
+      "maxChain": 5                    // 同一话题内连续由 Bot 触发的轮次上限，0-20（0 表示不设上限），默认 5
     }
   },
   "github": {
@@ -204,7 +204,7 @@ v3 保存身份、头像、启停、环境引用与可选飞书连接：「会�
 - **权限策略**：本地 agent 经 ACP `session/request_permission` 申请操作时，桥接按 `permissions.kinds` 处理：`allow` 选「允许一次」，`ask` 发卡片等人点，`deny` 选它的拒绝选项（`reject_once`）；连拒绝选项都没有时按取消回答，回合以 `cancelled` 收尾。未出现的类别按 `allow`。`kinds` 的键就是 ACP 的 `ToolKind`：`read edit delete move search execute think fetch switch_mode other`，界面照原样显示英文。`kind` 缺失或认不出来时按 `other` 处理。`allow` 只选「允许一次」，不替用户做永久授权；智能体只给出 `allow_always` 时仍发卡片。
 - 读盘升级：旧字段 `askKinds` 里的类别换算成 `ask`，其余 `allow`；更旧的 `autoAllowKinds` 换算成 `TOOL_KINDS - autoAllowKinds - other` 全为 `ask`，旧 `mode:'ask'` 换算成全部 `ask`。三个旧字段只在校验迁移文件时认；接口里出现时返回 400 `invalid_member`。
 - 名字、`avatar`、`enabled`、`feishu`、`github`、`environmentId`、`env` 不进档案。
-- `feishu.bots.maxChain` 是同一话题内连续由智体触发的运行次数上限。第「上限 + 1」次 Bot 触发的消息不受理：在话题里发一条不带 @ 的说明，并写一条 `outcome:"chain_stopped"` 的运行记录。用户消息不计入，且把计数清零。取值必须是 1-20 的整数，否则 400 `invalid_member`（`field` 为 `feishu.bots.maxChain`）。
+- `feishu.bots.maxChain` 是同一话题内连续由智体触发的运行次数上限。第「上限 + 1」次 Bot 触发的消息不受理：在话题里发一条不带 @ 的说明，并写一条 `outcome:"chain_stopped"` 的运行记录。用户消息不计入，且把计数清零。取值必须是 0-20 的整数，0 表示不设上限（不做拦截），否则 400 `invalid_member`（`field` 为 `feishu.bots.maxChain`）。
 
 ## 4. 设置（`settings.json`）
 

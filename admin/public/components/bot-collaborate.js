@@ -144,7 +144,10 @@ export function CollaboratePanel({ memberId, onChanged }) {
   }
 
   const saveChain = async () => {
-    const n = Math.max(1, Math.min(20, Number(chain) || 5))
+    // 0 表示不设上限；留空或非法输入回到默认 5，避免把空值悄悄存成「不限」
+    const text = String(chain).trim()
+    const parsed = text === '' ? 5 : Number(text)
+    const n = Number.isFinite(parsed) ? Math.min(20, Math.max(0, Math.round(parsed))) : 5
     setChain(String(n))
     if (n === (bots.maxChain ?? 5)) return
     await saveFeishu({ bots: { maxChain: n } }, t.collab.chainSaved)
@@ -336,7 +339,7 @@ export function CollaboratePanel({ memberId, onChanged }) {
             id="chain-max"
             class="input"
             type="number"
-            min="1"
+            min="0"
             max="20"
             value=${chain}
             disabled=${busy}

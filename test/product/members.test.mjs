@@ -169,6 +169,12 @@ test('校验：缺字段、非法 id 与环境 id、明文密钥、跨作用域�
     bad({ environmentId: 'env-x' }, 'environmentId')
     bad({ feishu: { appId: 'a', appSecretRef: 'plain-secret' } }, 'feishu.appSecretRef')
     bad({ feishu: { appId: 'a', appSecretRef: 'secret://other/feishu.appSecret' } }, 'feishu.appSecretRef')
+    // 接力上限：0 表示不设上限，仍然只接受 0-20 的整数
+    const chain = (maxChain) => input({ id: 'x1', feishu: { ...input({ id: 'x1' }).feishu, bots: { maxChain } } })
+    assert.equal(r.validate(chain(0)).feishu.bots.maxChain, 0)
+    assert.throws(() => r.validate(chain(21)), (e) => e.extra.field === 'feishu.bots.maxChain')
+    assert.throws(() => r.validate(chain(-1)), (e) => e.extra.field === 'feishu.bots.maxChain')
+    assert.throws(() => r.validate(chain(1.5)), (e) => e.extra.field === 'feishu.bots.maxChain')
     bad({ feishu: { appId: 'a', appSecretRef: 'secret://x1/s', domain: 'x' } }, 'feishu.domain')
     bad({ github: { mode: 'pat', pat: { tokenRef: 'ghp_plaintext' } } }, 'github.pat.tokenRef')
     bad({ github: { mode: 'app', app: { appId: '1' } } })

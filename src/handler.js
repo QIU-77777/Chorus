@@ -646,13 +646,17 @@ export class Bridge {
 
   /**
    * Bot 之间的接力上限（§10.3）。chainCount 是协作空间算好的「本话题里从最后一条
-   * 用户消息之后连续由 Bot 发起的条数」：达到上限就不受理这一轮。
+   * 用户消息之后连续由 Bot 发起的条数」：达到上限就不受理这一轮。上限为 0 表示
+   * 不设上限，直接放行。
    *
    * 说明只发一次：计数恰好等于上限说明这是刚撞上的那一轮，之后每一轮都再发一条
    * 说明只会把群里刷得更乱。人回一句，计数从零开始。
    */
   chainStopped(msg, ctx) {
-    const limit = Number(this.cfg.botChainLimit) || 5
+    // 0 是「不设上限」的有效取值，不能用 || 回落到默认 5
+    const raw = Number(this.cfg.botChainLimit)
+    const limit = Number.isFinite(raw) ? raw : 5
+    if (limit <= 0) return false
     const n = Number(msg.chainCount) || 0
     if (n < limit) return false
     if (n === limit) {

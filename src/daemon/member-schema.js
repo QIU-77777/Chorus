@@ -124,7 +124,7 @@ export function normalizeAccess(f, ownerOpenId) {
  *
  * maxChain 是同一话题里连续由 Bot 触发的轮次上限：两个 Bot 礼貌互谢就能把额度
  * 烧完，人不在场时无人止血。超过上限的那一轮不受理（见 src/handler.js）。
- * 旧数据中的 enabled、blockedAppIds 等字段静默忽略。
+ * 取 0 表示不设上限；旧数据中的 enabled、blockedAppIds 等字段静默忽略。
  *
  * @param {object} f  member.feishu
  * @returns {{maxChain:number}}
@@ -133,8 +133,8 @@ export function normalizeBots(f) {
   const raw = f?.bots ?? null
   if (raw !== null && !isPlainObject(raw)) throw bad('feishu.bots', 'feishu.bots 必须是对象')
   const maxChain = raw?.maxChain ?? 5
-  if (!Number.isInteger(maxChain) || maxChain < 1 || maxChain > 20) {
-    throw bad('feishu.bots.maxChain', 'maxChain 必须是 1 到 20 之间的整数')
+  if (!Number.isInteger(maxChain) || maxChain < 0 || maxChain > 20) {
+    throw bad('feishu.bots.maxChain', 'maxChain 必须是 0 到 20 之间的整数，0 表示不设上限')
   }
   return { maxChain }
 }

@@ -29,6 +29,24 @@ test('接力上限：达到上限才拦下，说明只发一次，每次拦截�
   assert.deepEqual(records.map((r) => r.outcome), ['chain_stopped', 'chain_stopped'])
 })
 
+test('接力上限为 0 时不设上限：多长的接力都放行，也不留拦截记录', () => {
+  const sent = []
+  const records = []
+  const bridge = Object.create(Bridge.prototype)
+  bridge.cfg = { botChainLimit: 0 }
+  bridge.t = { sendText: async (...args) => sent.push(args) }
+  bridge.log = silentLog
+  bridge.runLog = { append: (r) => records.push(r) }
+  bridge.senderLabel = (s) => s.name || 'Bot'
+  bridge.memberId = () => 'alice'
+  const msg = { isBot: true, chainCount: 0, messageId: 'om_1', sender: { id: 'ou_bot_b', name: 'Bob' } }
+  const ctx = { chatId: 'oc_1', replyTo: 'root', key: 'root:root' }
+  assert.equal(bridge.chainStopped({ ...msg, chainCount: 3 }, ctx), false)
+  assert.equal(bridge.chainStopped({ ...msg, chainCount: 999 }, ctx), false)
+  assert.equal(sent.length, 0, '不设上限时不该发暂停说明')
+  assert.equal(records.length, 0, '不设上限时不该写 chain_stopped')
+})
+
 test('接力计数：只数最后一条用户消息之后的连续 Bot 消息，用户消息清零', () => {
   const transport = Object.create(FeishuTransport.prototype)
   transport.behaviorCfg = { topicContext: true }
