@@ -478,6 +478,9 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .routine-form .field-label-row + .input { margin-bottom: 12px; }
 .routine-form .required-mark { color: var(--danger); font-weight: 400; }
 .routine-form label.row { display: flex; align-items: center; gap: 8px; grid-column: 1 / -1; justify-self: start; min-block-size: 44px; margin: 0; }
+.routine-form .routine-catchup { grid-column: 1 / -1; }
+.routine-form .routine-catchup label.row { min-block-size: 36px; }
+.routine-form .catch-up-hint { margin: -2px 0 10px 26px; font-size: 13px; line-height: 1.5; }
 .routine-form .field-invalid,
 .routine-form .field-invalid:focus { border-color: var(--danger); }
 @keyframes routine-field-shake {

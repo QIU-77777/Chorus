@@ -129,7 +129,7 @@ function RoutineForm({ memberId, routine, onSaved }) {
       ${['minutes', 'hours'].includes(form.schedule.mode) ? html`<label>${fieldLabel(tr.interval, true)}<input class="input" type="number" required min="5" max="60" value=${form.schedule.interval || 5} onInput=${(e) => set(['schedule', 'interval'], e.target.value)} /></label>` : html`<label>${fieldLabel(tr.time, true)}<input class="input" type="time" required value=${form.schedule.time || '09:00'} onInput=${(e) => set(['schedule', 'time'], e.target.value)} /></label>`}
       <label>${fieldLabel(tr.timezone, true)}<input class="input" required value=${form.schedule.tz} onInput=${(e) => set(['schedule', 'tz'], e.target.value)} /></label>
       ${form.schedule.mode === 'advanced' ? html`<label>${fieldLabel('cron', true)}<input class="input" required value=${form.schedule.cron} onInput=${(e) => set(['schedule', 'cron'], e.target.value)} /></label>` : null}
-      <label class="row"><input type="checkbox" checked=${form.schedule.catchUp === 'once'} onChange=${(e) => set(['schedule', 'catchUp'], e.target.checked ? 'once' : 'skip')} />${tr.catchUp}</label></div>
+      <div class="routine-catchup"><label class="row"><input type="checkbox" checked=${form.schedule.catchUp === 'once'} onChange=${(e) => set(['schedule', 'catchUp'], e.target.checked ? 'once' : 'skip')} />${tr.catchUp}</label><div class="muted catch-up-hint">${tr.catchUpHint}</div></div></div>
     </fieldset>
     <fieldset><legend>${tr.what}</legend><div class="field-label-row"><label for="routine-name">${fieldLabel(tr.name, true)}</label><${Hint} text=${tr.nameHint} /></div>
       <input id="routine-name" class="input" required maxlength="80" value=${form.name} onInput=${(e) => set(['name'], e.target.value)} />

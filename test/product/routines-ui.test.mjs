@@ -67,7 +67,8 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', skip, async
     await page.keyboard.press('Escape')
   }
 
-  const checkbox = page.getByRole('checkbox', { name: '错过时补跑一次' })
+  const checkbox = page.getByRole('checkbox', { name: '错过后只补跑最近一次' })
+  await dialog.getByText('电脑睡眠、关机或 Chorus 重启期间错过的运行').waitFor()
   const alignment = await checkbox.evaluate((field) => {
     const label = field.closest('label')
     const style = getComputedStyle(label)
