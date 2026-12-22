@@ -288,7 +288,7 @@ export class TraceRecorder {
    * 迟到文字：回合收尾后才到达的助手正文（followup_text）。admin 运行详情读的是
    * 这份轨迹，不能因为 turn 已经收尾就丢掉；按一条新的助手文本事件补记。
    */
-  recordLateText(text, { at = null, messageId = null } = {}) {
+  recordLateText(text, { at = null, messageId = null, incomplete = false } = {}) {
     const value = clipped(String(text || ''), this.limits.maxEventChars)
     if (!value.text) return
     const when = at != null ? new Date(at).toISOString() : iso(this.store.now)
@@ -297,7 +297,7 @@ export class TraceRecorder {
       content: value.text,
       startAt: when,
       endAt: when,
-      metadata: { late: true, ...(messageId ? { messageId } : {}) },
+      metadata: { late: true, ...(messageId ? { messageId } : {}), ...(incomplete ? { incomplete: true } : {}) },
     })
     if (value.truncated) this.truncated = true
     if (this.finished) {

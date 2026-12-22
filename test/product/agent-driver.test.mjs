@@ -185,7 +185,7 @@ test('逻辑运行：两个子代理乱序完成，全部结束后才收敛', as
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('迟到输出：同一会话产生 followup_text continuation，携带原运行身份', async () => {
+test('迟到输出：同一会话产生 followup_text continuation，携带会话归属运行身份', async () => {
   const t = tempHome()
   const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '80' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100, lateFollowupMs: 1000 })
   try {
@@ -197,11 +197,39 @@ test('迟到输出：同一会话产生 followup_text continuation，携带原�
     assert.equal(followup.data.sessionID, 'late')
     assert.equal(followup.data.text, 'lifecycle-late final')
     assert.ok(followup.data.messageId)
-    assert.equal(followup.data.originRunId, 'origin-run')
+    assert.equal(followup.data.runId, 'origin-run')
     assert.equal(typeof followup.data.at, 'number')
     assert.equal(s.calls().filter((c) => c.m === 'prompt').length, 1, 'continuation 不重新调用模型')
     await new Promise((r) => setTimeout(r, 30))
     assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1, '同一迟到消息的多个块只产生一个事件')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('异步续接：清除会话续接状态后不再交付已结束回合的晚到文字', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 40 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await s.driver.prompt({ sessionKey: 'late-clear', text: 'lifecycle-late', cwd: t.dir, runId: 'run-late-clear' })
+    assert.equal(r.stopReason, 'end_turn')
+    s.driver.clearSessionContinuation('late-clear')
+    await new Promise((resolve) => setTimeout(resolve, 220))
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false)
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
+test('异步续接按会话归属：上一回合的后台文字落入该会话最近结束的运行', async () => {
+  const t = tempHome()
+  const s = setup(t, { FAKE_LIFECYCLE_LATE_DELAY_MS: '400' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 60 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const first = await s.driver.prompt({ sessionKey: 'session-scope', text: 'lifecycle-late', cwd: t.dir, runId: 'run-one' })
+    assert.equal(first.stopReason, 'end_turn')
+    const second = await s.driver.prompt({ sessionKey: 'session-scope', text: '第二回合', cwd: t.dir, runId: 'run-two' })
+    assert.equal(second.stopReason, 'end_turn')
+    const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text' && e.data.text === 'lifecycle-late final')
+    assert.equal(followup.data.runId, 'run-two', '无请求的 ACP 更新无法携带历史 prompt 身份，按会话归属最近运行')
+    assert.equal(followup.sessionId, 'session-scope')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
@@ -214,13 +242,13 @@ test('迟到输出：无 messageId 的多个块按防抖合并为一个 continua
     const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text')
     assert.equal(followup.data.text, 'lifecycle-late final')
     assert.equal(followup.data.messageId, null)
-    assert.equal(followup.data.originRunId, 'origin-no-id')
+    assert.equal(followup.data.runId, 'origin-no-id')
     await new Promise((r) => setTimeout(r, 40))
     assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1)
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('迟到输出：运行结束后到达的长回答仍按原运行交付，同一 messageId 只交付一次', async () => {
+test('异步续接：运行结束后到达的长回答按会话归属交付，同一 messageId 只交付一次', async () => {
   const t = tempHome()
   const s = setup(t, { FAKE_LATE_ANSWER_START_MS: '120', FAKE_LATE_ANSWER_GAP_MS: '10' }, { emptyAnswerIdleMs: 50, finalizeDebounceMs: 30, lateFollowupMs: 2000 })
   try {
@@ -233,7 +261,7 @@ test('迟到输出：运行结束后到达的长回答仍按原运行交付，�
     // 两条通道（SDK 回调与 stdout 旁路）都会看到这段文字，但只能累加一次
     assert.equal(followup.data.text, '迟到的长回答')
     assert.equal(followup.data.messageId, 'late-answer')
-    assert.equal(followup.data.originRunId, 'run-late')
+    assert.equal(followup.data.runId, 'run-late')
     await new Promise((resolve) => setTimeout(resolve, 60))
     assert.equal(s.events.filter((e) => e.type === 'followup_text').length, 1, '同一 messageId 的多个块合并成一个事件')
     assert.equal(s.calls().filter((c) => c.m === 'prompt').length, 1, '迟到文字不重新调用模型')
@@ -710,7 +738,7 @@ test('忙时排队：同一会话的第二条等第一条结束；onBusy=cancel 
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
-test('忙时取消：新回合结束后的迟到文字仍按原运行交付', async () => {
+test('忙时取消：新回合结束后的迟到文字按会话归属运行交付', async () => {
   const t = tempHome()
   const s = setup(t, { FAKE_CANCEL_RESIDUAL_MS: '500', FAKE_LIFECYCLE_LATE_DELAY_MS: '120' }, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100, lateFollowupMs: 1000 })
   try {
@@ -722,7 +750,7 @@ test('忙时取消：新回合结束后的迟到文字仍按原运行交付', as
     assert.equal((await first).stopReason, 'cancelled')
     assert.equal((await second).stopReason, 'end_turn')
     const followup = await waitForEvent(s.driver, (e) => e.type === 'followup_text' && e.data.text === 'lifecycle-late final')
-    assert.equal(followup.data.originRunId, 'new-run')
+    assert.equal(followup.data.runId, 'new-run')
   } finally { await s.driver.stop(); t.cleanup() }
 })
 

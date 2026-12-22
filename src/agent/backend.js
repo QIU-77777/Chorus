@@ -241,6 +241,14 @@ export class AcpBackend {
     this.driver.events.off('exit', this.onExit)
   }
 
+  clearSessionContinuation(sessionId) {
+    this.driver.clearSessionContinuation?.(sessionId)
+  }
+
+  clearContinuationState() {
+    this.driver.clearContinuationState?.()
+  }
+
   // ---------- 驱动事件 ----------
 
   #emit(type, data) {

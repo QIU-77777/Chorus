@@ -391,6 +391,101 @@ class FakeAgent {
       return { stopReason: 'prompt_only' }
     }
 
+    if (text.includes('execute-background')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'call_exec_bg', name: 'shell', title: 'shell', kind: 'execute', status: 'pending', rawInput: { cwd: s.cwd } },
+      })
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'call_exec_bg', kind: 'execute', status: 'in_progress', rawInput: { background: true, command: 'sleep 5' } },
+      })
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'call_exec_bg', kind: 'execute', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'moved to background' } }] },
+      })
+      await this.#say(sessionId, 'FIRST_REPLY', 'agent_message_chunk', 'exec-bg-first')
+      const delay = Number(process.env.FAKE_EXECUTE_BG_WAKE_MS)
+      later(Number.isFinite(delay) ? delay : 120, async () => {
+        await this.#say(sessionId, 'SECOND_AFTER_BG', 'agent_message_chunk', 'exec-bg-second')
+      })
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('background-answer-post-progress')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_answer_post', title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { task: 'background' } },
+      })
+      await this.#say(sessionId, '真实答复', 'agent_message_chunk', 'bg-post-real')
+      setTimeout(() => {
+        Promise.resolve().then(async () => {
+          await sleep(20)
+          await this.#say(sessionId, '正在检查后台结果。', 'agent_message_chunk', 'bg-post-progress')
+          await sleep(20)
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_answer_post', status: 'completed', _meta: { backgroundTaskTerminal: true } },
+          })
+          await sleep(5)
+          await this.#say(sessionId, '[PASS]', 'agent_message_chunk', 'bg-post-pass')
+        }).catch(() => {})
+      }, backgroundFollowupDelayMs)
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('background-prompt-only-pass')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_prompt_only', title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { task: 'background' } },
+      })
+      await this.#say(sessionId, '正在检查后台结果。', 'agent_message_chunk', 'bg-prompt-only-progress')
+      setTimeout(() => {
+        Promise.resolve().then(async () => {
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_prompt_only', status: 'completed', _meta: { backgroundTaskTerminal: true } },
+          })
+          await sleep(5)
+          await this.#say(sessionId, '[PASS]', 'agent_message_chunk', 'bg-prompt-only-pass')
+        }).catch(() => {})
+      }, backgroundFollowupDelayMs)
+      return { stopReason: 'prompt_only' }
+    }
+
+    if (text.includes('background-progress-pass')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_progress_pass', title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { task: 'background' } },
+      })
+      await this.#say(sessionId, '正在检查后台结果。', 'agent_message_chunk', 'bg-progress')
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_progress_pass', status: 'completed', _meta: { backgroundTaskTerminal: true } },
+      })
+      await this.#say(sessionId, '[PASS]', 'agent_message_chunk', 'bg-progress-pass')
+      return { stopReason: 'end_turn', usage }
+    }
+
+    if (text.includes('background-answer-pass')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'ses_fake:call_answer_pass', title: '启动后台子代理', kind: 'other', status: 'completed', rawInput: { task: 'background' } },
+      })
+      await this.#say(sessionId, '后台前的真实答复', 'agent_message_chunk', 'bg-answer-real')
+      setTimeout(() => {
+        Promise.resolve().then(async () => {
+          await this.conn.sessionUpdate({
+            sessionId,
+            update: { sessionUpdate: 'tool_call_update', toolCallId: 'ses_fake:call_answer_pass', status: 'completed', _meta: { backgroundTaskTerminal: true } },
+          })
+          await sleep(5)
+          await this.#say(sessionId, '[PASS]', 'agent_message_chunk', 'bg-answer-pass')
+        }).catch(() => {})
+      }, backgroundFollowupDelayMs)
+      return { stopReason: 'end_turn', usage }
+    }
+
     if (text.includes('background-pass-followup')) {
       this.#legacyBackgroundTerminal(sessionId, 'ses_fake:call_pass', 'background-pass-followup final', 'bg-pass-final')
       await this.conn.sessionUpdate({
@@ -450,6 +545,13 @@ class FakeAgent {
         },
       })
       await this.#say(sessionId, 'tool-title-false-positive final', 'agent_message_chunk', 'tool-title-false-positive')
+      return { stopReason: 'end_turn', usage }
+    }
+
+    // 同一回合先给真实答复、再由后台续接触发一条 [PASS]：整轮不能因此变成静默。
+    if (text.includes('answer-then-pass')) {
+      await this.#say(sessionId, '真实答复', 'agent_message_chunk', 'answer-then-pass-real')
+      await this.#say(sessionId, '[PASS]', 'agent_message_chunk', 'answer-then-pass-pass')
       return { stopReason: 'end_turn', usage }
     }
 

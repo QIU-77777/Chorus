@@ -123,7 +123,7 @@ test('端到端：ACP v1 后台明确结束且无最终文字时只投递空回�
 })
 
 test('端到端：生命周期迟到文字追加到原会话且不重复执行模型', async () => {
-  const s = await setup({ FAKE_LIFECYCLE_LATE_DELAY_MS: '400' }, {}, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100 })
+  const s = await setup({ FAKE_LIFECYCLE_LATE_DELAY_MS: '1000' }, {}, { emptyAnswerIdleMs: 20, finalizeDebounceMs: 100 })
   try {
     const backend = s.d.service().liveOf('fakebot').backend
     const prompt = backend.prompt.bind(backend)
