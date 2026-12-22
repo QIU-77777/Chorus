@@ -759,6 +759,25 @@ test('模拟层：会话轨迹分页加载更早轮次，搜索覆盖已加载�
   const trace = page.getByTestId('session-trace')
   await trace.waitFor()
   assert.equal(await trace.getByTestId('trace-turn').count(), 20, '首次只加载最近 20 轮')
+  // 进入会话默认定位到最近一轮：列表按时间正序，顶部是最早加载到的一轮，
+  // 不主动滚动的话看到的是几小时前的回合
+  const landed = await trace.evaluate((el) => {
+    const workspace = el.querySelector('.trace-workspace')
+    const turns = el.querySelectorAll('[data-testid="trace-turn"]')
+    const last = turns[turns.length - 1]
+    const first = turns[0]
+    const w = workspace.getBoundingClientRect()
+    const l = last.getBoundingClientRect()
+    const f = first.getBoundingClientRect()
+    return {
+      scrollTop: workspace.scrollTop,
+      lastVisible: l.top < w.bottom - 1 && l.bottom > w.top + 1,
+      firstVisible: f.top < w.bottom - 1 && f.bottom > w.top + 1,
+    }
+  })
+  assert.ok(landed.scrollTop > 0, '进入会话应滚到最近一轮，而不是停在最早一轮')
+  assert.ok(landed.lastVisible, '最近一轮应在可视区域内')
+  assert.equal(landed.firstVisible, false, '最早一轮不应还占着首屏')
   const loadEarlier = page.getByTestId('trace-load-earlier')
   await loadEarlier.waitFor()
   await loadEarlier.click()

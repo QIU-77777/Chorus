@@ -340,6 +340,7 @@ export function SessionPage({ route }) {
               <${TraceView}
                 turns=${trace.turns}
                 className="trace-view-page"
+                scrollToLatest
                 actions=${trace.nextCursor
                   ? html`<button class="btn btn-sm" onClick=${loadEarlierTrace} disabled=${traceLoading} data-testid="trace-load-earlier">
                       ${traceLoading ? t.common.loading : t.trace.loadEarlier}

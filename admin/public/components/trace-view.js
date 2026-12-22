@@ -191,6 +191,7 @@ export function TraceView({
   onQueryChange,
   className = '',
   actions = null,
+  scrollToLatest = false,
 }) {
   const list = useMemo(() => (turns || (turn ? [turn] : [])).filter(Boolean), [turns, turn])
   const grouped = useMemo(() => list.map((item) => ({ turn: item, events: groupAssistantEvents(item.events || []) })), [list])
@@ -199,6 +200,8 @@ export function TraceView({
   const [narrow, setNarrow] = useState(false)
   const [viewTop, setViewTop] = useState(0)
   const viewRef = useRef(null)
+  const workspaceRef = useRef(null)
+  const jumpedRef = useRef(false)
   const query = controlledQuery ?? innerQuery
   const normalizedQuery = query.trim().toLocaleLowerCase()
 
@@ -234,6 +237,17 @@ export function TraceView({
   useEffect(() => {
     if (selectionIds && !selection) setSelectionIds(null)
   }, [selectionIds, selection])
+
+  // 会话详情默认从最近一轮看起：首次拿到轨迹时把滚动容器定位到最后一轮。
+  // 只定位一次——之后的实时刷新和「加载更早轨迹」都不抢用户当前的位置。
+  useLayoutEffect(() => {
+    if (!scrollToLatest || jumpedRef.current || !list.length) return
+    const workspace = workspaceRef.current
+    const last = workspace?.querySelector('.trace-turn:last-of-type')
+    if (!workspace || !last) return
+    workspace.scrollTop += last.getBoundingClientRect().top - workspace.getBoundingClientRect().top
+    jumpedRef.current = true
+  }, [scrollToLatest, list.length])
 
   const setQuery = (value) => {
     if (controlledQuery === undefined) setInnerQuery(value)
@@ -289,7 +303,7 @@ export function TraceView({
       ${normalizedQuery ? html`<p class="trace-result-count" role="status">${t.trace.results.replace('{turns}', filtered.length).replace('{events}', matchingEvents)}</p>` : null}
       ${actions ? html`<div class="trace-actions">${actions}</div>` : null}
     </div>
-    <div class="trace-workspace">
+    <div class="trace-workspace" ref=${workspaceRef}>
       ${filtered.length
         ? html`<div class="trace-turns" data-testid="trace-turns">
             ${filtered.map(({ turn: item, events }) => html`<${TraceTurnDetail} key=${item.runId || item.startedAt} turn=${item} events=${events} activeId=${selection ? eventDomId(selection.turn, selection.event) : null} onSelect=${selectEvent} onUserSelect=${() => setSelectionIds({ runId: item.runId ?? null, user: true })} />`)}
