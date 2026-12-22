@@ -129,6 +129,18 @@ test('prompt：end_turn 无文字后接住智能体自动续接的工具更新�
   } finally { await s.driver.stop(); t.cleanup() }
 })
 
+test('prompt：execute 工具标题含 background/subagent 字样时不能误判成后台任务', async () => {
+  const t = tempHome()
+  const s = setup(t, {}, { backgroundWaitMs: 1000, finalizeDebounceMs: 5 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const r = await withTimeout(s.driver.prompt({ sessionKey: 'tool-title-fp', text: 'tool-title-false-positive', cwd: t.dir }), 500)
+    assert.equal(r.stopReason, 'end_turn')
+    assert.equal(s.events.at(-1).type, 'done')
+    assert.equal(s.events.at(-1).data.finalText, 'tool-title-false-positive final')
+  } finally { await s.driver.stop(); t.cleanup() }
+})
+
 for (const scenario of [
   { task: 'lifecycle-progress', intermediate: '正在检查后台结果。' },
   { task: 'lifecycle-pass', intermediate: '[PASS]' },

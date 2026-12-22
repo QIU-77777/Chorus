@@ -581,6 +581,17 @@ test('M10 M11: terminal watchdog keeps pending delivery and drains the independe
   assert.equal(h.bridge.runs.get('s0').state.status, 'running')
 })
 
+test('看门狗：等待后台任务时不按 5 分钟模型静默阈值误杀', async (t) => {
+  const h = await env(t)
+  await h.query('waiting-background')
+  const run = h.bridge.runs.get('s0')
+  h.emit('turn_state', { state: 'waiting_background' })
+  assert.equal(run.state.turnState, 'waiting_background')
+  run.state.updatedAt = Date.now() - 6 * 60_000
+  h.bridge.checkIdle(5 * 60_000)
+  assert.equal(run.state.status, 'running')
+})
+
 test('M09 M10: delayed initial Get preserves one active task and arrival-order queue', async (t) => {
   const h = await env(t)
   h.store.set('root:first', { sessionId: 's0', chatId: 'oc_1', replyTo: 'first', directory: '/tmp' }); h.store.flush()

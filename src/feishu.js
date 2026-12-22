@@ -1,4 +1,8 @@
 import * as Lark from '@larksuiteoapi/node-sdk'
+import { mkdir, readdir, stat, unlink, writeFile } from 'node:fs/promises'
+import { randomBytes } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { TopicLog, contextKeyOf, flattenContent, renderTopicContext } from './topic-context.js'
 import { envValue } from './brand.js'
 
@@ -52,6 +56,58 @@ function stripLeadingMentions(text, mentions) {
   }
   return out
 }
+/** 单张图片上限：超过就拒绝，避免把超大 base64 塞进 ACP 请求拖垮智能体 */
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024
+const IMAGE_MIME_EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' }
+
+/** 按文件头判断图片格式；不信任响应头，也避免把伪装成图片的任意数据传给模型 */
+function imageMimeOf(buf) {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png'
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg'
+  if (buf.length >= 6 && buf.subarray(0, 4).toString('ascii') === 'GIF8') return 'image/gif'
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp'
+  return ''
+}
+
+/**
+ * 取出飞书消息里的图片 image_key：独立 image 消息与 post 富文本里的 img 元素。
+ * 去重且保序，后续按同样的顺序下载并作为 ACP ImageContent 传给智能体。
+ */
+export function extractImageKeys(messageType, rawContent) {
+  let parsed
+  try {
+    parsed = JSON.parse(rawContent || '{}')
+  } catch {
+    return []
+  }
+  if (messageType === 'image') return parsed?.image_key ? [String(parsed.image_key)] : []
+  if (messageType !== 'post') return []
+  const keys = []
+  for (const para of parsed?.content || []) {
+    if (!Array.isArray(para)) continue
+    for (const el of para) {
+      if (el?.tag === 'img' && el.image_key) keys.push(String(el.image_key))
+    }
+  }
+  return [...new Set(keys)]
+}
+
+/** 读图片响应流并限制大小；超限及时销毁流，不把整张大图读进内存 */
+async function readStreamLimited(stream, maxBytes) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of stream) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += buf.length
+    if (size > maxBytes) {
+      stream?.destroy?.()
+      throw new Error(`图片超过 ${Math.round(maxBytes / 1024 / 1024)}MB 上限`)
+    }
+    chunks.push(buf)
+  }
+  return Buffer.concat(chunks)
+}
+
 async function withTimeout(promise, label) {
   let timer
   try {
@@ -99,7 +155,7 @@ export class FeishuTransport {
   constructor(config, {
     onMessage, onCardAction, nameOf, backendType = '', logger = console,
     gate = null, gateAction = null, memberId = '', client = null, wsFactory = null,
-    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null, peersInChat = null, membersInChat = null,
+    patchMinIntervalMs = 0, observe = null, onState = null, handoff = null, onBotSpoke = null, peersInChat = null, membersInChat = null, imageDir = null,
   }) {
     /** 每条群/私聊事件在任何闸门之前先过一遍，用来认出同伴机器人（不改变放行结果） */
     this.observe = observe
@@ -154,6 +210,9 @@ export class FeishuTransport {
     this.topicNames = new Map()
     /** 成员接口被拒过一次就不再试，免得每条消息都撞 403 */
     this.membersDenied = false
+    /** 图片落盘目录：队列会把消息序列化进 store.json，图片只存路径不存 base64 */
+    this.imageDir = imageDir || join(tmpdir(), 'chorus-feishu-images')
+    this.imageDirPruned = false
 
     this.client =
       client ||
@@ -190,6 +249,49 @@ export class FeishuTransport {
         : `无法取得机器人身份（${err.message}），请检查应用凭证与机器人能力。`)
     }
     return this.self
+  }
+
+  /**
+   * 下载飞书消息里的图片到本地临时目录。
+   * 存文件而不是把 base64 塞进消息对象：队列与运行记录会被 JSON 序列化，
+   * 大段 base64 会把 store.json 撑爆；不支持图片块的智能体也能拿到本地路径兜底。
+   * @returns {Promise<{path:string, mimeType:string, size:number}>}
+   */
+  async downloadImage({ messageId, imageKey }) {
+    const api = this.client?.im?.v1?.messageResource
+    if (typeof api?.get !== 'function') throw new Error('飞书客户端没有 messageResource.get')
+    const res = await withTimeout(
+      Promise.resolve(api.get({ path: { message_id: messageId, file_key: imageKey }, params: { type: 'image' } })),
+      '下载图片',
+    )
+    const stream = typeof res?.getReadableStream === 'function' ? res.getReadableStream() : null
+    if (!stream) throw new Error('飞书没有返回图片数据')
+    const buf = await readStreamLimited(stream, MAX_IMAGE_BYTES)
+    if (!buf.length) throw new Error('图片内容为空')
+    const mimeType = imageMimeOf(buf)
+    if (!mimeType) throw new Error('不支持的图片格式（仅支持 PNG / JPEG / GIF / WebP）')
+    await mkdir(this.imageDir, { recursive: true })
+    // 文件名只由随机串组成，不拿 image_key 拼路径，避免路径穿越
+    const path = join(this.imageDir, `feishu-image-${Date.now()}-${randomBytes(4).toString('hex')}.${IMAGE_MIME_EXT[mimeType]}`)
+    await writeFile(path, buf)
+    void this.pruneImages()
+    return { path, mimeType, size: buf.length }
+  }
+
+  /** 顺手清理 24 小时前的图片文件；每个传输实例只扫一次，失败不影响收消息 */
+  async pruneImages(maxAgeMs = 24 * 60 * 60 * 1000) {
+    if (this.imageDirPruned) return
+    this.imageDirPruned = true
+    try {
+      const now = Date.now()
+      for (const name of await readdir(this.imageDir)) {
+        if (!name.startsWith('feishu-image-')) continue
+        try {
+          const p = join(this.imageDir, name)
+          if (now - (await stat(p)).mtimeMs > maxAgeMs) await unlink(p)
+        } catch { /* 单个文件被占用或已删除，忽略 */ }
+      }
+    } catch { /* 目录不存在或不可读，忽略 */ }
   }
 
   async start() {
@@ -416,12 +518,14 @@ export class FeishuTransport {
       if (!pass) return
     }
 
-    if (m.message_type !== 'text' && m.message_type !== 'post') {
+    if (m.message_type !== 'text' && m.message_type !== 'post' && m.message_type !== 'image') {
       const replyTo = isGroup ? m.root_id || m.message_id : null
-      await this.sendText(m.chat_id, `暂不支持 ${m.message_type} 类型消息，请发送文本。`, { replyTo })
+      await this.sendText(m.chat_id, `暂不支持 ${m.message_type} 类型消息，请发送文本或图片。`, { replyTo })
       return
     }
 
+    const replyTo = isGroup ? m.root_id || m.message_id : null
+    const imageKeys = extractImageKeys(m.message_type, m.content)
     const flat = flattenContent(m.message_type, m.content, mentions)
     if (!flat) return
     let raw = flat.text
@@ -443,7 +547,7 @@ export class FeishuTransport {
       text = text.split(mt.key).join(`@${mt.name || '某人'}`)
     }
     text = text.trim()
-    if (!text) return
+    if (!text && !imageKeys.length) return
 
     // 命令判定文本：先剥开开头的 @，再还原其余占位符。
     let cmdText = stripLeadingMentions(raw, mentions)
@@ -490,13 +594,27 @@ export class FeishuTransport {
      *
      * 这里只算事实，不拼句子：哪一段、哪一行、发不发，全在 prompts.json 的块里。
      */
-    const [chatName, nick, , peers] = await Promise.all([
+    const imageResultsP = imageKeys.length
+      ? Promise.allSettled(imageKeys.map((imageKey) => this.downloadImage({ messageId: m.message_id, imageKey })))
+      : Promise.resolve([])
+    const [chatName, nick, , peers, imageResults] = await Promise.all([
       isGroup ? this.resolveChatName(m.chat_id) : '',
       this.resolveSenderName(m.chat_id, userId),
       // 回填先落缓冲，再解析近况里全部发言人的名字；都完成后才渲染 facts
       isGroup && this.topicContextOn() ? this.backfillTopic(m, self).then(() => this.resolveTopicNames(m)).catch(() => {}) : null,
       isGroup && this.peersInChat ? this.peersInChat(m.chat_id, self) : null,
+      imageResultsP,
     ])
+    const images = []
+    for (const r of imageResults) {
+      if (r.status === 'fulfilled') images.push(r.value)
+      else this.log.warn(`图片下载失败 msg=${m.message_id}: ${r.reason?.message || r.reason}`)
+    }
+    if (imageKeys.length && !images.length && !text) {
+      const reason = imageResults.find((r) => r.status === 'rejected')?.reason?.message || '未知错误'
+      await this.sendText(m.chat_id, `图片读取失败：${reason}。请重新发送，或换用 PNG / JPEG 图片。`, { replyTo })
+      return
+    }
     const facts = this.buildFacts({ m, self, userId, isBot, chatName, nick, handoff, peers })
 
     await this.onMessage({
@@ -523,6 +641,7 @@ export class FeishuTransport {
       chainCount,
       facts,
       text,
+      images,
       // 命令判定用剥掉开头 @ 的版本。@ 占位符全部还原之后，群里
       // 「@Lil_P /help」的 text 不再以 / 开头，handler 的命令分流认不出它，
       // 命令会被当普通消息发给模型。text 给模型看（保留 @，语义完整），

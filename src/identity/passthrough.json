@@ -59,11 +59,15 @@
       "evidence": "本机 ~/.pi/agent/auth.json 存在；pi 的登录与模型配置都在 ~/.pi/agent。"
     },
     "opencode": {
-      "links": [{ "path": ".local/share/opencode/auth.json", "kind": "file" }, { "path": ".config/opencode", "kind": "dir" }],
+      "links": [
+        { "path": ".local/share/opencode/auth.json", "kind": "file" },
+        { "path": ".local/state/opencode/service.json", "kind": "file" },
+        { "path": ".config/opencode", "kind": "dir" }
+      ],
       "keychain": false,
       "env": [],
       "confidence": "verified",
-      "evidence": "本机 ~/.local/share/opencode/auth.json 存在，配置在 ~/.config/opencode。同目录的 opencode.db 保存会话，不透传，避免多个成员共用同一份会话库。"
+      "evidence": "本机 ~/.local/share/opencode/auth.json 存在，配置在 ~/.config/opencode。opencode 2.5+ 的 CLI 优先经 ~/.local/state/opencode/service.json 发现本机托管服务、复用其中已登录的会话；透传这份发现文件让沙盒内的成员连上同一个服务（同一账号与额度），服务未运行或文件缺失时链接为 missing、成员退回 auth.json。同目录的 opencode.db 保存会话，不透传，避免多个成员共用同一份会话库。"
     },
     "cursor": {
       "links": [{ "path": ".cursor", "kind": "dir" }],

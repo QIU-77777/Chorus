@@ -54,6 +54,18 @@
       ]
     },
     {
+      "id": "team.format",
+      "title": "最终答复格式",
+      "owner": "team",
+      "send": "change",
+      "scope": "always",
+      "section": "profile",
+      "enabled": true,
+      "lines": [
+        "**最终答复格式**：你的最终回复会由桥接以纯文本发到飞书，不会被渲染成 Markdown。尽量少用 Markdown 标记（加粗、标题、反引号、表格等），用清晰的纯文本、换行和普通列表表达；路径、链接和代码片段直接写原文即可。"
+      ]
+    },
+    {
       "id": "team.history",
       "title": "更早的经过",
       "owner": "team",

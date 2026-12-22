@@ -126,6 +126,9 @@ export function createEventTranslator() {
         return data.tokens || data.cost !== undefined ? [{ type: 'session.usage.updated', data }] : []
       }
 
+      case 'turn_state':
+        return [{ type: 'session.turn.state', data: { ...base, state: d.state || null, reason: d.reason || null } }]
+
       case 'done': {
         const reason = d.stopReason
         if (reason === 'cancelled') return [{ type: 'session.execution.aborted', data: base }]

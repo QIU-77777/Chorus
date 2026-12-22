@@ -23,6 +23,7 @@
  * @typedef {object} PromptRequest
  * @property {string} sessionKey  桥接会话 id
  * @property {string} text
+ * @property {{path:string, mimeType:string, size?:number}[]} [images]  飞书层下载到本地的图片，按 ACP 能力转成 ImageContent
  * @property {string} [cwd]
  * @property {boolean} [resume]  true 且给了 acpSessionId 时先尝试接回原会话
  * @property {string|null} [acpSessionId]
@@ -41,6 +42,7 @@
  */
 import { EventEmitter } from 'node:events'
 import { existsSync, rmSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { ApiError } from '../daemon/api-error.js'
 import { AcpProcess, isAuthRequired } from './acp-process.js'
@@ -97,6 +99,43 @@ export function buildRedactor(env = {}, extra = []) {
 function isInsideDir(root, target) {
   const rel = relative(resolve(root), resolve(target))
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+}
+
+const IMAGE_MIME_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/**
+ * 把桥接传来的本地图片组装成 ACP session/prompt 的 content blocks。
+ * 智能体在 initialize 时声明 promptCapabilities.image 才发送 ImageContent（ACP 要求客户端按能力适配）；
+ * 未声明时退化为在正文里附上本地文件路径，让有读文件工具的智能体至少能自己打开。
+ * 单张图片读取失败不阻断整轮，只在正文末尾注明。
+ * @param {string} text 完整提示词正文（含 <context>/<task> 布局）
+ * @param {{path:string, mimeType:string}[]} [images]
+ * @param {object|null} [capabilities] AcpProcess.capabilities（initialize 返回的 agentCapabilities）
+ * @returns {Promise<object[]>} ACP ContentBlock 数组：首个是 Text，能力支持时后续为 Image
+ */
+export async function buildPromptBlocks(text, images = [], capabilities = null) {
+  const list = Array.isArray(images) ? images.filter((img) => img && typeof img.path === 'string' && img.path) : []
+  const blocks = [{ type: 'text', text: String(text ?? '') }]
+  if (!list.length) return blocks
+  const notes = []
+  if (!capabilities?.promptCapabilities?.image) {
+    notes.push('当前智能体未声明图片输入能力，图片已保存到本机：')
+    notes.push(...list.map((img, i) => `${i + 1}. ${img.path}`))
+    blocks[0].text += `\n\n[${notes.join('\n')}]`
+    return blocks
+  }
+  for (const img of list) {
+    try {
+      if (!IMAGE_MIME_TYPES.has(img.mimeType)) throw new Error(`不支持的图片格式 ${img.mimeType || '未知'}`)
+      const data = await readFile(img.path)
+      if (!data.length) throw new Error('图片文件为空')
+      blocks.push({ type: 'image', data: data.toString('base64'), mimeType: img.mimeType })
+    } catch (err) {
+      notes.push(`图片读取失败（${img.path}）：${err.message}`)
+    }
+  }
+  if (notes.length) blocks[0].text += `\n\n[${notes.join('；')}]`
+  return blocks
 }
 
 /** npx 的 _npx 缓存目录：按子进程自己的环境解析（成员沙盒的 HOME/LOCALAPPDATA 指向沙盒内，
@@ -349,11 +388,14 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
   }
 
   function isBackgroundTool(u) {
-    const label = `${u.kind || ''} ${u.title || ''}`.toLowerCase()
-    return u.rawInput?.run_in_background === true || u.rawInput?.background === true
-      || /^agent$/i.test(String(u.title || u.name || '').trim())
-      || /subagent|background|子代理|后台任务|后台子代理/.test(label)
-      || /^ses_[^:]+:call_/.test(String(u.toolCallId || ''))
+    if (u.rawInput?.run_in_background === true || u.rawInput?.background === true || u.rawInput?.task === 'background') return true
+    if (childSessionId(u)) return true
+    if (/^ses_[^:]+:call_/.test(String(u.toolCallId || ''))) return true
+    // execute 工具的 title 是命令全文；按子串匹配会把命令里提到 background/subagent 的普通工具误判成后台任务。
+    if (u.kind === 'execute') return false
+    if (String(u.kind || '').toLowerCase() === 'agent') return true
+    const title = String(u.title || u.name || '').trim().toLowerCase()
+    return /^(?:agent|subagent|sub-agent|background|background[\s_-]?task|启动后台子代理|后台任务|后台子代理|子代理)$/.test(title)
   }
 
   function childSessionId(u) {
@@ -506,7 +548,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           if (s.startupText && u.content.text === s.startupText) break
           appendOutput(turn, u.content.text, u.messageId)
           // ACP v1 的 prompt 可能已返回；无后台任务时，文字只用于启动最终输出防抖。
-          if ((!turn.protocolState || turn.foreground === 'idle') && !hasBackgroundWork(turn) && !turn.pendingPermissions.size) {
+          // prompt 还没返回说明流还在继续（模型可能中途停顿超过防抖窗口），此时不能按
+          // 单块文字间隔收尾，否则同一消息的后续块会变成迟到文字，被拆成多条飞书消息。
+          if ((turn.protocolState ? turn.foreground === 'idle' : turn.promptDone) && !hasBackgroundWork(turn) && !turn.pendingPermissions.size) {
             turn.foreground = 'idle'
             turn.finalizeAt = Date.now() + finalizeDebounceMs
           }
@@ -861,8 +905,9 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
       turn.acpSessionId = s.acpId
       // 档案改了下一条消息生效：每回合都把模型与思考强度对齐到当前档案
       await syncConfig(p, s, sessionKey)
+      const blocks = await buildPromptBlocks(text, req.images, p.capabilities)
       const outcome = await Promise.race([
-        p.prompt({ sessionId: s.acpId, prompt: [{ type: 'text', text }] }).then((res) => ({ kind: 'prompt', res })),
+        p.prompt({ sessionId: s.acpId, prompt: blocks }).then((res) => ({ kind: 'prompt', res })),
         turn.finished.then((result) => ({ kind: 'finished', result })),
         turn.aborted,
       ])

@@ -27,6 +27,7 @@ function fakeRealHome(dir) {
   w('Library/Keychains/login.keychain-db', 'KEYCHAIN-DB')
   w('.codex/auth.json', 'CODEX-LOGIN')
   w('.local/share/opencode/auth.json', 'OPENCODE-LOGIN')
+  w('.local/state/opencode/service.json', '{"url":"http://127.0.0.1:28894"}')
   return h
 }
 
@@ -251,10 +252,13 @@ test('文件级透传（opencode）：创建父目录并链接 auth.json；真�
     await s.identity.prepareSandbox(m)
     const h = s.layout.memberHome('oc')
     assert.equal(readFileSync(join(h, '.local', 'share', 'opencode', 'auth.json'), 'utf8'), 'OPENCODE-LOGIN')
+    // 托管服务发现文件也透传：成员连上用户已登录的本机服务，同一账号与额度
+    assert.equal(readFileSync(join(h, '.local', 'state', 'opencode', 'service.json'), 'utf8'), '{"url":"http://127.0.0.1:28894"}')
     const d = await s.identity.describe(m)
     const byPath = Object.fromEntries(d.passthrough.map((x) => [x.path, x.state]))
     // Windows 文件链接无权限时回退硬链接/复制，describe 记为 present；内容仍然穿透
     assert.ok(['linked', 'present'].includes(byPath['.local/share/opencode/auth.json']))
+    assert.ok(['linked', 'present'].includes(byPath['.local/state/opencode/service.json']))
     assert.equal(byPath['.config/opencode'], 'missing')
     // 沙盒里已有同名真实目录时不覆盖
     const m2 = member('oc2', { agent: { registryId: 'codex-acp', model: null, cwd: '/tmp', extraArgs: [] } })

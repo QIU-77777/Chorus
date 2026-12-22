@@ -197,8 +197,8 @@ export class AcpBackend {
    * 发出一个回合，不等它结束。
    * @param {string} sessionId
    * @param {string} body 发给模型的完整正文（含来源前缀）
-   * @param {{userText?:string, senderName?:string|null, turnId?:string, runId?:string|null}} [opts]
-   *   写入历史的原文与发言人；runId 记在这一轮的消息上（规格 §9.5）
+   * @param {{userText?:string, senderName?:string|null, turnId?:string, runId?:string|null, images?:Array<{path:string, mimeType:string, size?:number}>}} [opts]
+   *   写入历史的原文与发言人；runId 记在这一轮的消息上（规格 §9.5）；images 是飞书层下载好的图片
    */
   async prompt(sessionId, body, opts = {}) {
     const entry = this.sessions.get(sessionId)
@@ -212,6 +212,7 @@ export class AcpBackend {
         sessionKey: sessionId,
         turnId: opts.turnId,
         text: body,
+        images: Array.isArray(opts.images) ? opts.images : [],
         cwd: entry.location?.directory || this.defaultDirectory,
         resume: Boolean(entry.acpId),
         acpSessionId: entry.acpId,

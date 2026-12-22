@@ -50,6 +50,7 @@ export class RunState {
     this.tokens = null
     this.steps = 0
     this.finish = null
+    this.turnState = null
   }
 
   get elapsed() {
@@ -221,6 +222,10 @@ export class RunState {
         this.finish = d.finish || null
         if (d.cost !== undefined) this.cost = d.cost
         if (d.tokens) this.tokens = d.tokens
+        break
+
+      case 'session.turn.state':
+        this.turnState = d.state || null
         break
 
       case 'session.usage.updated':

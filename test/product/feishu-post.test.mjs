@@ -168,13 +168,13 @@ test('群消息元数据并行获取，避免串行阻塞接收', async () => {
   assert.equal(messages.length, 1)
 })
 
-test('独立 image 消息仍返回暂不支持提示', async () => {
+test('独立 image 消息读取失败时告知用户', async () => {
   const { t, messages, replies } = transport()
   await t.handleImMessage(event({ type: 'image', content: { image_key: 'img_test' } }))
 
   assert.equal(messages.length, 0)
   assert.equal(replies.length, 1)
-  assert.match(replies[0].text, /暂不支持 image 类型消息/)
+  assert.match(replies[0].text, /图片读取失败/)
 })
 
 test('话题近况：发言人优先显示名字（nameOf 与预解析 memo），解析不到退回 id', () => {

@@ -80,6 +80,7 @@ export async function probeLaunch({ launch, env, probeCwd, platform, logger, tim
       loadSession: Boolean(caps.loadSession),
       resume: Boolean(caps.sessionCapabilities?.resume),
       http: Boolean(caps.mcpCapabilities?.http),
+      image: Boolean(caps.promptCapabilities?.image),
     }
     Object.assign(result, await checkLogin(proc, probeCwd, timeoutMs))
   } catch (err) {

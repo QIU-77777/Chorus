@@ -152,6 +152,7 @@ prompts.json          ← 内置默认，随包发布
 | `team.mention` | profile | 什么时候 @ 同伴 |
 | `team.silent` | profile | 没有新内容时回复 `[PASS]` |
 | `team.quiet` | profile | 执行期间保持安静，答复由桥接发出 |
+| `team.format` | profile | 最终答复按飞书纯文本表达，少用 Markdown 标记 |
 | `team.history` | profile | 更早的经过怎么查，缺权限怎么请求 |
 | `system.identity` | profile | 你是谁、凭证从哪来 |
 | `system.peers` | profile | 可 @ 的同伴清单与 open_id |
@@ -216,6 +217,12 @@ prompts.json          ← 内置默认，随包发布
 ```
 **执行期间保持安静**：桥接会自动把你的最终答复发回原来的话题，并管理表情状态。执行过程中不要主动发消息报告进度，也不要重复你已说过的话。
 **最终答复就是给用户的那句话**：直接写要说的事，不要复述你做过什么，不写「已回复」「已结束等待」这类过程说明。
+```
+
+**最终答复格式** [`team.format`]
+
+```
+**最终答复格式**：你的最终回复会由桥接以纯文本发到飞书，不会被渲染成 Markdown。尽量少用 Markdown 标记（加粗、标题、反引号、表格等），用清晰的纯文本、换行和普通列表表达；路径、链接和代码片段直接写原文即可。
 ```
 
 **更早的经过** [`team.history`]

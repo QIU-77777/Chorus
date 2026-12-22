@@ -212,7 +212,9 @@ export class Bridge {
         // 工具在飞时静默是预期的：按模型档判定会把正在干活的运行误杀。
         // 切到工具档阈值，真挂死的工具仍然兜得住
         const toolFlying = run.state.tools.some((t) => t.status === 'running')
-        const limit = toolFlying ? Math.max(idleMs, this.watchdogToolIdleMs()) : idleMs
+        // 等待后台任务时驱动层自己会在 backgroundWaitMs 后收尾；这里不能按模型静默档提前误杀
+        const waitingBackground = run.state.turnState === 'waiting_background'
+        const limit = toolFlying || waitingBackground ? Math.max(idleMs, this.watchdogToolIdleMs()) : idleMs
         const idle = now - (run.state.updatedAt || run.state.startedAt)
         if (idle < limit) continue
         const mins = Math.round(limit / 60000)
@@ -220,7 +222,7 @@ export class Bridge {
         run.state.error = {
           message: `超过 ${mins} 分钟没有收到任何事件，判定为卡死。\n常见原因：模型长时间无响应、或本地智能体进程挂住。\n发 /stop 中止后重试，或在管理页面重启这个成员。`,
         }
-        this.log.warn(`会话 ${sid} 空闲 ${Math.round(idle / 1000)}s（工具在飞=${toolFlying}），判定卡死并收尾`)
+        this.log.warn(`会话 ${sid} 空闲 ${Math.round(idle / 1000)}s（工具在飞=${toolFlying}，等待后台=${waitingBackground}），判定卡死并收尾`)
         this.flushRun(sid)
         // 卡片翻成失败后，也要让智能体停手，否则它还会继续占着这个会话
         Promise.resolve(this.oc.interrupt?.(sid)).catch(() => {})
@@ -826,8 +828,11 @@ export class Bridge {
   }
 
   async onMessage(msg) {
+    const images = Array.isArray(msg.images) ? msg.images.filter((img) => img?.path) : []
+    if (!(msg.text || '').trim() && !images.length) return
+    // 纯图片消息没有文字：补一个占位正文，prompt 布局、运行记录与队列卡片都需要非空 text
+    if (!(msg.text || '').trim() && images.length) msg = { ...msg, text: '[图片]' }
     const text = (msg.text || '').trim()
-    if (!text) return
     if (this.dedupe(msg.messageId) || this.delivery.seen(msg.messageId)) return
 
     // 登录卡片发在哪个话题就只收那个话题里的「取消」
@@ -925,6 +930,8 @@ export class Bridge {
         const item = {
           taskId: task.taskId,
           text: msg.text,
+          // 图片路径随队列持久化，出队时再交给驱动读成 ACP ImageContent
+          images: Array.isArray(msg.images) ? msg.images : [],
           sender: msg.sender,
           messageId: msg.messageId,
           // 保存入队时的事实：出队时按原消息的视角渲染，不按那时的群名
@@ -1002,7 +1009,7 @@ export class Bridge {
     const now = new Date()
     const date = now.toLocaleDateString('en-CA')
     const time = now.toLocaleTimeString('zh-CN', { hour12: false })
-    const promptText = routine ? renderInstruction(routine, { date, time, lastRun: routine.lastRunAt || '', input: msg.routineTrigger?.input || '' }) : msg.text || ''
+    const promptText = routine ? renderInstruction(routine, { date, time, lastRun: routine.lastRunAt || '', input: msg.routineTrigger?.input || '' }) : msg.text || (msg.images?.length ? '[图片]' : '')
     let body = promptText
     let routineMarks = null
     if (routine) {
@@ -1134,6 +1141,7 @@ export class Bridge {
         senderName: this.senderLabel(msg.sender) || null,
         turnId: task.taskId,
         runId: run.runId || null,
+        images: Array.isArray(msg.images) ? msg.images : [],
       })
       // 发出去之后才记哈希：没送到的回合（进程挂了、接口报错）下一轮要重发
       if (marks) this.store.setPromptMarks(session.id, marks)

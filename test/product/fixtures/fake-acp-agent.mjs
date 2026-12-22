@@ -425,6 +425,22 @@ class FakeAgent {
       return { stopReason: 'end_turn' }
     }
 
+    if (text.includes('tool-title-false-positive')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: {
+          sessionUpdate: 'tool_call',
+          toolCallId: 'fp-bg-title',
+          title: 'rg -n "backgroundTools|subagent_update" src',
+          kind: 'execute',
+          status: 'completed',
+          rawInput: { command: 'rg -n "backgroundTools|subagent_update" src' },
+        },
+      })
+      await this.#say(sessionId, 'tool-title-false-positive final', 'agent_message_chunk', 'tool-title-false-positive')
+      return { stopReason: 'end_turn', usage }
+    }
+
     // 迟到的长回答：prompt 先返回 end_turn，之后同一 messageId 分块推文字。
     if (text.includes('late-answer')) {
       const startMs = Number(process.env.FAKE_LATE_ANSWER_START_MS)
