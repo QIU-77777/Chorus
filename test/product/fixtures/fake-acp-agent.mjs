@@ -534,6 +534,21 @@ class FakeAgent {
       return { stopReason: 'end_turn', usage }
     }
 
+    if (text.includes('tool-long-pause')) {
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call', toolCallId: 'tool-long', title: '运行耗时命令', kind: 'execute', status: 'in_progress', rawInput: { command: 'sleep 999' } },
+      })
+      await this.conn.sessionUpdate({
+        sessionId,
+        update: { sessionUpdate: 'tool_call_update', toolCallId: 'tool-long', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'done' } }] },
+      })
+      const pauseMs = Number(process.env.FAKE_TOOL_LONG_PAUSE_MS)
+      await sleep(Number.isFinite(pauseMs) ? pauseMs : 120)
+      await this.#say(sessionId, 'tool-long-pause final', 'agent_message_chunk', 'tool-long-pause')
+      return { stopReason: 'end_turn', usage }
+    }
+
     if (text.includes('tool-stale-final')) {
       await this.conn.sessionUpdate({
         sessionId,

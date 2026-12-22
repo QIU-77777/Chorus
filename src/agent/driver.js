@@ -586,9 +586,13 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
           backgroundActivity = true
           if (terminalTool && u._meta?.backgroundTaskTerminal === true) turn.backgroundTools.delete(u.toolCallId)
         } else if (!turn.protocolState && terminalTool) {
-          turn.foreground = 'idle'
-          // 工具完成后模型仍可能生成最终文字；没有输出时使用空回答窗口，不能用防抖时间提前收尾。
-          if (!turn.output.length) armEmptyAnswerWait(turn)
+          // 工具终态不等于回合结束：prompt 尚未返回说明模型可能还在思考或准备调用下一个工具，
+          // 此时若按空回答窗口提前收尾，后续正文会变成迟到文字，甚至先发出空回答占位。
+          if (turn.promptDone) {
+            turn.foreground = 'idle'
+            // 工具完成后模型仍可能生成最终文字；没有输出时使用空回答窗口，不能用防抖时间提前收尾。
+            if (!turn.output.length) armEmptyAnswerWait(turn)
+          }
         }
         emit('tool_update', key, toolData(u))
         break

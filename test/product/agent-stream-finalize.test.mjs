@@ -24,6 +24,26 @@ function setup(t, driverOpts = {}) {
   return { driver, env, member, events }
 }
 
+test('工具完成后模型长时间思考：prompt 返回前不按空回答窗口提前收尾', async () => {
+  const t = tempHome()
+  const s = setup(t, { finalizeDebounceMs: 10, emptyAnswerIdleMs: 30 })
+  try {
+    await s.driver.start(s.member, { env: s.env })
+    const pending = s.driver.prompt({ sessionKey: 'tool-long-pause', text: 'tool-long-pause', cwd: t.dir, runId: 'run-tool-long' })
+    const result = await Promise.race([
+      pending,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('等待工具后思考超时')), 2000)),
+    ])
+    assert.equal(result.stopReason, 'end_turn')
+    const done = s.events.find((e) => e.type === 'done')
+    assert.equal(done?.data.finalText, 'tool-long-pause final', '完整回复应在最终交付中')
+    assert.equal(s.events.some((e) => e.type === 'followup_text'), false, '不能在工具完成后提前把回合收成空回答')
+  } finally {
+    await s.driver.stop()
+    t.cleanup()
+  }
+})
+
 test('流式输出停顿超过防抖窗口时不会提前收尾，整段文字合并为最终答复', async () => {
   const t = tempHome()
   const s = setup(t, { finalizeDebounceMs: 10 })
