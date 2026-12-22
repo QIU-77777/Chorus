@@ -347,6 +347,46 @@ test('守护进程在任务板损坏时仍能启动', async (t) => {
   }
 })
 
+test('排队委托出队启动后按 startedAt 计时，不被最初派发时间误判为进程中断', async (t) => {
+  let clock = 1_000_000
+  const { manager, lives, store } = await fixture(t, {
+    recoveryMs: 30_000,
+    returnWindowMs: 1_000_000,
+    retryMs: 1_000_000,
+    now: () => clock,
+  })
+  const calls = []
+  const live = {
+    bridge: {
+      memberId: 'lil-o',
+      async runPrompt(msg) { calls.push(msg) },
+      hasDelegationTask() { return false },
+    },
+  }
+  lives.set('lil-o', live)
+  const msg = sourceMsg()
+  const { task } = await manager.onBotMessage({ memberId: 'lil-o', msg, ctx: ctxOf(msg) })
+  assert.equal(task.executionState, 'queued')
+  assert.equal(task.dispatchedAt, clock)
+
+  // 排队很久以后才出队开始执行；此时运行对象还没在异步启动流程中建立。
+  clock += 40_000
+  await manager.onTaskStarted({ taskId: task.id, memberId: 'lil-o' })
+  const started = await store.getTask(task.id)
+  assert.equal(started.executionState, 'running')
+  assert.equal(started.startedAt, clock)
+  await manager.tick()
+  assert.equal((await store.getTask(task.id)).executionState, 'running', '启动宽限期内不能按旧的 dispatchedAt 判中断')
+
+  // 真正开始执行后仍无活跃运行，超过 recoveryMs 才判为执行进程中断。
+  clock += 30_001
+  await manager.tick()
+  const failed = await store.getTask(task.id)
+  assert.equal(failed.executionState, 'failed')
+  assert.equal(failed.error, '执行进程中断，未收到终态')
+  assert.equal(calls.length, 1)
+})
+
 test('主代理停止时保留回传，成员启动后可以补送', async (t) => {
   const { manager, lives } = await fixture(t)
   const childCalls = []
