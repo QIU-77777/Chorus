@@ -59,7 +59,7 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', skip, async
     assert.equal(await label.locator('.required-mark').count(), 0, `${name} 不应标为必填`)
   }
 
-  for (const [name, hint] of [['名称', '显示在例行任务列表中'], ['ID', '任务的唯一标识'], ['指令', '每次运行交给 Bot']]) {
+  for (const [name, hint] of [['名称', '显示在例行任务列表中'], ['ID', '任务的唯一标识'], ['指令', '每次运行交给 Bot'], ['错过后只补跑最近一次', '电脑睡眠、关机或 Chorus 重启期间错过的运行']]) {
     const row = dialog.locator('.field-label-row').filter({ hasText: new RegExp(`^${name}`) }).first()
     await row.getByRole('button', { name: '查看说明' }).click()
     const tooltip = page.getByRole('tooltip').filter({ hasText: hint })
@@ -68,7 +68,7 @@ test('新建例行任务标注必填字段并对齐补跑勾选框', skip, async
   }
 
   const checkbox = page.getByRole('checkbox', { name: '错过后只补跑最近一次' })
-  await dialog.getByText('电脑睡眠、关机或 Chorus 重启期间错过的运行').waitFor()
+  assert.equal(await dialog.getByText('电脑睡眠、关机或 Chorus 重启期间错过的运行').isVisible(), false, '补跑说明不应常驻显示')
   const alignment = await checkbox.evaluate((field) => {
     const label = field.closest('label')
     const style = getComputedStyle(label)
