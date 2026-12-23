@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from '../vendor
 import { html } from '../ui/html.js'
 import { t } from '../ui/i18n.js'
 import { ErrorBlock, StateBlock } from '../ui/blocks.js'
-import { kTokens, shortDuration } from '../core/util.js'
+import { kTokens, shortDuration, clockSeconds } from '../core/util.js'
 
 const INSPECTOR_NARROW_WIDTH = 840
 
@@ -106,14 +106,6 @@ function eventDomId(turn, event) {
   return `trace-${encodeURIComponent(turn.runId || 'turn')}-${encodeURIComponent(event.id || 'event')}`
 }
 
-function relativeTime(event, turn) {
-  const start = timeOf(event.startAt)
-  const turnStart = timeOf(turn?.startedAt)
-  if (start == null || turnStart == null) return ''
-  const elapsed = Math.max(0, start - turnStart)
-  return elapsed < 1000 ? `+${Math.round(elapsed)} ${t.trace.milliseconds}` : `+${shortDuration(elapsed)}`
-}
-
 function turnUser(turn) {
   return turn.userMessage || (turn.events || []).find((event) => event.type === 'user')
 }
@@ -135,10 +127,6 @@ function userEvent(turn) {
 function taskText(turn) {
   const user = turnUser(turn)
   return textOf(user?.text || user?.content || turn.runId || t.trace.types.user).trim() || t.trace.types.user
-}
-
-function taskFirstLine(turn) {
-  return taskText(turn).split(/\r?\n/).map((line) => line.trim()).find(Boolean) || t.trace.types.user
 }
 
 function eventLabel(event) {
@@ -355,7 +343,6 @@ function TraceTurnDetail({ turn, events, activeId, onSelect, onUserSelect }) {
 function TraceEventRow({ event, turn, active, onSelect }) {
   const id = eventDomId(turn, event)
   const body = eventBody(event)
-  const elapsed = timeOf(event.endAt) - timeOf(event.startAt)
   return html`<button
     type="button"
     id=${id}
@@ -366,7 +353,7 @@ function TraceEventRow({ event, turn, active, onSelect }) {
   >
     <span class=${`trace-event-label trace-label-${eventLabelClass(event)}`}>${eventLabel(event)}</span>
     <span class="trace-event-body">${body}</span>
-    <span class="trace-event-time">${elapsed > 0 ? formatDuration(elapsed) : relativeTime(event, turn)}</span>
+    <span class="trace-event-time" title=${formatTimestamp(event.startAt)}>${clockSeconds(event.startAt) || '—'}</span>
   </button>`
 }
 
