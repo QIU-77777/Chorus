@@ -636,7 +636,7 @@ test('M01 M02 M03 M04 M10 M16: accepted source, silent execution, final segment,
   assert.equal(replies(h).length, 0)
   assert.equal(additions(h).length, 1)
   assert.equal(additions(h)[0]?.path, '/open-apis/im/v1/messages/q1/reactions')
-  assert.equal(additions(h)[0]?.body.reaction_type.emoji_type, 'Get')
+  assert.equal(additions(h)[0]?.body.reaction_type.emoji_type, 'Typing')
   h.emit('turn_started')
   h.emit('text', { messageId: 'assistant-1', delta: '先检查文件。' })
   h.emit('thought', { delta: '推理' })
@@ -675,7 +675,7 @@ test('M05: failed, interrupted and tool-level failure have separate terminal eff
     h.emit(type, data)
     await h.settle()
     assert.equal(replies(h).length, 1)
-    assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), emoji ? ['Get', emoji] : ['Get'])
+    assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), emoji ? ['Typing', emoji] : ['Typing'])
   }
 })
 
@@ -684,7 +684,7 @@ test('M06: two applications independently own reactions on one query', async (t)
   const b = await env(t, { appId: 'cli_b2', mock: a.mock })
   await a.query(); await b.query()
   a.emit('done', { stopReason: 'end_turn' }); await a.settle()
-  assert.ok(a.mock.state.reactions.some((x) => x.operator.operator_id === 'cli_b2' && x.reaction_type.emoji_type === 'Get'))
+  assert.ok(a.mock.state.reactions.some((x) => x.operator.operator_id === 'cli_b2' && x.reaction_type.emoji_type === 'Typing'))
   b.emit('done', { stopReason: 'end_turn' }); await b.settle()
   assert.equal(a.mock.state.reactions.filter((x) => x.reaction_type.emoji_type === 'DONE').length, 2)
 })
@@ -720,7 +720,7 @@ test('M09: queue acceptance, dequeue and cancel preserve their own source status
   await h.query('cancel', { rootId: 'first' })
   await h.bridge.onCardAction({ chatId: 'oc_1', sender: { id: 'ou_u1' }, action: { a: 'drop', k: 'root:first', q: 'cancel' } })
   assert.equal(h.store.queueLength('root:first'), 0)
-  assert.ok(!h.mock.state.reactions.some((x) => x.message_id === 'cancel' && x.reaction_type.emoji_type === 'Get'))
+  assert.ok(!h.mock.state.reactions.some((x) => x.message_id === 'cancel' && x.reaction_type.emoji_type === 'Typing'))
 })
 
 test('M09 M15: cancelling before the queued card ID is recorded still refreshes that card', async (t) => {
@@ -794,7 +794,7 @@ test('M14: restart running aborts once, delivered cleanup never resends', async 
   assert.equal(r.prompts.length, 0)
   assert.equal(replies(h).length, 1)
   assert.match(JSON.parse(replies(h)[0].body.content).text, /中断|中止/)
-  assert.ok(!h.mock.state.reactions.some((x) => x.reaction_type.emoji_type === 'Get' || x.reaction_type.emoji_type === 'DONE'))
+  assert.ok(!h.mock.state.reactions.some((x) => x.reaction_type.emoji_type === 'Typing' || x.reaction_type.emoji_type === 'DONE'))
 })
 
 test('M15: legacy inflight closes; identity rebinding never operates old records', async (t) => {
@@ -889,11 +889,11 @@ test('M11: timeouts on Get do not block execution and only own recovered reactio
   await h.query()
   assert.equal(h.prompts.length, 1)
   process.env.CHORUS_SDK_TIMEOUT_MS = '1000'
-  h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'other-r', operator: { operator_type: 'app', operator_id: 'cli_b2' }, reaction_type: { emoji_type: 'Get' } })
+  h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'other-r', operator: { operator_type: 'app', operator_id: 'cli_b2' }, reaction_type: { emoji_type: 'Typing' } })
   h.emit('done', { stopReason: 'end_turn' }); await h.settle()
   assert.ok(h.mock.state.reactions.some((x) => x.reaction_id === 'other-r'))
   assert.equal(additions(h).filter((x) => x.body.reaction_type.emoji_type === 'DONE').length, 0)
-  h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'own-late', operator: { operator_type: 'app', operator_id: 'cli_a1' }, reaction_type: { emoji_type: 'Get' } })
+  h.mock.state.reactions.push({ message_id: 'q1', reaction_id: 'own-late', operator: { operator_type: 'app', operator_id: 'cli_a1' }, reaction_type: { emoji_type: 'Typing' } })
   await h.bridge.reconcileInflight()
   assert.ok(!h.mock.state.reactions.some((x) => x.reaction_id === 'own-late'))
   assert.equal(additions(h).at(-1).body.reaction_type.emoji_type, 'DONE')
@@ -1081,7 +1081,7 @@ test('M11 M14: reaction lookup respects the API page limit and finds the owned G
   assert.equal(id, own.reaction_id)
   const request = h.mock.log.findLast((x) => x.method === 'GET' && x.path.endsWith('/q1/reactions'))
   assert.equal(request.query.page_size, '50')
-  assert.equal(request.query.reaction_type, 'Get')
+  assert.equal(request.query.reaction_type, 'Typing')
 })
 
 test('M11 M13: an indivisible oversized mention preserves the answer without blocking the next task', async (t) => {
@@ -1125,11 +1125,11 @@ test('M17: [PASS] 不区分大小写，三种写法都不发文本，只换完�
     h.emit('done', { stopReason: 'end_turn' })
     await h.settle()
     assert.equal(replies(h).length, 0, text)
-    assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), ['Get', 'DONE'], text)
+    assert.deepEqual(additions(h).map((x) => x.body.reaction_type.emoji_type), ['Typing', 'DONE'], text)
   }
 })
 
-test('收活回执：receipt 打 FISTBUMP，结束后不换 DONE 也不清除', async (t) => {
+test('收活回执二段式：收到贴敲键盘，处理完成后换成比心', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'chorus-receipt-'))
   const store = new Store(join(dir, 'state.json'))
   t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
@@ -1149,10 +1149,37 @@ test('收活回执：receipt 打 FISTBUMP，结束后不换 DONE 也不清除', 
     null,
     { internal: true, receipt: true, reactionMessageId: 'om_result' },
   )
+  // 第一段：收到对方结果，先贴敲键盘（receipt 状态在飞书侧映射为 Typing）
   assert.deepEqual(calls, [['set', 'om_result', 'receipt']])
   await delivery.finish(record, { status: 'done', finalText: '已转达', endedAt: Date.now() })
   await delivery.deliver(record)
-  assert.deepEqual(calls, [['set', 'om_result', 'receipt']])
+  // 第二段：最终答复发出后清掉敲键盘，换成比心（receiptDone 映射为 FINGERHEART）
+  assert.deepEqual(calls, [['set', 'om_result', 'receipt'], ['clear', 'om_result', 'r_receipt'], ['set', 'om_result', 'receiptDone']])
+})
+
+test('收活回执处理失败：清掉敲键盘，换 CrossMark', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'chorus-receipt-'))
+  const store = new Store(join(dir, 'state.json'))
+  t.after(() => { store.close(); rmSync(dir, { recursive: true, force: true }) })
+  const calls = []
+  const transport = {
+    taskIdentity: () => ({ ownerId: 'app', memberId: 'bot' }),
+    sendText: async () => 'om_sent',
+    setTaskStatus: async (id, status) => { calls.push(['set', id, status]); return `r_${status}` },
+    clearTaskStatus: async (id, rid) => { calls.push(['clear', id, rid]) },
+    findTaskStatus: async () => null,
+  }
+  const delivery = new TaskDelivery(store, transport, { warn() {} })
+  const record = await delivery.accept(
+    { messageId: null, reactionMessageId: 'om_result', internal: true },
+    { chatId: 'oc_1' },
+    'running',
+    null,
+    { internal: true, receipt: true, reactionMessageId: 'om_result' },
+  )
+  await delivery.finish(record, { status: 'failed', finalText: '', error: { message: 'x' }, endedAt: Date.now() })
+  await delivery.deliver(record)
+  assert.deepEqual(calls, [['set', 'om_result', 'receipt'], ['clear', 'om_result', 'r_receipt'], ['set', 'om_result', 'failed']])
 })
 
 test('排队中的第二个委托回传仍给执行方结果消息添加 FISTBUMP', async (t) => {
@@ -1178,7 +1205,7 @@ test('排队中的第二个委托回传仍给执行方结果消息添加 FISTBUM
   assert.equal(h.store.queueLength('root:root'), 1)
   assert.deepEqual(
     additions(h).filter((x) => x.path.includes('/result-')).map((x) => [x.path.match(/\/messages\/([^/]+)\/reactions/)[1], x.body.reaction_type.emoji_type]),
-    [['result-1', 'FISTBUMP'], ['result-2', 'FISTBUMP']],
+    [['result-1', 'Typing'], ['result-2', 'Typing']],
   )
 
   h.emit('done', { stopReason: 'end_turn' })
@@ -1187,9 +1214,10 @@ test('排队中的第二个委托回传仍给执行方结果消息添加 FISTBUM
   h.emit('done', { stopReason: 'end_turn' })
   await h.settle()
 
+  // 两轮回执都处理完成后：敲键盘已清，各留一枚比心
   assert.deepEqual(
     h.mock.state.reactions.filter((x) => ['result-1', 'result-2'].includes(x.message_id)).map((x) => [x.message_id, x.reaction_type.emoji_type]),
-    [['result-1', 'FISTBUMP'], ['result-2', 'FISTBUMP']],
+    [['result-1', 'FINGERHEART'], ['result-2', 'FINGERHEART']],
   )
 })
 

@@ -855,8 +855,10 @@ export class FeishuTransport {
     return { ownerId: this.cfg.appId, memberId: this.memberId }
   }
 
+  /** 任务状态 → 飞书表情：收到/处理中=敲键盘（Typing），完成=DONE，失败=CrossMark，
+   * 收活回执处理完成=比心（FINGERHEART）。emoji key 出自开放平台「表情文案说明」，大小写敏感 */
   async setTaskStatus(messageId, status) {
-    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark', receipt: 'FISTBUMP' }[status]
+    const emoji = { accepted: 'Typing', receipt: 'Typing', done: 'DONE', failed: 'CrossMark', receiptDone: 'FINGERHEART' }[status]
     if (!emoji) return null
     const res = await this._taskRequest(() => this.client.im.v1.messageReaction.create({
       path: { message_id: messageId }, data: { reaction_type: { emoji_type: emoji } },
@@ -869,7 +871,7 @@ export class FeishuTransport {
   }
 
   async findTaskStatus(messageId, status) {
-    const emoji = { accepted: 'Get', done: 'DONE', failed: 'CrossMark', receipt: 'FISTBUMP' }[status]
+    const emoji = { accepted: 'Typing', receipt: 'Typing', done: 'DONE', failed: 'CrossMark', receiptDone: 'FINGERHEART' }[status]
     let pageToken
     // 获取本应用的表情，只取有界页数；页数耗尽时保留待清理记录。
     for (let page = 0; page < 10; page++) {

@@ -747,7 +747,7 @@ Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任�
 
 `deliveries.phase` 为 `queued`、`running`、`pending` 或 `cleanup`。`acknowledgedAt` 是管理页对「答复送达不明」点「已读」的时间，只用于把这条记录移出待处理，不改变交付与恢复。`ownerId` 是协作空间的应用身份（飞书为 `app_id`），`memberId` 是本地智体 ID。换绑后不使用新身份操作旧记录。每个 `pieces` 条目含 `{text, uuid, attemptedAt?, messageId?, unknown?, blocked?, error?}`。终态正文、结束时间与片段先原子写入 `state.json`，再执行外部请求；首次 `attemptedAt` 在请求之前保存，后续重试不刷新起点。
 
-全部片段取得非空消息 ID 后进入 `cleanup`，清除本智体的 Get 后才添加终态表情。交付失败或表情清理失败的记录独立保留，运行清理与后续队列继续执行。添加 Get 的结果不明且无法查询到自己的表情时，保留清理记录，不叠加终态表情。单个完整 mention 超出消息大小限制时，保留完整正文并停止该答复的自动交付，后续任务继续执行。表情权限不足等永久错误停止自动重试；源消息撤回后停止表情请求。回复目标明确不可用且此前没有结果不明请求时，可以回到同一群聊。
+全部片段取得非空消息 ID 后进入 `cleanup`，清除本智体的敲键盘后才添加终态表情。交付失败或表情清理失败的记录独立保留，运行清理与后续队列继续执行。添加敲键盘的结果不明且无法查询到自己的表情时，保留清理记录，不叠加终态表情。单个完整 mention 超出消息大小限制时，保留完整正文并停止该答复的自动交付，后续任务继续执行。表情权限不足等永久错误停止自动重试；源消息撤回后停止表情请求。回复目标明确不可用且此前没有结果不明请求时，可以回到同一群聊。
 
 飞书 `uuid` 长度不超过 50，去重窗口为首次请求起的一小时。超时、连接中断与成功响应缺少消息 ID 属于结果不明。窗口内重试沿用原 `uuid`；达到一小时后，结果不明片段停止自动重发，后续片段暂停，正文与记录保留。接口明确拒绝与结果不明分别记录。重启时，运行中的任务转换为一次幂等中止交付；待交付任务只恢复未确认的片段；已交付任务只恢复表情清理，不重新执行 ACP。旧 `cardId` inflight 继续按中止卡片收尾。
 
@@ -768,7 +768,7 @@ Bot 在群内 @ 另一个本机 Bot 时，桥接创建一条委托任务。任�
 - 智能体进程意外退出：进行中的回合以 `error` 事件收尾，`events` 触发 `'exit'`；下一次 `prompt` 自动重启进程并恢复会话。智体状态不因此变为 `error`（只有 `start` 失败才会）。
 - 登录 flow（kind `agent.login`）的 `data`：`{message?:string, url?:string, code?:string, command?:string}`，`awaiting_user` 状态下前端把 `command` 显示成可复制的终端命令，flow 每 4 秒自动检测登录是否完成，10 分钟超时（`login_timeout`）。
 - SSE `agents.updated` 除逐个智能体的 `{registryId, state}` 外，整轮扫描结束时再发一条 `{registryId:'*', state:'scanned', scanId}`。
-- 智体主动协作使用已安装的飞书 CLI，以本智体的应用身份发送消息、mention 同伴和读取历史；群内协作请求需要 mention 接收者，话题回复使用原话题中的消息 ID。桥接负责 Get/DONE、最终文本答复、队列、权限与交付恢复。ACP `session/new`、`session/load`、`session/resume` 的标准 `mcpServers` 字段传空数组；本地 agent 自己的 MCP 配置与通用协议能力保持不变。
+- 智体主动协作使用已安装的飞书 CLI，以本智体的应用身份发送消息、mention 同伴和读取历史；群内协作请求需要 mention 接收者，话题回复使用原话题中的消息 ID。桥接负责敲键盘/DONE 表情、最终文本答复、队列、权限与交付恢复。ACP `session/new`、`session/load`、`session/resume` 的标准 `mcpServers` 字段传空数组；本地 agent 自己的 MCP 配置与通用协议能力保持不变。
 - `HubHandlers.onMessage(msg)` 可选字段：`chatName`（群名，记入绑定供会话列表展示）、`senderName`（发言人显示名，写入消息历史）。
 - Bridge（`src/handler.js`）不再做任何放行判定：消息闸门（白名单、@ 判定、智体间可见）与卡片回调的点击者校验（`allowFrom`，缺省 `[ownerOpenId]`）都在协作空间（FeishuHub）完成，到达 handler 的消息与回调都已放行。Bridge 只读标准化消息的 `sender`、`mentionedMe`、`workspace`、`memberId`、`chatName`、`isGroup`，出站只依赖 `WorkspaceTransport`（§6.3）：`sendCard` / `patchCard` / `sendText` / `nameOf` / `label` / `cards`；卡片构造器经 `transport.cards` 取得，handler 不 import `src/cards.js`，源码里不出现 open_id、飞书卡片 JSON 等协作空间私有概念（`test/product/handler-boundary.test.mjs` 检查）。`sendCard` / `sendText` 返回消息 id 字符串。
 - 档案里的 `permissions.kinds`（§3.4）由 `AcpBackend` 在每次 `permission_request` 到达时现读：`allow` 且存在 `allow_once` 时自动允许一次；`ask` 发审批卡片；`deny` 选它的拒绝选项，连拒绝选项都没有时按取消回答。ACP ToolKind 保持英文名称。
@@ -809,7 +809,7 @@ GitHub 令牌缓存：`resolveMemberToken` 把 App 的当前 installation token 
 
 **WorkspaceTransport**（`hub.transport(id)`）：`sendCard(chatId, card, {replyTo})`、`patchCard(cardId, card)`、`sendText(chatId, text, {replyTo})`、`fetchRecent({chatId, threadId, limit})`（话题近况，标准化条目）、`listChats()`、`listChatMembers(chatId)`（返回 `{users, bots}`）、`listExternalBots()`、`nameOf(personId)`、`workspace`，以及 **`cards`**：卡片构造器集合（`runCard textCard sessionsCard loginCard permissionCard queuedCard… helpCard statusCard`，即 `src/cards.js` 的导出）。handler 通过 `transport.cards.xxx(...)` 取卡片，不直接 `import src/cards.js`；自建协作空间提供自己的同名构造器。`sendCard` 返回的卡片 id 交给 `patchCard`。`patchCard` 对同一张卡片按最小间隔（1 秒）合并：间隔内到达的更新只发最新一份，所有等待者在它发出后一起返回，终态卡片不会被中间帧覆盖或丢弃；飞书限频错误自动退避重试。handler 自己的刷新节流可保留，二者叠加无副作用。
 
-普通任务通过 `taskIdentity()`、`setTaskStatus(messageId, status)`、`clearTaskStatus(messageId, reactionId)`、`findTaskStatus(messageId, status)` 与 `splitText(text)` 交付。任务状态采用通用的 `accepted`、`done`、`failed`；飞书适配器分别映射为 `Get`、`DONE`、`CrossMark`，只查询和删除本应用的表情。普通任务接收后不发送执行卡片，不直播过程。`RunState.text` 保留完整叙述；最终答复使用单独的 `finalText`，通过助手消息 ID 或实际 ACP 工具边界选择最后一个答复段，工具、推理与执行前叙述不进入答复。最终答复为 `msg_type:text`，沿用会话与话题位置，不自动 mention 原发言人；长文本按 UTF-8 和 JSON 序列化大小分片，保护 Unicode 字符与完整 mention。普通答复进入 TopicLog 与历史补读路径；只有主动 mention 才触发任务。权限、会话、登录和队列按钮继续使用交互卡片。
+普通任务通过 `taskIdentity()`、`setTaskStatus(messageId, status)`、`clearTaskStatus(messageId, reactionId)`、`findTaskStatus(messageId, status)` 与 `splitText(text)` 交付。任务状态采用通用的 `accepted`、`done`、`failed`；飞书适配器分别映射为 `Typing`（敲键盘）、`DONE`、`CrossMark`，只查询和删除本应用的表情。收活回执二段式：`receipt`（收到对方委托结果）也贴 `Typing`，本智体处理完成、最终答复发出后换成 `receiptDone`（比心 `FINGERHEART`），失败换 `CrossMark`。普通任务接收后不发送执行卡片，不直播过程。`RunState.text` 保留完整叙述；最终答复使用单独的 `finalText`，通过助手消息 ID 或实际 ACP 工具边界选择最后一个答复段，工具、推理与执行前叙述不进入答复。最终答复为 `msg_type:text`，沿用会话与话题位置，不自动 mention 原发言人；长文本按 UTF-8 和 JSON 序列化大小分片，保护 Unicode 字符与完整 mention。普通答复进入 TopicLog 与历史补读路径；只有主动 mention 才触发任务。权限、会话、登录和队列按钮继续使用交互卡片。
 
 `sendText(chatId, text, {replyTo, uuid?, requireMessageId?, attemptedAt?})` 扩展现有调用。普通任务使用稳定的每片段 `uuid`，并设置 `requireMessageId:true`；缺少非空消息 ID 不能确认交付。每个消息与表情请求有明确超时，最多尝试三次；限频采用服务端退避信息，超过有界等待预算时保留记录。协作空间错误通过 `deliveryUnknown`、`permanent`、`sourceGone` 标记交付结果与恢复边界。`im:message` 已覆盖表情读写，不增加事件订阅或身份权限模型。
 

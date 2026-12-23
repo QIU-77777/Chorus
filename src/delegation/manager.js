@@ -281,7 +281,7 @@ export class DelegationManager {
   }
 
   /**
-   * 把委托的进行状态同步到源消息的表情上：开始 Get，完成 DONE，失败 CrossMark，中止只清 Get。
+   * 把委托的进行状态同步到源消息的表情上：开始敲键盘（Typing），完成 DONE，失败 CrossMark，中止只清敲键盘。
    * 用执行方（被 @ 的 bot）自己的身份操作；清除旧表情失败时保留原状态，不能叠加终态表情。
    */
   async #react(task, status) {

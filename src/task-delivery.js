@@ -116,7 +116,9 @@ export class TaskDelivery {
     let record = msg.taskId && this.store.data.deliveries?.[msg.taskId]
     if (record) return record
     const internal = Boolean(options.internal || msg.internal || msg.delegationTaskId)
-    // receipt：收活回执。表情打在对方那条结果消息上（碰拳），不参与 Get/DONE 状态机
+    // receipt：收活回执，二段式。表情打在对方那条结果消息上：收到先贴敲键盘
+    // （与普通任务的 accepted 同语义：已收到、处理中），自己的最终答复发出后
+    // 由 cleanup 换成比心；处理失败换 CrossMark，中止只清敲键盘不补终态
     const receipt = Boolean(options.receipt || msg.receipt)
     record = { taskId: randomUUID(), ...this.t.taskIdentity?.(), messageId: msg.messageId,
       chatId: ctx.chatId, receiveIdType: ctx.receiveIdType || 'chat_id', fallbackChatId: ctx.fallbackChatId || null,
@@ -140,7 +142,7 @@ export class TaskDelivery {
         record.getUnknown = false
       } catch (err) {
         record.sourceGone = Boolean(err.sourceGone)
-        // 不明结果需要通过本身份的表情列表恢复，不能假定 Get 未添加。
+        // 不明结果需要通过本身份的表情列表恢复，不能假定敲键盘未添加。
         record.getUnknown = err.deliveryUnknown !== false
         record.reactionError = err.message
         this.log.warn?.(`任务接收状态失败 ${record.taskId}: ${err.message}`)
@@ -156,7 +158,7 @@ export class TaskDelivery {
     record.status = state.status
     record.stopReason = state.stopReason || null
     record.phase = 'pending'
-    // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把 Get 换成 DONE。
+    // 最终答复就是 [PASS]：这一轮没有新内容。不发任何文本片段，只把敲键盘换成 DONE。
     // 只裁掉文本：失败与中止的说明照旧发，那两句话用户必须看到。
     // 比较不区分大小写：提示词仍只写 [PASS]，但模型偶尔写成 [pass] 或 [Pass]，
     // 认不出来就会把这三个字发进群里。
@@ -346,11 +348,41 @@ export class TaskDelivery {
 
   async cleanup(record) {
     if (!this.owns(record) || record.reactionBlocked) return
-    // 收活回执（碰拳）是「已收到结果」的标记，不进入任务状态机，保留不清理
-    if (!record.receipt && record.messageId && !record.sourceGone) {
+    // 收活回执二段式的第二段：收到对方结果时贴了敲键盘，自己的最终答复发出后
+    // 换成比心（FINGERHEART）——委托闭环的致意；处理失败换 CrossMark。
+    // 中止只清敲键盘，不补终态——这一轮没有产出。
+    if (record.receipt && (record.reactionMessageId || record.messageId) && !record.sourceGone) {
+      const target = record.reactionMessageId || record.messageId
       try {
         if (!record.getCleared) {
-          // 添加请求结果不明时，查询本应用的 Get；已知 ID 直接删除。
+          // 添加请求结果不明时，查询本应用的敲键盘；已知 ID 直接删除。
+          const id = record.reactionId || (record.getUnknown && await this.t.findTaskStatus?.(target, 'receipt'))
+          if (record.getUnknown && !id) {
+            this.log.warn?.(`收活回执表情结果仍不明，保留清理记录 ${record.taskId}`)
+            return
+          }
+          if (id) await this.t.clearTaskStatus?.(target, id)
+          record.getCleared = true
+          this.store.saveDelivery(record)
+        }
+        if (!this.owns(record)) return
+        if (!record.completionPosted && (record.status === 'done' || record.status === 'failed')) {
+          await this.t.setTaskStatus?.(target, record.status === 'done' ? 'receiptDone' : 'failed')
+          record.completionPosted = true
+          this.store.saveDelivery(record)
+        }
+      } catch (err) {
+        record.sourceGone = Boolean(err.sourceGone)
+        record.reactionBlocked = Boolean(err.permanent && !err.sourceGone)
+        record.reactionError = err.message
+        this.store.saveDelivery(record)
+        this.log.warn?.(`任务表情清理失败 ${record.taskId}: ${err.message}`)
+        if (!record.sourceGone) return
+      }
+    } else if (!record.receipt && record.messageId && !record.sourceGone) {
+      try {
+        if (!record.getCleared) {
+          // 添加请求结果不明时，查询本应用的敲键盘；已知 ID 直接删除。
           const id = record.reactionId || (record.getUnknown && await this.t.findTaskStatus?.(record.messageId, 'accepted'))
           if (record.getUnknown && !id) {
             this.log.warn?.(`任务接收表情结果仍不明，保留清理记录 ${record.taskId}`)
