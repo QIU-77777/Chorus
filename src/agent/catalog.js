@@ -149,7 +149,7 @@ export class AgentCatalog {
     const e = this.registry.get(registryId)
     if (!e) return null
     const g = this.detect(e).installGuide
-    return { command: g.command, packageCommand: g.packageCommand, url: g.url, steps: g.steps }
+    return { url: g.url, steps: g.steps }
   }
 
   /**

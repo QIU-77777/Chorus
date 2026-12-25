@@ -25,8 +25,7 @@ const HELP = `用法：${BRAND.command} <命令>
   open [--no-open]               在浏览器中打开管理页面（--no-open 只打印链接）
   autostart enable|disable|status [--dry-run]
                                  开启、关闭或查看开机自启（--dry-run 只打印将执行的命令与文件）
-  agent install <id> [--dry-run] 安装一个本地智能体（装完在页面点「重新扫描」）
-  agent list                     列出注册表里的智能体与本机安装状态
+  agent list                     列出注册表里的智能体与本机安装状态（安装请走各智能体的官方渠道）
   --version                      显示版本
 
 数据目录：环境变量 ${envName('HOME')}，默认 <home>
@@ -186,8 +185,8 @@ function loadRegistryAgents(layout) {
 async function agentCommand(args, ctx) {
   const { layout, platform, out } = ctx
   const sub = args.sub
-  const usage = `用法：${BRAND.command} agent install <id> | ${BRAND.command} agent list`
-  if (sub !== 'install' && sub !== 'list') {
+  const usage = `用法：${BRAND.command} agent list`
+  if (sub !== 'list') {
     out(usage)
     return 2
   }
@@ -196,40 +195,14 @@ async function agentCommand(args, ctx) {
     out('读不到智能体注册表：先运行一次 ' + BRAND.command + ' start 让它联网拉取')
     return 1
   }
-  if (sub === 'list') {
-    const { detectAgent } = await import('../src/agent/detect.js')
-    for (const a of agents) {
-      const det = detectAgent(a, { which: (bin) => platform.process.which(bin) })
-      out(`${det.installed ? '✓' : ' '} ${a.id.padEnd(20)} ${a.name}`)
-    }
-    out(`\n已安装的会标 ✓；安装：${BRAND.command} agent install <id>`)
-    return 0
+  const { detectAgent } = await import('../src/agent/detect.js')
+  for (const a of agents) {
+    const det = detectAgent(a, { which: (bin) => platform.process.which(bin) })
+    out(`${det.installed ? '✓' : ' '} ${a.id.padEnd(20)} ${a.name}`)
   }
-  const id = args.rest[0]
-  if (!id) {
-    out(usage)
-    return 2
-  }
-  const entry = agents.find((a) => a.id === id)
-  if (!entry) {
-    out(`注册表里没有 ${id}。可用 ${BRAND.command} agent list 查看`)
-    return 2
-  }
-  const { installAgent } = await import('../src/agent/install.js')
-  const { defaultExec } = await import('../src/platform/common.js')
-  try {
-    const r = await installAgent(entry, { platform, exec: platform.exec || defaultExec, log: (m) => out(m), dryRun: args.dryRun })
-    if (r.dryRun) {
-      out(`将安装 ${entry.name}（${r.kind}）：${r.note}`)
-      return 0
-    }
-    out(`已安装 ${entry.name}${r.target ? `：${r.target}` : ''}`)
-    out(`回到管理页面点「重新扫描」，或运行 ${BRAND.command} status 查看守护进程`)
-    return 0
-  } catch (err) {
-    out(`安装 ${entry.name} 失败：${err.message}`)
-    return 1
-  }
+  // 安装一律走各智能体的官方渠道：Chorus 只扫描和使用用户自己装的 CLI，不代装
+  out('\n已安装的会标 ✓；未安装的请按官方说明安装')
+  return 0
 }
 
 export async function main(argv = process.argv.slice(2), { platform: injected, out = console.log } = {}) {

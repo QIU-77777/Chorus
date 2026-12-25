@@ -32,12 +32,13 @@ test('POST /api/agents/scan 返回 202 与 scanId；GET 单个、install-guide�
     await waitFor(async () => (await d.api('GET', '/api/agents/fake-acp')).json.version === '9.9.9')
     assert.equal((await d.api('GET', '/api/agents/nope')).status, 404)
     const guide = await d.api('GET', '/api/agents/other-bin/install-guide')
-    assert.equal(guide.json.command, 'chorus agent install other-bin')
+    assert.equal(guide.json.command, undefined)
     assert.ok(guide.json.url)
     assert.ok(Array.isArray(guide.json.steps))
     const g2 = await d.api('GET', '/api/agents/fake-acp/install-guide')
-    assert.equal(g2.json.command, 'chorus agent install fake-acp')
-    assert.equal(g2.json.packageCommand, 'npm install -g fake-acp-agent@1.0.0')
+    assert.equal(g2.json.command, undefined)
+    assert.equal(g2.json.packageCommand, undefined)
+    assert.ok(g2.json.url)
     const models = await d.api('GET', '/api/agents/fake-acp/models')
     assert.deepEqual(models.json, {
       models: [{ id: 'fake-small', name: 'Fake Small' }, { id: 'fake-large', name: 'Fake Large' }],

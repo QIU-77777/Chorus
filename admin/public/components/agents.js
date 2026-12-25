@@ -11,7 +11,6 @@ import { AgentIcon, Spinner, StateBlock, ErrorBlock } from '../ui/blocks.js'
 import { Hint } from '../ui/hint.js'
 import { showDialog, useDialogClose } from '../ui/dialog.js'
 import { toast } from '../ui/toast.js'
-import { copyText } from '../core/util.js'
 import { navigate } from '../core/router.js'
 import { useStore } from '../core/hooks.js'
 
@@ -100,13 +99,11 @@ export function openAgentLogin(agent) {
   return showDialog({ title: `${t.welcome.loginTitle} · ${agent.name}`, content: html`<${AgentLogin} agent=${agent} />` }).result
 }
 
-/** 安装命令块。命令对所有智能体都成立（chorus agent install <id>），所以每一条都有 */
+/** 安装指引块：只给官方安装说明链接。Chorus 只扫描和使用用户自己装的 CLI，不代装任何智能体 */
 export function InstallBlock({ agent }) {
-  const g = agent.installGuide || {}
-  if (!g.command) return html`<p class="muted">${t.welcome.install}</p>`
-  return html`<div class="install-cmd">
-    <code>${g.command}</code><button class="btn btn-sm" onClick=${() => handleCopyCmd(g.command)}>${t.common.copy}</button>
-  </div>`
+  const url = agent.installGuide?.url
+  if (!url) return html`<p class="muted">${t.welcome.install}</p>`
+  return html`<a class="btn btn-sm" href=${url} target="_blank" rel="noopener noreferrer">${t.welcome.installLink}</a>`
 }
 
 /** 名称行右侧的官方说明链接；没有官网地址就不占位 */
@@ -114,10 +111,6 @@ export function OfficialLink({ agent, class: cls = '' }) {
   const url = agent.installGuide?.url
   if (!url) return null
   return html`<a class=${cls} href=${url} target="_blank" rel="noopener noreferrer">${t.welcome.installLink}</a>`
-}
-
-export async function handleCopyCmd(cmd) {
-  if (await copyText(cmd)) toast(t.common.copied)
 }
 
 /** 可选中的智能体卡片（向导里选本地智能体用） */

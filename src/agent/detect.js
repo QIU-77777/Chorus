@@ -7,7 +7,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { launchCandidates } from './registry.js'
 import { claudeLaunchEnv } from './claude-cli.js'
-import { BRAND } from '../brand.js'
 
 const HINTS_PATH = join(dirname(fileURLToPath(import.meta.url)), 'agent-hints.json')
 
@@ -51,7 +50,7 @@ export function loadHints() {
 export function detectAgent(entry, { which, hints = loadHints(), platformId = process.platform, arch = process.arch, env = process.env, homeDir, exists }) {
   const cands = launchCandidates(entry, { platformId, arch })
   const hint = hints[entry.id] || {}
-  const guide = installGuideOf(entry, cands)
+  const guide = installGuideOf(entry, hint)
   // 底层产品是本机 Claude Code 时，把适配器指向用户自己那份 CLI，并让 npx 跳过 SDK 平台包
   // （那份自带 CLI 解包 363 MB）。见 src/agent/claude-cli.js。
   const productEnv = (hint.product || []).includes('claude') ? claudeLaunchEnv({ which, env, platformId, homeDir, ...(exists ? { exists } : {}) }) : {}
@@ -86,20 +85,15 @@ export function detectAgent(entry, { which, hints = loadHints(), platformId = pr
 }
 
 /**
- * 安装指引。命令一律是我们自己的 `chorus agent install <id>`：
- * 三种分发方式（npx / uvx / 二进制压缩包）在页面上只呈现成一种操作，
- * 用户不需要知道这个智能体是 npm 包还是压缩包。具体怎么做在 src/agent/install.js。
+ * 安装指引。只指向官方安装说明：Chorus 只扫描和使用用户自己安装并登录的 CLI，
+ * 不代装任何智能体——用户看不见安装了什么的命令对用户就是黑盒，官方指引也
+ * 永远不会过时。hint 的 installUrl 优先（官网首页不一定有安装说明），没有就
+ * 用注册表的 website/repository 兜底；两者都没有时返回空 url，前端显示兜底文案。
  */
-export function installGuideOf(entry, cands, command = BRAND.command) {
-  const url = entry.website || entry.repository || null
-  const npx = cands.find((c) => c.kind === 'npx')
-  const uvx = cands.find((c) => c.kind === 'uvx')
-  const steps = [`在终端运行：${command} agent install ${entry.id}`]
-  if (npx) steps.push(`会通过 npm 全局安装 ${npx.package}`)
-  else if (uvx) steps.push(`会通过 uv 安装 ${uvx.package}`)
-  else steps.push('会下载官方发布包并放到本机的可执行目录')
-  steps.push('装好后回到这里点「重新扫描」')
-  return { command: `${command} agent install ${entry.id}`, packageCommand: npx ? `npm install -g ${npx.package}` : uvx ? `uv tool install ${uvx.package}` : null, url, steps }
+export function installGuideOf(entry, hint = {}) {
+  const url = hint.installUrl || entry.website || entry.repository || null
+  const steps = ['打开官方安装说明，按官方指引安装并登录', '装好后回到这里点「重新扫描」，Chorus 会自动发现它']
+  return { url, steps }
 }
 
 /**

@@ -1,5 +1,5 @@
 {
-  "_说明": "注册表条目之外的本机探测线索。bins：可直接启动的可执行文件名（与注册表 args 组合）；product：底层产品的命令行，存在时可通过 npx/uvx 启动适配器。只收录已确认的条目，其余条目按注册表自身的 cmd 与包名推导。",
+  "_说明": "注册表条目之外的本机探测线索。bins：可直接启动的可执行文件名（与注册表 args 组合）；product：底层产品的命令行，存在时可通过 npx/uvx 启动适配器；installUrl：官方安装说明页面，安装指引优先用它（官网首页不一定有安装说明）。只收录已确认的条目，其余条目按注册表自身的 cmd 与包名推导。",
   "claude-acp": { "bins": ["claude-agent-acp"], "product": ["claude"] },
   "codex-acp": { "bins": ["codex-acp"], "product": ["codex"] },
   "pi-acp": { "bins": ["pi-acp"], "product": ["pi"] },
@@ -10,5 +10,5 @@
   "cline": { "bins": ["cline"] },
   "auggie": { "bins": ["auggie"] },
   "opencode": { "bins": ["opencode"] },
-  "antigravity-acp": { "bins": ["agy"] }
+  "antigravity-acp": { "bins": ["agy"], "installUrl": "https://antigravity.google/cli" }
 }

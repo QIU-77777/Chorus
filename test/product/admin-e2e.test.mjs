@@ -313,7 +313,8 @@ test('模拟层：欢迎页三态分组、登录、未安装的安装指引', sk
   assert.equal(await page.locator('.group-title', { hasText: '可添加' }).count(), 1)
   assert.equal(await page.locator('.group-title', { hasText: '去登录' }).count(), 1)
   await page.locator('details.fold summary', { hasText: '更多' }).click()
-  await page.getByText('npm i -g @google/gemini-cli').waitFor()
+  // 安装指引只给官方链接：不再有 Chorus 自造的安装命令
+  await page.getByRole('link', { name: '打开官方安装说明' }).first().waitFor()
   await shotForDocs(page, '04-welcome')
 
   await page.locator('.agent-card', { hasText: 'Codex' }).getByRole('button', { name: '去登录' }).click()

@@ -105,19 +105,20 @@ test('本机探测：已装程序直接启动；只有底层产品时经 npx 启
 
   const d4 = detectAgent(claude, { which: whichOf({}), hints, platformId: 'darwin', arch: 'arm64' })
   assert.equal(d4.installed, false)
-  // 安装命令对所有条目统一成 chorus 自己的子命令；具体包名放在 packageCommand 里
-  assert.equal(d4.installGuide.command, 'chorus agent install claude-acp')
-  assert.equal(d4.installGuide.packageCommand, 'npm install -g @agentclientprotocol/claude-agent-acp@0.113.0')
+  // 安装指引只给官方链接：Chorus 不代装任何智能体，没有自造的安装命令
+  assert.equal(d4.installGuide.command, undefined)
+  assert.equal(d4.installGuide.packageCommand, undefined)
+  assert.ok(d4.installGuide.url)
   assert.match(d4.installGuide.steps.at(-1), /重新扫描/)
 
   const goose = snap.agents.find((a) => a.id === 'goose')
-  // 二进制分发的条目也给安装命令：统一走 chorus agent install，不再出现「有的有、有的没有」
-  const gooseGuide = installGuideOf(goose, launchCandidates(goose))
-  assert.equal(gooseGuide.command, 'chorus agent install goose')
-  assert.equal(gooseGuide.packageCommand, null)
-  assert.ok(gooseGuide.url)
-  const fast = snap.agents.find((a) => a.id === 'fast-agent')
-  assert.equal(installGuideOf(fast, launchCandidates(fast)).packageCommand, 'uv tool install fast-agent-acp==0.10.66')
+  // 二进制分发的条目同样只给官方链接；hint 的 installUrl 优先于官网首页
+  const gooseGuide = installGuideOf(goose)
+  assert.equal(gooseGuide.command, undefined)
+  assert.equal(gooseGuide.url, goose.website)
+  assert.ok(gooseGuide.steps.length >= 2)
+  const agyGuide = installGuideOf({ id: 'antigravity-acp', website: 'https://antigravity.google' }, { installUrl: 'https://antigravity.google/cli' })
+  assert.equal(agyGuide.url, 'https://antigravity.google/cli')
 })
 
 function makeCatalog(t, { env = {}, bins = { 'fake-acp-agent': FAKE_AGENT }, entries = [FAKE_ENTRY, OTHER_ENTRY], events = [] } = {}) {
@@ -156,7 +157,7 @@ test('目录分类：可添加 / 需登录 / 未安装；握手结果写入缓�
     assert.equal(other.state, 'not_installed')
     assert.equal(other.group, 'more')
     assert.equal(other.installed, false)
-    assert.equal(other.installGuide.command, 'chorus agent install other-bin')
+    assert.equal(other.installGuide.command, undefined)
     assert.ok(other.installGuide.url)
     assert.deepEqual(catalog.models('fake-acp').models.map((m) => m.id), ['fake-small', 'fake-large'])
     assert.ok(events.some((e) => e.type === 'agents.updated' && e.data.registryId === 'fake-acp'))
