@@ -116,6 +116,9 @@ export function createWin32Platform(opts = {}) {
     const programFiles = env.ProgramFiles || 'C:\\Program Files'
     return [
       join(appData, 'npm'),
+      // 一键安装的智能体二进制落在 <数据目录>/bin（见 install.js 的 binDir）：
+      // 探测的 which 与成员沙盒的 PATH 都要扫得到，装完即被发现
+      join(chorusHome(), 'bin'),
       join(userHome, '.local', 'bin'),
       join(userHome, '.bun', 'bin'),
       join(userHome, '.cargo', 'bin'),

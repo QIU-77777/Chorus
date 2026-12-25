@@ -6,7 +6,8 @@
  * 「有的有按钮、有的没有」。统一成一条我们自己的命令后，页面只呈现一种操作，
  * 三种分发方式（npx / uvx / binary）的差异收在这里。
  *
- * 二进制按注册表给出的平台压缩包下载、校验 sha256、解压、把 cmd 指向的可执行文件
+ * 二进制按注册表给出的平台包下载、校验 sha256、解压（下载物本身就是可执行文件时
+ * 直接安装，不再经过解压）、把 cmd 指向的可执行文件
  * 放到用户目录的 bin 里（macOS/Linux 是 ~/.local/bin，Windows 是数据目录下的 bin），
  * 这个目录本来就在探测的扫描范围里，装完重新扫描即可识别。
  */
@@ -81,13 +82,20 @@ async function installBinary(plan, { platform, exec, log }) {
     }
     writeFileSync(file, buf)
 
-    const out = join(dir, 'unpacked')
-    mkdirSync(out, { recursive: true })
-    const tar = await exec('tar', ['-xf', file, '-C', out])
-    if (tar.code !== 0) throw new Error(`解压失败：${tar.stderr.trim() || `tar 退出码 ${tar.code}`}`)
-
-    const found = findExecutable(out, plan.cmd)
-    if (!found) throw new Error(`压缩包里找不到 ${plan.cmd}`)
+    // 分发包就是单个可执行文件（如 Antigravity 的 Windows 裸 exe）：下载物与 cmd 同名
+    // 时不再经过解压，直接作为安装源。压缩包的包名与包内 cmd 名不会相同，不会误判。
+    let found
+    if (basename(file) === basename(plan.cmd)) {
+      found = file
+      log('分发包是单个可执行文件，直接安装')
+    } else {
+      const out = join(dir, 'unpacked')
+      mkdirSync(out, { recursive: true })
+      const tar = await exec('tar', ['-xf', file, '-C', out])
+      if (tar.code !== 0) throw new Error(`解压失败：${tar.stderr.trim() || `tar 退出码 ${tar.code}`}`)
+      found = findExecutable(out, plan.cmd)
+      if (!found) throw new Error(`压缩包里找不到 ${plan.cmd}`)
+    }
     const target = join(binDir(platform), plan.target)
     mkdirSync(binDir(platform), { recursive: true })
     copyFileSync(found, target)

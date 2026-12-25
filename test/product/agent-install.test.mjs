@@ -132,6 +132,36 @@ test('安装执行：二进制下载、校验、解压并放到 bin 目录', asy
   }
 })
 
+test('安装执行：分发包是单个可执行文件时跳过解压直接安装', async () => {
+  const platform = fakePlatform('darwin')
+  const work = mkdtempSync(join(tmpdir(), 'chorus-install-bare-'))
+  try {
+    // 下载物与 cmd 同名（如 Antigravity 的 Windows 裸 exe）：不能再走 tar，直接放置
+    const bytes = Buffer.from('#!/bin/sh\necho bare\n')
+    const sha256 = createHash('sha256').update(bytes).digest('hex')
+    const srv = await fileServer(bytes)
+    const entry = {
+      id: 'bare',
+      name: 'Bare',
+      distribution: { binary: { 'darwin-aarch64': { archive: `${srv.base}/bare.exe`, cmd: './bare.exe', sha256 }, 'darwin-x86_64': { archive: `${srv.base}/bare.exe`, cmd: './bare.exe', sha256 } } },
+    }
+    const logs = []
+    const r = await installAgent(entry, {
+      platform,
+      // tar 一旦被调用就报错：单文件分发包必须跳过解压
+      exec: async () => { throw new Error('不应调用 tar：单文件分发包不走解压') },
+      log: (m) => logs.push(m),
+    })
+    assert.equal(r.installed, true)
+    assert.ok(existsSync(join(platform.homeDir, '.local', 'bin', 'bare.exe')), '裸可执行文件已放到 bin 目录')
+    assert.ok(logs.some((m) => /单个可执行文件/.test(m)))
+    await srv.close()
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+    platform.cleanup()
+  }
+})
+
 test('安装执行：sha256 不符时中止，不留半成品', async () => {
   const platform = fakePlatform('darwin')
   const work = mkdtempSync(join(tmpdir(), 'chorus-install-bad-'))

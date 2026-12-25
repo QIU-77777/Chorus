@@ -93,3 +93,17 @@ test('start --no-open → status → open → stop 完整生命周期（临时 C
     t.cleanup()
   }
 })
+
+test('win32 which 扫描数据目录 bin：一键安装的智能体装完即被发现', () => {
+  const t = tempHome()
+  try {
+    const chorusHome = join(t.dir, 'chorus-home')
+    const p = createPlatform({ platform: 'win32', homeDir: join(t.dir, 'home'), env: { CHORUS_HOME: chorusHome, APPDATA: join(t.dir, 'appdata'), PATH: process.env.PATH } })
+    mkdirSync(join(chorusHome, 'bin'), { recursive: true })
+    writeFileSync(join(chorusHome, 'bin', 'agy-probe.exe'), 'placeholder')
+    // install.js 把二进制放到 <数据目录>/bin；探测的 which 必须能按命令名找到它
+    assert.equal(p.process.which('agy-probe'), join(chorusHome, 'bin', 'agy-probe.exe'))
+  } finally {
+    t.cleanup()
+  }
+})

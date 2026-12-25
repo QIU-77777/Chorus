@@ -124,7 +124,7 @@ async function createMember(api, s, { id, name, appId, secret, cwd, tools = {}, 
   return r.json
 }
 
-test('链路：创建成员 → 群里 @ → Get → 最终文本；审批卡片保留准入检查', async () => {
+test('链路：创建成员 → 群里 @ → 敲键盘 → 最终文本；审批卡片保留准入检查', async () => {
   const s = await stack()
   try {
     const { api } = await s.boot()
@@ -141,7 +141,7 @@ test('链路：创建成员 → 群里 @ → Get → 最终文本；审批卡片
 
     // 普通任务通过原消息的表情表达状态，执行期间不发送过程消息。
     await s.say('alice', 'cli_a1', 'om_u1', 'slow 请慢慢来')
-    await waitFor(() => s.mock.state.reactions.some((x) => x.message_id === 'om_u1' && x.reaction_type.emoji_type === 'Get'))
+    await waitFor(() => s.mock.state.reactions.some((x) => x.message_id === 'om_u1' && x.reaction_type.emoji_type === 'Typing'))
     assert.equal(s.outbound().sent.length, 0)
     const run = await waitFor(() => s.outbound().replies()[0], { timeout: 15_000, what: '最终答复' })
     assert.equal(run.replyTo, 'om_u1')
@@ -291,7 +291,7 @@ test('删除成员：先 teardownSandbox 再删除目录与密钥；状态与会
   } finally { await s.close() }
 })
 
-test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续', async () => {
+test('重启恢复：在途任务清除敲键盘并交付中止说明，会话继续', async () => {
   const s = await stack()
   try {
     let { api, d } = await s.boot()
@@ -309,7 +309,7 @@ test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续
       const state = JSON.parse(readFileSync(d.ctx.layout.memberStateJson('alice'), 'utf8'))
       return Object.values(state.inflight || {}).some((x) => x.messageId === 'om_r1')
     }, { what: '在途任务持久化' })
-    assert.ok(s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && x.reaction_type.emoji_type === 'Get'))
+    assert.ok(s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && x.reaction_type.emoji_type === 'Typing'))
     const before = (await api('GET', '/api/members/alice/sessions')).json.sessions
     await d.stop()
     assert.equal(existsSync(d.ctx.layout.daemonJson), false)
@@ -319,7 +319,7 @@ test('重启恢复：在途任务清除 Get 并交付中止说明，会话继续
     await waitFor(async () => (await api('GET', '/api/members/alice/status')).json.state === 'running', { timeout: 15_000, what: '重启后自动运行' })
     const aborted = await waitFor(() => s.outbound().replies().find((x) => x.text.startsWith('执行已中止。')), { what: '中止说明' })
     assert.equal(aborted.replyTo, 'om_r0')
-    assert.ok(!s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && ['Get', 'DONE'].includes(x.reaction_type.emoji_type)))
+    assert.ok(!s.mock.state.reactions.some((x) => x.message_id === 'om_r1' && ['Typing', 'DONE'].includes(x.reaction_type.emoji_type)))
 
     // 会话仍在，新消息接着用同一个话题会话
     await s.say('alice', 'cli_a1', 'om_r2', 'whoami', { root: 'om_r0' })
