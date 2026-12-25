@@ -108,9 +108,11 @@ export function GithubSetup({ defaultName = '', quiet = false, onChange }) {
         payload = {
           ...OFF,
           mode: 'app',
+          gitName: r.gitName || null,
+          gitEmail: r.gitEmail || null,
           app: {
             appId: form.appId.trim(),
-            slug: null,
+            slug: r.appSlug || null,
             botLogin: r.botLogin || null,
             installationId: inst,
             privateKeyRef: r.stagedRefs.privateKey,

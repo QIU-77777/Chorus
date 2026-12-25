@@ -19,6 +19,40 @@ const need = (cond, code, msg, extra) => {
   if (!cond) throw badRequest(code, msg, extra)
 }
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * 服务端兜底补齐 GitHub App 身份字段：手填校验的旧客户端可能只带 appId/privateKeyRef，
+ * 漏了 slug/gitName/gitEmail。校验前用暂存私钥向 GitHub 拉真实身份补齐缺失项（不覆盖已有值）；
+ * 拉取失败原样返回，由成员 schema 的校验给出原本的明确报错。
+ */
+async function completeGithubAppIdentity(body, ctx, memberId) {
+  const g = body?.github
+  if (!isObj(g) || g.mode !== 'app' || !isObj(g.app)) return body
+  const ga = g.app
+  if ((ga.slug && ga.botLogin && g.gitName && g.gitEmail) || !ga.appId || !ga.privateKeyRef) return body
+  const ref = String(ga.privateKeyRef)
+  // 只允许读取向导暂存或该成员自身作用域的私钥，不越界读别的成员密钥
+  if (!ref.startsWith('secret://_flow-') && !ref.startsWith(`secret://${memberId}/`)) return body
+  const svc = ctx.modules?.identity?.githubService
+  if (!svc?.resolveAppIdentity) return body
+  try {
+    const privateKey = await ctx.platform.secrets.get(ref)
+    if (!privateKey) return body
+    const info = await svc.resolveAppIdentity({ appId: ga.appId, privateKey })
+    return {
+      ...body,
+      github: {
+        ...g,
+        gitName: g.gitName || info.gitName,
+        gitEmail: g.gitEmail || info.gitEmail,
+        app: { ...ga, slug: ga.slug || info.slug, botLogin: ga.botLogin || info.botLogin },
+      },
+    }
+  } catch (err) {
+    ctx.logger?.warn?.(`补齐 GitHub App 身份失败：${err.message}`)
+    return body
+  }
+}
 /** 飞书群 id：oc_ + 字母数字。只校验格式，不校验存在性（群清单只有成员在跑时才能取） */
 const CHAT_ID_RE = /^oc_[A-Za-z0-9]+$/
 
@@ -553,7 +587,7 @@ export const coreHandlers = {
 
     // 先校验结构（不触碰密钥），通过后才过户向导暂存的密钥，失败不留孤儿。
     // 就地建的环境还没落盘，环境存在性等它建好之后由 create 再查
-    const memberBody = { ...body, id, environmentId: envId }
+    const memberBody = await completeGithubAppIdentity({ ...body, id, environmentId: envId }, ctx, id)
     delete memberBody.environment
     ctx.members.validate(memberBody, { checkEnvironment: !inlineEnv })
     if (inlineEnv) ctx.environments.validate(inlineEnv)
@@ -593,7 +627,8 @@ export const coreHandlers = {
     if ('environmentId' in req.body && !ctx.environments.has(req.body.environmentId)) {
       throw new ApiError(400, 'invalid_member', `环境不存在：${req.body.environmentId}`, { field: 'environmentId' })
     }
-    const patch = await ctx.flows.adoptSecrets(req.body, before.id)
+    const completedBody = await completeGithubAppIdentity(req.body, ctx, before.id)
+    const patch = await ctx.flows.adoptSecrets(completedBody, before.id)
     const after = ctx.members.update(before.id, patch)
     const running = ctx.supervisor.isRunning(before.id)
     return { ...memberView(ctx, after), restartRequired: running && needsRestart(before, after) }

@@ -121,5 +121,15 @@ export function createGithubService({ api, secrets }) {
     }
   }
 
-  return { verifyCredentials, memberStatus, memberInstallations }
+  /**
+   * 服务端兜底补齐用：按 appId 与私钥向 GitHub 核对应用身份（slug、机器人账号、提交署名）。
+   * 用于手填校验漏带这些字段的旧前端/客户端请求——保存成员前以 GitHub 的事实为准。
+   */
+  async function resolveAppIdentity({ appId, privateKey }) {
+    const app = await api.getApp(signAppJwt(String(appId), privateKey))
+    const sig = await botSignature(api, app.slug)
+    return { slug: app.slug, botLogin: sig.botLogin, gitName: sig.gitName, gitEmail: sig.gitEmail }
+  }
+
+  return { verifyCredentials, memberStatus, memberInstallations, resolveAppIdentity }
 }

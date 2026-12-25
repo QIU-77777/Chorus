@@ -8,6 +8,8 @@ import { ProfileStore } from '../../src/daemon/profiles.js'
 import { makeMemberId } from '../../src/daemon/member-schema.js'
 import { createLayout } from '../../src/layout.js'
 import { tempHome, memorySecrets, startTestDaemon, memberInput } from './helpers.mjs'
+import { createIdentityModule } from '../../src/identity/index.js'
+import { startMockGithub } from './github-mock.mjs'
 
 function reg(t, secrets = memorySecrets()) {
   const layout = createLayout(join(t.dir, 'home'))
@@ -247,6 +249,41 @@ test('remove 删除成员目录并清理名下全部密钥', async () => {
     assert.equal(secrets.map.size, 0)
     assert.equal(r.has('alice'), false)
   } finally { t.cleanup() }
+})
+
+test('POST /api/members：GitHub App 缺 slug 与署名时服务端按暂存私钥补齐', async () => {
+  const gh = await startMockGithub({ repos: ['acme/app'] })
+  gh.addInstallation(555)
+  const h = await startTestDaemon({ modules: { identity: (ctx) => createIdentityModule(ctx, { githubApiBase: gh.base }) } })
+  try {
+    const cwd = h.mkdir('work')
+    const stagedKey = await h.api('POST', '/api/secrets/stage', { key: 'github.privateKey', value: gh.state.pem })
+    const created = await h.api('POST', '/api/members', {
+      name: 'gh-bot',
+      start: false,
+      feishu: null,
+      github: {
+        mode: 'app', gitName: null, gitEmail: null,
+        // 复刻旧前端手填校验的漏项：slug / botLogin / gitName / gitEmail 都没带
+        app: { appId: '4242', slug: null, botLogin: null, installationId: '555', privateKeyRef: stagedKey.json.ref },
+      },
+      environment: { name: 'gh-env', dirs: [{ path: cwd }] },
+      profile: { agent: { registryId: 'claude-acp' } },
+    })
+    assert.equal(created.status, 201, created.text)
+    assert.equal(created.json.github.app.slug, 'chorus-test-app')
+    assert.equal(created.json.github.app.botLogin, 'chorus-test-app[bot]')
+    assert.equal(created.json.github.gitName, 'chorus-test-app[bot]')
+    assert.match(created.json.github.gitEmail, /^9001\+.*@users\.noreply\.github\.com$/)
+    assert.equal(created.json.github.app.installationId, '555')
+    // 已有值不被覆盖
+    const patched = await h.api('PATCH', `/api/members/${created.json.id}`, { github: { ...created.json.github, gitName: 'Custom Name', app: { ...created.json.github.app } } })
+    assert.equal(patched.status, 200, patched.text)
+    assert.equal(patched.json.github.gitName, 'Custom Name')
+  } finally {
+    await h.close()
+    await gh.close()
+  }
 })
 
 test('HTTP：成员 CRUD、密钥暂存过户、restartRequired、删除', async () => {

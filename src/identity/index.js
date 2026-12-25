@@ -38,11 +38,12 @@ export function createIdentityModule(ctx, opts = {}) {
     ...(opts.realEnv ? { realEnv: opts.realEnv } : {}),
     ...(opts.nodePath ? { nodePath: opts.nodePath } : {}),
   })
+  const githubService = createGithubService({ api, secrets })
   const routes = buildRoutes({
     identity,
     envVars: createEnvVars(ctx, { secrets }),
     appFlows: createAppFlows(ctx, { api, webBase: opts.githubWebBase, pollMs: opts.githubPollMs }),
-    githubService: createGithubService({ api, secrets }),
+    githubService,
     tokenCachePath,
   })
 
@@ -100,6 +101,7 @@ export function createIdentityModule(ctx, opts = {}) {
   return {
     routes,
     identity,
+    githubService,
     async start() {
       if (timer || !ctx.members || !(refreshIntervalMs > 0)) return
       timer = setInterval(() => {
