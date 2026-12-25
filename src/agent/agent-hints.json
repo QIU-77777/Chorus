@@ -9,5 +9,6 @@
   "github-copilot-cli": { "bins": ["copilot"] },
   "cline": { "bins": ["cline"] },
   "auggie": { "bins": ["auggie"] },
-  "opencode": { "bins": ["opencode"] }
+  "opencode": { "bins": ["opencode"] },
+  "antigravity-acp": { "bins": ["agy"] }
 }
