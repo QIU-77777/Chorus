@@ -92,7 +92,7 @@
   --radius-sm: 8px;
   --pill: 9999px;
   --outline: light-dark(rgb(10 10 10 / 22%), rgb(255 255 255 / 25%));
-  --outline-hover: light-dark(rgb(10 10 10 / 45%), var(--outline-hover));
+  --outline-hover: light-dark(rgb(10 10 10 / 45%), rgb(255 255 255 / 45%));
 
   /* ── 间距：4px 基准 ── */
   --sp-xxs: 2px;
@@ -180,8 +180,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 .group-head,
 .group-title,
 .kv dt,
-.stepper .n,
-.label-eyebrow {
+.stepper .n {
   font-family: var(--mono);
   font-size: 12px;
   line-height: 16px;
@@ -523,8 +522,6 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .agent-desc { display: flex; align-items: baseline; gap: var(--sp-md); min-width: 0; }
 .agent-desc .muted { flex: 1; min-width: 0; }
 .agent-link { flex: none; font-size: 12.5px; white-space: nowrap; }
-.install-cmd { display: flex; align-items: center; gap: var(--sp-sm); padding: var(--sp-sm) var(--sp-md); background: var(--canvas-soft); border: 1px solid var(--hairline); border-radius: var(--radius); }
-.install-cmd code { flex: 1; overflow-x: auto; white-space: nowrap; color: var(--ink); }
 
 /* ── 向导 ── */
 .wizard { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: var(--sp-lg); align-items: start; }
@@ -616,7 +613,7 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .env-row-dirs { color: var(--body-mid); }
 .env-row-count, .env-row-used { white-space: nowrap; }
 .env-row:first-child { border-radius: var(--radius) var(--radius) 0 0; }
-.env-row:last-child { border-bottom-width: 1px; border-radius: 0 0 var(--radius) 0 0; }
+.env-row:last-child { border-bottom-width: 1px; border-radius: 0 0 var(--radius) var(--radius); }
 .env-row:only-child { border-radius: var(--radius); }
 a.env-row:hover { background: var(--canvas-soft); text-decoration: none; }
 /* 窄屏：目录列太长会挤掉末两列，收起目录 */

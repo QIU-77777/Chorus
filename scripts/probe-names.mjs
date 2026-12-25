@@ -12,10 +12,7 @@
  */
 import * as Lark from '@larksuiteoapi/node-sdk'
 import { readFileSync } from 'node:fs'
-import { CONFIG_PATH, STATE_PATH } from '../src/config.js'
-
-const CONFIG = CONFIG_PATH
-const STATE = STATE_PATH
+import { CONFIG_PATH } from '../src/config.js'
 
 // 飞书 SDK 会把每个失败请求的整个 axios error 打到 console，
 // 这里只要结论，不要那堆对象。先接管 console，输出走 out()。

@@ -56,7 +56,7 @@ jobs:
         if: steps.preflight.outputs.enabled == 'true'
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run desktop:build -- --dir --publish never --config.mac.notarize=false --config.mac.identity=null
+        run: npm run desktop:build -- --publish never --config.mac.notarize=false --config.mac.identity=null
 
       - name: 验证打包后的 Windows Node 运行时
         if: runner.os == 'Windows' && steps.preflight.outputs.enabled == 'true'
@@ -81,7 +81,8 @@ jobs:
             $env:ELECTRON_RUN_AS_NODE = '1'
             $version = (& $exe $cli --version 2>&1 | Out-String).Trim()
             if ($LASTEXITCODE -ne 0) { throw "ASAR 内 CLI 执行失败: $version" }
-            if ($version -ne '0.2.2') { throw "ASAR 内 CLI 版本错误: $version" }
+            $expectedVersion = (Get-Content package.json -Raw | ConvertFrom-Json).version
+            if ($version -ne $expectedVersion) { throw "ASAR 内 CLI 版本错误: $version (预期 $expectedVersion)" }
             Write-Output "ASAR CLI 版本: $version"
             $acp = (& $exe $probe (Join-Path $appRoot 'resources\app.asar') 2>&1 | Out-String).Trim()
             if ($LASTEXITCODE -ne 0) { throw "ASAR 内 ACP SDK 加载失败: $acp" }

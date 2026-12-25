@@ -56,8 +56,3 @@ export class RawResponse {
     this.run = run
   }
 }
-
-/** 路由占位：返回一个固定抛 501 的处理函数 */
-export const notImplemented = (owner, what) => async () => {
-  throw new NotImplementedError(owner, what)
-}

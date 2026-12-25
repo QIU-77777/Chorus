@@ -1112,7 +1112,7 @@ test('模拟层：旧深链接换成新标签页，刷新后落在同一页', sk
 test('模拟层：设置页与开机自启', skip, async () => {
   const page = await newPage()
   await page.goto(mockUrl('busy', '#/settings'))
-  await page.getByTestId('system-info').getByText('0.1.0').waitFor()
+  await page.getByTestId('system-info').getByText('0.2.2').waitFor()
   await assertLocalScroll(page, '.form-page > .card', '.page-head')
   await page.getByTestId('autostart-switch').check()
   await page.waitForFunction(() => document.querySelector('[data-testid="autostart-switch"]')?.checked && !document.querySelector('[data-testid="autostart-switch"]').disabled)

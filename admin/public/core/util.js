@@ -2,18 +2,7 @@
  * 小工具：转义、时间格式、复制、防抖。
  * 模板渲染交给 ui/html.js 的 htm 绑定；这里的 esc 只留给需要手写字符串的场合。
  */
-const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
-export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c])
-
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-export function debounce(fn, ms = 250) {
-  let t
-  return (...a) => {
-    clearTimeout(t)
-    t = setTimeout(() => fn(...a), ms)
-  }
-}
 
 export function relTime(iso, now = Date.now()) {
   const t = typeof iso === 'number' ? iso : Date.parse(iso)

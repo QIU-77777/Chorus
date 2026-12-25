@@ -357,7 +357,7 @@ prompts.json          ← 内置默认，随包发布
 | `src/task-delivery.js` | 最终文本为 `[PASS]`（不区分大小写）时只换表情 |
 | `src/daemon/profiles.js` | 档案里的 `agent.role`、`agent.instructions`；改这两项不要求重启 |
 | `src/daemon/routes.js`、`src/daemon/handlers-core.js` | 群规则两个端点 |
-| `admin/public/components/member-panels.js`、`copy.zh.js`、`core/api.js`、`mock/mock-server.js`、`styles.css` | 身份页分工组、群规则对话框、文案与模拟层 |
+| `admin/public/components/bot-identity.js`、`bot-collaborate.js`、`copy.zh.js`、`core/api.js`、`mock/mock-server.js`、`styles.css` | 身份页分工组、群规则对话框、文案与模拟层 |
 | `scripts/probe-prompt.mjs` | 按块拼装，输出每块的发送与否与理由 |
 | `docs/prompt-samples.md` | 按场景列出实际收到的完整 body |
 

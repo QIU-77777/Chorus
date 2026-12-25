@@ -9,7 +9,7 @@
  * 新增与 queue/inflight/sessionSeq 等运行时状态因此不会丢。
  *
  */
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join } from 'node:path'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -27,7 +27,7 @@ function ok(cond, name, extra = '') {
 }
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
-const { Store } = await import(join(REPO, 'src', 'store.js'))
+const { Store } = await import(pathToFileURL(join(REPO, 'src', 'store.js')).href)
 
 /** 写一份 state.json（模拟桥接自己的落盘或管理后台的修改）。
  *  传对象就序列化；传字符串就原样写（用来构造损坏文件） */

@@ -653,7 +653,7 @@ const zh = {
     optional: '飞书与 GitHub 都可以跳过',
     skipFeishu: '跳过飞书',
     skipGithub: '跳过 GitHub',
-    feishuSkipped: '已跳过飞书。创建后仍可在「对话」页使用',
+    feishuSkipped: '已跳过飞书。创建后仍可在「工作台」页使用',
     feishuSkippedShort: '未连接',
     create: '创建并启动',
     creating: '正在创建…',

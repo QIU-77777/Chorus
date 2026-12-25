@@ -9,7 +9,7 @@
  * n 按天从 1 开始只增不减：删会话、改会话名都不回收序号，否则新名字会和
  * 历史上的重名。计数器落盘（state.json 的 sessionSeq），重启不丢。
  */
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,8 +18,8 @@ import * as _cards from '../src/cards.js'
 /** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
 const T = { workspace: 'feishu', label: '飞书', cards: _cards, nameOf: () => '' }
 const REPO = fileURLToPath(new URL('..', import.meta.url))
-const { Store } = await import(`${REPO}src/store.js`)
-const { Bridge, dayStamp } = await import(`${REPO}src/handler.js`)
+const { Store } = await import(pathToFileURL(join(REPO, 'src', 'store.js')).href)
+const { Bridge, dayStamp } = await import(pathToFileURL(join(REPO, 'src', 'handler.js')).href)
 
 /** 读盘失败时返回空对象，让断言给出可读的失败而不是抛出 */
 function readJson(path) {

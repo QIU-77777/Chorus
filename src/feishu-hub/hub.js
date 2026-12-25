@@ -397,7 +397,7 @@ export function createFeishuHub(ctx, deps = {}) {
       if (mentionsKnownBot(mentions || [], self)) return false
       const allowed = decide({
         feishu: mem.feishu, userId, selfOpenId: self?.open_id || null,
-        isBot: false, isGroup: true, peer: null, senderAppId: '',
+        isBot: false, isGroup: true,
       }).allow
       if (!allowed) return false
       const threadKey = contextKeyOf(m)
@@ -496,8 +496,9 @@ export function createFeishuHub(ctx, deps = {}) {
           throw new ApiError(409, 'feishu_app_in_use', `飞书应用已被运行中的 Bot「${ctx.members.get(otherId)?.name || otherId}」使用`, { appId, memberId: otherId })
         }
       }
-      // 重复 connect 先断开旧连接；transport() 提前建出来的、尚未启动的连接对象直接复用
-      if (entries.get(id)?.started) await disconnect(id)
+      // 重复 connect 或换绑飞书应用后先断开旧连接，确保 e.conn 使用最新凭证并丢弃旧应用派生缓存
+      const existing = entries.get(id)
+      if (existing && (existing.started || existing.appId !== appId)) await disconnect(id)
       const e = await ensure(id)
       e.handlers = handlers
       lastErrors.delete(id)
@@ -506,13 +507,6 @@ export function createFeishuHub(ctx, deps = {}) {
         // 拿不到机器人自身 open_id 时不能退化成「@ 谁都算」：同群多个机器人会互相抢答
         if (!self?.open_id) {
           throw Object.assign(new Error('取不到机器人身份，请检查应用是否启用了「机器人」能力、凭证是否正确'), { code: 'bot_identity_unknown' })
-        }
-        if (e.appId !== member.feishu.appId) {
-          // 换绑飞书应用后 open_id 全部失效：同伴表与身份缓存是「我这个视角」的派生数据，整表丢弃
-          e.peers.clear()
-          e.botIds.clear()
-          clearMentionChats(id)
-          e.appId = member.feishu.appId
         }
         const cur = ctx.members.get(id)
         if (cur && (cur.feishu.botOpenId !== self.open_id || (self.name && cur.feishu.botName !== self.name))) {

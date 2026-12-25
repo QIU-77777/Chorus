@@ -25,13 +25,6 @@ export function outcomeKind(run) {
   return 'error'
 }
 
-export function triggerText(run) {
-  const tr = run?.trigger || {}
-  const type = t.run.triggerType[tr.type] || t.run.triggerType.unknown
-  const name = tr.name || type
-  return `${name}（${type}）`
-}
-
 /** 来源：群名 / 话题，或私聊 */
 export function sourceText(run) {
   const tr = run?.trigger || {}
@@ -45,19 +38,12 @@ export function sourceText(run) {
 
 export const elapsedMs = (run) => Math.max(0, (run?.endedAt ? Date.parse(run.endedAt) : Date.now()) - Date.parse(run?.startedAt || 0))
 
-export const durationText = (run) => (run?.startedAt ? shortDuration(elapsedMs(run)) : '—')
-
 export const tokensText = (run) => {
   const tk = run?.tokens
   if (!tk) return '—'
   return kTokens((tk.input || 0) + (tk.output || 0))
 }
 
-export const startClock = (iso) => {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toDateString() === new Date().toDateString() ? clockOnly(iso) : clockTime(iso)
-}
 export const exactClock = (iso) => clockSeconds(iso)
 
 /** 运行详情顶部的时间段：14:22:03 – 14:25:15（3 分 12 秒） */
@@ -77,6 +63,3 @@ export function tokensDetail(run) {
   if (tk.cacheRead != null) parts.push(`${t.run.tokensCache} ${kTokens(tk.cacheRead)}`)
   return parts.join(' / ')
 }
-
-export const deliveredSegments = (run) => run?.delivery?.segments || 0
-export const isUncertain = (run) => !!run?.delivery?.uncertain

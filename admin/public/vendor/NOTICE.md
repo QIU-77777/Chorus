@@ -8,6 +8,7 @@
 | `preact.module.mjs` | `preact/dist/preact.module.js` | 10.29.8 | MIT |
 | `preact-hooks.module.mjs` | `preact/hooks/dist/hooks.module.js` | 10.29.8 | MIT |
 | `htm.module.mjs` | `htm/dist/htm.module.js` | 3.1.1 | Apache-2.0 |
+| `qrcode.mjs` | `qrcode-generator` | 2.0.4 | MIT |
 
 ## 唯一的改写：hooks 的裸说明符
 

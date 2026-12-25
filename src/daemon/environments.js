@@ -180,7 +180,7 @@ export class EnvironmentStore {
     return e
   }
 
-  /** @param {string} id @param {object} patch JSON Merge Patch：dirs / env 整体替换，对象递归合并 */
+  /** @param {string} id @param {object} patch 浅合并更新：null 删除对应字段，dirs / env 整体替换 */
   update(id, patch, { checkDirs = true } = {}) {
     const cur = this.require(id)
     const merged = { ...cur }
@@ -207,11 +207,6 @@ export class EnvironmentStore {
     const cur = this.require(id)
     if (cur.env.some((v) => v.key === key)) throw new ApiError(409, 'env_key_exists', `共享变量已存在：${key}`, { field: 'key' })
     return this.update(id, { env: [...cur.env, { key, valueRef }] }, { checkDirs: false })
-  }
-  setVarRef(id, key, valueRef) {
-    const cur = this.require(id)
-    if (!cur.env.some((v) => v.key === key)) throw new ApiError(404, 'env_not_found', `共享变量不存在：${key}`)
-    return this.update(id, { env: cur.env.map((v) => (v.key === key ? { key, valueRef } : v)) }, { checkDirs: false })
   }
   removeVar(id, key) {
     const cur = this.require(id)

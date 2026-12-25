@@ -155,23 +155,17 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
   }
 
   /** 启动时的一次性整理：先汇总再删过期明细，然后补 interrupted */
-  function housekeep() {
+  function housekeep(loadedDays = []) {
     const at = now()
     const cutoff = dayBefore(dayOf(at), DETAIL_DAYS - 1)
-    let dates = []
-    try {
-      dates = readdirSync(runsDir).filter((f) => f.endsWith('.jsonl') && DAY_RE.test(f.slice(0, -'.jsonl'.length)))
-    } catch {
-      dates = []
-    }
-    const expired = dates.map((f) => f.slice(0, -'.jsonl'.length)).filter((d) => d < cutoff).sort()
+    const expired = loadedDays.filter((d) => DAY_RE.test(d) && d < cutoff).sort()
     if (expired.length) {
       const u = readUsage()
       for (const day of expired) {
         // 已经汇总过就跳过：启动两次不会把同一天算两遍
         if (!u.days[day]) {
           const agg = blankDay()
-          for (const rec of foldDay(readDay(day))) addToDay(agg, rec)
+          for (const rec of runs.values()) if (rec.day === day) addToDay(agg, rec)
           u.days[day] = agg
         }
         rmSync(fileOf(day), { force: true })
@@ -188,13 +182,6 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
     }
   }
 
-  /** 同一 runId 多次出现时只留最后一行的状态 */
-  function foldDay(list) {
-    const byId = new Map()
-    for (const rec of list) byId.set(rec.runId, rec)
-    return [...byId.values()]
-  }
-
   function ensure() {
     if (loaded) return
     loaded = true
@@ -204,8 +191,9 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
     } catch {
       dates = []
     }
-    for (const f of dates) for (const rec of readDay(f.slice(0, -'.jsonl'.length))) merge(rec)
-    housekeep()
+    const days = dates.map((f) => f.slice(0, -'.jsonl'.length))
+    for (const day of days) for (const rec of readDay(day)) merge(rec)
+    housekeep(days)
   }
 
   function find(runId) {
@@ -339,12 +327,13 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
      * 运行列表，最新在前。cursor 是不透明字符串（当前实现为偏移量），
      * 与 GET /api/members/:id/sessions 的做法一致。
      */
-    list({ cursor = null, limit = 30, outcome = null, routineId = null } = {}) {
+    list({ cursor = null, limit = 30, outcome = null, routineId = null, since = null } = {}) {
       ensure()
       // 同一毫秒开始的运行按写入先后排，分页不会因为排序不稳定而重复或漏掉
       let all = [...runs.values()].map((r, order) => ({ r, order }))
       if (outcome) all = all.filter(({ r }) => (r.outcome || 'interrupted') === outcome)
       if (routineId) all = all.filter(({ r }) => r.routineId === routineId)
+      if (since != null) all = all.filter(({ r }) => Date.parse(r.startedAt) >= since)
       all.sort((a, b) => String(b.r.startedAt).localeCompare(String(a.r.startedAt)) || b.order - a.order)
       all = all.map(({ r }) => r)
       const n = Math.min(Math.max(1, Number(limit) || 30), 200)
@@ -379,6 +368,13 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
       const today = dayOf(now())
       const cutoff = dayBefore(today, DETAIL_DAYS - 1)
       const u = readUsage()
+      const byDay = new Map()
+      for (const rec of runs.values()) {
+        if (!rec.day || rec.day < cutoff) continue
+        let agg = byDay.get(rec.day)
+        if (!agg) { agg = blankDay(); byDay.set(rec.day, agg) }
+        addToDay(agg, rec)
+      }
       const out = []
       for (let i = n - 1; i >= 0; i--) {
         const day = dayBefore(today, i)
@@ -387,9 +383,7 @@ export function createRunStore({ dir, usagePath, memberId = null, now = () => Da
           out.push({ date: day, ...copyDay(u.days[day]) })
           continue
         }
-        const agg = blankDay()
-        for (const rec of foldDay(readDay(day))) addToDay(agg, rec)
-        out.push({ date: day, ...agg })
+        out.push({ date: day, ...(byDay.get(day) || blankDay()) })
       }
       return out
     },

@@ -4,6 +4,7 @@
  */
 import { spawn } from 'node:child_process'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { envName } from '../brand.js'
 
 function alive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false
@@ -31,7 +32,7 @@ export async function runRestartHelper({ waitPid, home, port, scriptPath, timeou
   out(`旧守护进程已退出，正在启动新守护进程（端口 ${port}）`)
   const child = spawn(process.execPath, [scriptPath, 'start', '--no-open', '--home', home, '--port', String(port)], {
     stdio: 'inherit',
-    env: { ...process.env, CHORUS_HOME: home },
+    env: { ...process.env, [envName('HOME')]: home },
     windowsHide: true,
   })
   return new Promise((resolve) => {

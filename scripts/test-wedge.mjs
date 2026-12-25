@@ -11,7 +11,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import * as _cards from '../src/cards.js'
 /** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
@@ -30,10 +30,10 @@ function ok(cond, name, extra = '') {
   }
 }
 
-const { Store } = await import(join(REPO, 'src', 'store.js'))
-const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
-const { FeishuTransport } = await import(join(REPO, 'src', 'feishu.js'))
-const { RunState } = await import(join(REPO, 'src', 'render.js'))
+const { Store } = await import(pathToFileURL(join(REPO, 'src', 'store.js')).href)
+const { Bridge } = await import(pathToFileURL(join(REPO, 'src', 'handler.js')).href)
+const { FeishuTransport } = await import(pathToFileURL(join(REPO, 'src', 'feishu.js')).href)
+const { RunState } = await import(pathToFileURL(join(REPO, 'src', 'render.js')).href)
 
 const root = mkdtempSync(join(tmpdir(), 'chorus-wedge-'))
 
@@ -181,4 +181,5 @@ if (fail) {
   process.exit(1)
 } else {
   console.log(`✅ 全部通过：${pass} 通过 / 0 失败`)
+  process.exit(0)
 }

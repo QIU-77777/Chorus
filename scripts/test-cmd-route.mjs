@@ -12,7 +12,7 @@
 import { mkdtempSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import * as _cards from '../src/cards.js'
 /** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
@@ -31,8 +31,8 @@ function ok(cond, name, extra = '') {
   }
 }
 
-const { Store } = await import(join(REPO, 'src', 'store.js'))
-const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
+const { Store } = await import(pathToFileURL(join(REPO, 'src', 'store.js')).href)
+const { Bridge } = await import(pathToFileURL(join(REPO, 'src', 'handler.js')).href)
 
 const root = mkdtempSync(join(tmpdir(), 'chorus-cmd-'))
 

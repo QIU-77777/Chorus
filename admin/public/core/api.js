@@ -101,7 +101,6 @@ export const api = {
   startMember: (id) => post(`/api/members/${enc(id)}/start`),
   stopMember: (id) => post(`/api/members/${enc(id)}/stop`),
   restartMember: (id) => post(`/api/members/${enc(id)}/restart`),
-  memberStatus: (id) => get(`/api/members/${enc(id)}/status`),
 
   // 当前档案
   profile: (id) => get(`/api/members/${enc(id)}/profile`),
@@ -116,7 +115,6 @@ export const api = {
   runs: (id, cursor) => get(`/api/members/${enc(id)}/runs`, { limit: 30, cursor }),
   run: (id, runId) => get(`/api/members/${enc(id)}/runs/${enc(runId)}`),
   cancelRun: (id, runId) => post(`/api/members/${enc(id)}/runs/${enc(runId)}/cancel`),
-  usage: (id, days = 7) => get(`/api/members/${enc(id)}/usage`, { days }),
 
   // 待处理
   inbox: () => get('/api/inbox'),
@@ -137,7 +135,6 @@ export const api = {
   agents: () => get('/api/agents'),
   scanAgents: () => post('/api/agents/scan'),
   agentModels: (rid) => get(`/api/agents/${enc(rid)}/models`),
-  agentInstallGuide: (rid) => get(`/api/agents/${enc(rid)}/install-guide`),
   agentLogin: (rid, methodId) => post(`/api/agents/${enc(rid)}/login`, methodId ? { methodId } : {}),
   sessions: (id, cursor) => get(`/api/members/${enc(id)}/sessions`, { limit: 50, cursor }),
   sessionMessages: (id, key, before) => get(`/api/members/${enc(id)}/sessions/${enc(key)}/messages`, { limit: 100, before }),
@@ -158,7 +155,6 @@ export const api = {
   feishuPermissionCheck: (b) => post('/api/feishu/permission-checks', b),
   memberChats: (id) => get(`/api/members/${enc(id)}/chats`),
   chatMembers: (id, chatId) => get(`/api/members/${enc(id)}/chats/${enc(chatId)}/members`),
-  botCandidates: (id) => get(`/api/members/${enc(id)}/bot-candidates`),
   memberInvite: (id) => get(`/api/members/${enc(id)}/invite`),
   memberGroupRules: (id) => get(`/api/members/${enc(id)}/group-rules`),
   putGroupRule: (id, chatId, text) => put(`/api/members/${enc(id)}/group-rules/${enc(chatId)}`, { text }),

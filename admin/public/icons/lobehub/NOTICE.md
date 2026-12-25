@@ -1,8 +1,8 @@
 # 来源与许可
 
-本目录的图标取自 [LobeHub Icons](https://github.com/lobehub/lobe-iconsicons-static-svg) @lobehub/icons-static-svg@1.107.0，MIT 许可。
+本目录的智能体头像取自 [LobeHub Icons](https://github.com/lobehub/lobe-icons) 的 `@lobehub/icons-static-avatar` 2.12.0，MIT 许可。
 
-文件名是 ACP 注册表条目 id，内容是该条目的品牌图标。`brands.json` 记录从同一份包的 `-color` 变体里取出的品牌色，用于头像底色。
+文件名是 ACP 注册表条目 id。`brands.json` 是页面读的索引；没有出现在索引里的条目用注册表自带的单色图标兜底。
 
 重新生成：`npm run icons:vendor`（映射表在 `src/agent/brand-map.json`）。
 

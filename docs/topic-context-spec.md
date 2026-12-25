@@ -162,7 +162,7 @@
 
 ## 附录 A · 提示词修订提案（待用户替换）
 
-**状态：历史存档，已被 XML 结构取代。** 完整副本：[prompts-topic-context.proposed.json](prompts-topic-context.proposed.json)。当时只涉及文案修订，替换权在用户、根 `prompts.json` 未动；后来用户改用三段 XML，结构改造必须同步改代码，根文件已由本仓库直接更新（新增 `layout.xml`，并修掉下面第 4 处身份注入的过期文案）。这份副本不再是待替换目标，下面的分析保留作决策依据。
+**状态：历史记录，已被现行 `prompts.json`（v2 `blocks` + `phrases`）取代。** 下面的分析保留作决策依据。
 
 ### 为什么必须改
 
@@ -210,7 +210,7 @@
 ### 替换步骤与校验
 
 ```bash
-cp docs/prompts-topic-context.proposed.json prompts.json   # 由用户执行
+# 历史提案已合并至根目录 prompts.json
 # 替换后重启实例：模板在进程启动时读取
 ```
 

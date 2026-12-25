@@ -13,7 +13,6 @@
 import * as Lark from '@larksuiteoapi/node-sdk'
 import { readFileSync } from 'node:fs'
 import { CONFIG_PATH } from '../src/config.js'
-import { homedir } from 'node:os'
 
 const CFG = JSON.parse(
   readFileSync(CONFIG_PATH, 'utf8'),
@@ -35,7 +34,7 @@ const args = process.argv.slice(2)
 const mode = args[0]
 
 if (!mode || mode === '--help') {
-  console.log('用法：--list | --create <群名> | --send <chat_id>')
+  console.log('用法：--list | --create <群名> | --send <chat_id> | --append <root_id> | --verify <chat_id> <msg_id>')
   process.exit(0)
 }
 

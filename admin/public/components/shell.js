@@ -107,6 +107,3 @@ export function Shell({ route, onLogout, children }) {
     <main id="view" class="main">${children}</main>
   </div>`
 }
-
-/** 侧栏之外的状态点也用它：判断是否需要显示「启动」按钮 */
-export const isBotActive = (m) => isActive(botStatus(m, m?.status, getAgent(m?.agent?.registryId)))

@@ -786,7 +786,7 @@ export class Bridge {
    * 运行表还没接上时静默跳过。
    */
   recordChainStopped(msg, ctx, n, limit) {
-    const store = this.runLog || this.runs
+    const store = this.runLog
     if (typeof store?.append !== 'function') return
     const sender = msg.sender || {}
     try {
@@ -1015,7 +1015,7 @@ export class Bridge {
       key: `routine:${routine.id}`, chatId: msg.chatId, replyTo: null, routineId: routine.id,
       receiveIdType: dm ? DIRECT_RECEIVE_TYPE : 'chat_id', fallbackChatId: dm ? routine.delivery.fallbackChatId : null,
     }
-    return this._runPrompt(msg, ctx)
+    return this.runPrompt(msg, ctx)
   }
 
   async notifyRoutine(routine, text) {
@@ -1104,7 +1104,7 @@ export class Bridge {
         this.store.setQueuedCard(ctx.key, qid, cardId)
       }
       this.scheduleDrainIfIdle(ctx.key)
-      return cardId
+      return routine ? { routineOutcome: 'queued' } : cardId
     }
 
     // 话题之间可以并行，但不能无限并行：每个会话都在真跑 bash / node，开太多会打满本机
@@ -1173,7 +1173,7 @@ export class Bridge {
     }
     if (!session) {
       try {
-        session = await this.createAndBind(ctx, directory, routine)
+        session = await this.createAndBind(ctx, directory)
       } catch (err) {
         // 会话没建起来也是一次运行：失败原因要在运行记录里查得到
         const failedRunId = this.runLog?.append({
@@ -2137,7 +2137,7 @@ export class Bridge {
 
 function shortDir(dir) {
   if (!dir) return '—'
-  const home = process.env.HOME || ''
+  const home = homedir()
   return home && dir.startsWith(home) ? '~' + dir.slice(home.length) : dir
 }
 

@@ -44,7 +44,6 @@ export function createLayout(home) {
     registryDir: join(home, 'registry'),
     registryCache: join(home, 'registry', 'registry.json'),
     probeCache: join(home, 'registry', 'probe.json'),
-    importsDir: join(home, 'imports'),
     flowsDir: join(home, 'flows'),
     /** 向导暂存密钥的引用清单，崩溃后启动时据此清扫 */
     flowSecretsJson: join(home, 'flows', 'secrets.json'),

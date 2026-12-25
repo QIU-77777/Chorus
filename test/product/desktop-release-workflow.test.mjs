@@ -50,11 +50,16 @@ test('Windows CI 与发布构建后执行打包 CLI 的 RunAsNode 冒烟', () =>
     assert.match(workflow, /\$appRoot\s*=\s*Split-Path\s+-Parent\s+\$exe/, `${name} 未基于 EXE 目录定位 ASAR`)
     assert.match(workflow, /\$cli\s*=\s*Join-Path\s+\$appRoot\s+['"]resources\\app\.asar\\bin\\chorus\.js['"]/, `${name} 未基于 EXE 目录解析 ASAR CLI`)
     assert.match(workflow, /&\s+\$exe\s+\$cli\s+--version/, `${name} 未使用绝对路径执行 ASAR 内 CLI`)
-    // 版本号跟随 package.json，避免发版时漏改工作流里的硬编码断言
+    // 版本号从 package.json 动态读取，避免发版时漏改工作流里的硬编码断言
     assert.match(
       workflow,
-      new RegExp(`\\$version\\s+-ne\\s+'${escapedVersion}'`),
-      `${name} 未断言当前版本 ${version}`,
+      /\$expectedVersion\s*=\s*\(Get-Content package\.json -Raw \| ConvertFrom-Json\)\.version/,
+      `${name} 未从 package.json 动态读取版本`,
+    )
+    assert.match(
+      workflow,
+      /\$version\s+-ne\s+\$expectedVersion/,
+      `${name} 未断言 CLI 版本等于 package.json 版本`,
     )
     assert.match(workflow, /\$LASTEXITCODE/, `${name} 未检查子进程退出码`)
     // --version 不加载 ACP SDK，v0.2.1 的 zod 缺包就是这样漏过的，必须再真实 import 一次

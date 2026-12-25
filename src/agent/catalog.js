@@ -92,8 +92,7 @@ export class AgentCatalog {
   }
 
   /** 把静态探测与握手缓存合成一条目录条目 */
-  entryView(entry) {
-    const det = this.detect(entry)
+  entryView(entry, det = this.detect(entry)) {
     const probe = this.probes[entry.id]
     const fresh = probe && det.installed && probe.binPath === det.launch.command && probe.launchKey === launchKey(det.launch)
     const cands = launchCandidates(entry)
@@ -125,12 +124,12 @@ export class AgentCatalog {
       loggedIn,
       version,
       // 通过适配器接入时，握手报的是适配器包版本；与 version 不同才给出，供卡片提示用
-      adapterVersion: probe?.productVersion ? probe.version || null : null,
+      adapterVersion: fresh && probe.productVersion ? probe.version || null : null,
       binPath: det.binPath,
       authMethods: publicMethods(methods),
       loginCapability: loginCapabilityOf(methods),
       distribution: [...new Set(cands.map((c) => c.kind))],
-      installGuide: { command: det.installGuide.command, url: det.installGuide.url },
+      installGuide: { url: det.installGuide.url },
       group,
       ...(error ? { error } : {}),
     }
@@ -174,7 +173,7 @@ export class AgentCatalog {
     const entry = this.registry.get(registryId)
     if (!entry) return 'error'
     const det = this.detect(entry)
-    const before = this.entryView(entry).state
+    const before = this.entryView(entry, det).state
     if (!det.installed) {
       delete this.probes[registryId]
     } else {
@@ -202,7 +201,7 @@ export class AgentCatalog {
       }
     }
     this.#saveProbeCache()
-    const after = this.entryView(entry).state
+    const after = this.entryView(entry, det).state
     if (after !== before || det.installed) this.events?.emit('agents.updated', { registryId, state: after })
     return after
   }

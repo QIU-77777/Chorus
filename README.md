@@ -136,7 +136,7 @@ node bin/chorus.js open --no-open
 
 - 「可添加」：可以直接创建 Bot。
 - 「去登录」：先完成该 Agent 的登录。
-- 「更多」：尚未安装，可以点安装指引，也可以在终端执行 `node bin/chorus.js agent list` 查看 Agent ID，再执行 `node bin/chorus.js agent install <agent-id>`。
+- 「更多」：尚未安装，可以点安装指引按官方文档安装，也可以在终端执行 `node bin/chorus.js agent list` 查看本机识别到的 Agent ID。
 
 安装或登录完成后，回到管理页点「重新扫描」。
 

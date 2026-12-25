@@ -17,8 +17,3 @@ export function getSessionTrace(memberId, sessionKey, { limit = 20, before } = {
   const suffix = query.toString()
   return request('GET', `/api/members/${enc(memberId)}/sessions/${enc(sessionKey)}/trace${suffix ? `?${suffix}` : ''}`)
 }
-
-export const traceApi = {
-  run: getRunTrace,
-  session: getSessionTrace,
-}

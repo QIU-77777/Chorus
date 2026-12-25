@@ -69,7 +69,7 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
   }
 
   const settings = { port: null, autostart: false, openBrowserOnStart: true, logLevel: 'info', registryUrl: 'https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json', larkCliPath: null, favoriteDirs: [] }
-  const system = { name: 'chorus', command: 'chorus', version: '0.1.0', platform: 'darwin', node: 'v22.11.0', pid: 40213, startedAt: iso(-3 * 3600e3), port: 18733, home: '/Users/demo/.chorus', autostart: { installed: false, loaded: false, path: '/Users/demo/Library/LaunchAgents/ai.qiguang.chorus.plist' } }
+  const system = { name: 'chorus', command: 'chorus', version: '0.2.2', platform: 'darwin', node: 'v22.11.0', pid: 40213, startedAt: iso(-3 * 3600e3), port: 18733, home: '/Users/demo/.chorus', autostart: { installed: false, loaded: false, path: '/Users/demo/Library/LaunchAgents/ai.qiguang.chorus.plist' } }
 
   // 数据 ------------------------------------------------------------------
   const members = new Map()
@@ -1064,20 +1064,20 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
       const key = m[2] ? decodeURIComponent(m[2]) : null
       const env = environments.get(envId)
       if (!env) return err(404, 'env_not_found', '环境不存在')
+      if (method === 'POST' && path.endsWith('/env') && !key) {
+        if (!/^[A-Z_][A-Z0-9_]{0,63}$/.test(body?.key || '')) return err(400, 'invalid_member', '变量名只能用大写字母、数字与下划线', { field: 'key' })
+        if (env.env.some((x) => x.key === body.key)) return err(409, 'env_key_exists', '这个变量名已经存在')
+        env.env.push({ key: body.key, configured: true })
+        env.updatedAt = iso()
+        return ok({ ...clone(env), usedBy: usedBy(envId) }, 201)
+      }
       if (key) {
-        if (method === 'POST') {
-          if (!/^[A-Z_][A-Z0-9_]{0,63}$/.test(body?.key || '')) return err(400, 'invalid_member', '变量名只能用大写字母、数字与下划线', { field: 'key' })
-          if (env.env.some((x) => x.key === body.key)) return err(409, 'env_key_exists', '这个变量名已经存在')
-          env.env.push({ key: body.key, configured: true })
-          env.updatedAt = iso()
-          return ok({ key: body.key, configured: true }, 201)
-        }
         const hit = env.env.find((x) => x.key === key)
         if (!hit) return err(404, 'env_not_found', '变量不存在')
-        if (method === 'PUT') return ok(hit)
+        if (method === 'PUT') return ok({ ...clone(env), usedBy: usedBy(envId) })
         env.env = env.env.filter((x) => x.key !== key)
         env.updatedAt = iso()
-        return ok({ ok: true })
+        return ok({ ...clone(env), usedBy: usedBy(envId) })
       }
       if (method === 'DELETE') {
         const users = usedBy(envId)
@@ -1112,10 +1112,12 @@ export function createMock({ scenario = '1', params = new URLSearchParams() } = 
         return ok({ runs: clone(items), nextCursor: null })
       }
       if (m[3] === 'run') {
+        if (!routine) return err(404, 'not_found', '例行任务不存在')
         addRun({ runId: rid(), memberId: id, routineId, routineName: routine.name, startedAt: iso(), endedAt: iso(), outcome: 'delivered', trigger: { type: 'manual' } })
         return ok({ queued: false })
       }
       if (m[3] === 'token') {
+        if (!routine) return err(404, 'not_found', '例行任务不存在')
         routine.trigger = { tokenRef: `secret://${id}/routine.${routineId}.token`, createdAt: iso() }
         return ok({ token: 'routine-demo-token', tokenRef: routine.trigger.tokenRef })
       }

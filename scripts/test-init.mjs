@@ -23,7 +23,8 @@ function ok(cond, name, extra = '') {
   }
 }
 
-const INIT = new URL('./init.mjs', import.meta.url).pathname
+import { fileURLToPath } from 'node:url'
+const INIT = fileURLToPath(new URL('./init.mjs', import.meta.url))
 const root = mkdtempSync(join(tmpdir(), 'chorus-init-'))
 
 function run(dir, args = [], input = '') {

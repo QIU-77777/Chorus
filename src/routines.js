@@ -21,7 +21,7 @@ export function validateCron(cron, tz) {
   let cursor = new Date()
   let prior = null
   for (let i = 0; i < 512; i++) {
-    const next = cronNext(cron, tz, cursor)
+    const next = job.nextRun(cursor)
     if (!next) break
     if (prior && next.getTime() - prior.getTime() < 5 * 60_000) throw bad('routine_too_frequent', '例行任务的最小间隔为 5 分钟', 'schedule.cron')
     prior = next
@@ -30,12 +30,8 @@ export function validateCron(cron, tz) {
   return true
 }
 
-function cronNext(cron, tz, after) {
-  return new Cron(cron, { timezone: tz }).nextRun(after)
-}
-
 export function nextRun(routine, after = new Date()) {
-  return cronNext(routine.schedule.cron, routine.schedule.tz, after)?.toISOString() || null
+  return new Cron(routine.schedule.cron, { timezone: routine.schedule.tz }).nextRun(after)?.toISOString() || null
 }
 
 export function delegateOf(member) {
@@ -181,10 +177,11 @@ export class RoutineScheduler {
         const due = Date.parse(routine.nextRunAt)
         if (!Number.isFinite(due) || due > at) continue
         const occurrences = []
+        const job = new Cron(routine.schedule.cron, { timezone: routine.schedule.tz })
         let cursor = new Date(due)
         while (cursor.getTime() <= at && occurrences.length < 10000) {
           occurrences.push(cursor.toISOString())
-          const next = cronNext(routine.schedule.cron, routine.schedule.tz, cursor)
+          const next = job.nextRun(cursor)
           if (!next || next.getTime() <= cursor.getTime()) break
           cursor = next
         }
@@ -231,7 +228,6 @@ export class RoutineManager {
     if (!this.stores.has(id)) this.stores.set(id, new RoutineStore(this.layout.memberRoutinesJson(id), () => new Date(this.now()).toISOString()))
     return this.stores.get(id)
   }
-  reload(id) { this.stores.delete(id); return this.storeOf(id) }
   list(id) { return this.storeOf(id).list().map((r) => this.view(id, r)) }
   get(id, routineId) {
     const r = this.storeOf(id).get(routineId)
@@ -264,7 +260,8 @@ export class RoutineManager {
     const live = this.liveOf(member.id)
     const chats = live?.transport?.feishu?.listChats ? await live.transport.feishu.listChats() : live?.feishuHub?.listChats?.() || []
     const ids = new Set((Array.isArray(chats) ? chats : []).map((c) => c.chat_id || c.chatId))
-    for (const chatId of [routine.delivery.kind === 'dm' ? routine.delivery.fallbackChatId : routine.delivery.chatId, routine.delivery.fallbackChatId].filter(Boolean)) {
+    const targetChats = new Set([routine.delivery.kind === 'dm' ? routine.delivery.fallbackChatId : routine.delivery.chatId, routine.delivery.fallbackChatId].filter(Boolean))
+    for (const chatId of targetChats) {
       if (ids.size && !ids.has(chatId)) throw fail(409, 'routine_chat_unavailable', 'Bot 不在目标群')
     }
   }
@@ -328,7 +325,7 @@ export class RoutineManager {
     const key = `${id}:${routineId}`
     const own = (this.routineStarts.get(key) || []).filter((t) => now - t < 3_600_000)
     if (own.length >= 12) return '例行任务频率超限'
-    const records = this.runsOf(id).list({ limit: 1000 }).runs.filter((r) => r.trigger?.type !== 'manual' && now - Date.parse(r.startedAt) < 3_600_000)
+    const records = this.runsOf(id).list({ limit: 200, since: now - 3_600_000 }).runs.filter((r) => r.trigger?.type !== 'manual')
     if (records.filter((r) => r.routineId === routineId).length >= 12) return '例行任务频率超限'
     if (records.filter((r) => r.routineId).length >= 60) return 'Bot 频率超限'
     return null
@@ -360,12 +357,28 @@ export class RoutineManager {
         await this.finished(id, routine, 'failed', started.outcomeDetail || '例行运行启动失败')
         return
       }
+      if (started?.routineOutcome === 'queued') {
+        await this.finished(id, routine, 'delivered', null)
+        return
+      }
       const outcome = typeof started === 'string' ? started : await new Promise((resolve) => {
+        const deadline = Date.now() + 30 * 60_000
+        let seenActive = false
+        let misses = 0
         const check = () => {
           const active = [...(live.bridge.runs?.values() || [])].find((r) => r.routineId === routine.id)
-          if (!active) return setTimeout(check, 100)
-          if (!active.endedLogged) return setTimeout(check, 100)
-          resolve(this.runsOf(id).get(active.runId)?.outcome || 'delivered')
+          if (active) {
+            seenActive = true
+            misses = 0
+            if (active.endedLogged) return resolve(this.runsOf(id).get(active.runId)?.outcome || 'delivered')
+          } else {
+            misses++
+            // 始终未出现运行实例（如被拦截/跳过）或已超时：立即退出等待，防止永久占用槽位
+            if ((!seenActive && misses >= 20) || seenActive) return resolve('failed')
+          }
+          if (Date.now() >= deadline) return resolve('failed')
+          const timer = setTimeout(check, 100)
+          timer.unref?.()
         }
         check()
       })

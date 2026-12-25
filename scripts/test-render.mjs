@@ -8,7 +8,8 @@
  * 规则：新的一段助手叙述接在旧段后面，中间一个空行；同一段内 text.ended
  * 的权威全文替换 delta 累加出来的部分，不把同一段显示两遍。
  */
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 
@@ -24,7 +25,7 @@ function ok(cond, name, extra = '') {
   }
 }
 
-const { RunState } = await import(`${REPO}src/render.js`)
+const { RunState } = await import(pathToFileURL(join(REPO, 'src', 'render.js')).href)
 
 const SID = 'ses_r'
 

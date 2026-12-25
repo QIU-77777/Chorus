@@ -33,12 +33,6 @@ export function optionsFromConfig(configOptions) {
   }
 }
 
-/** 模型清单的旧形状（{configId, models, current}）：目录缓存与测试仍按它读 */
-export function modelsFromConfig(configOptions) {
-  const m = optionsFromConfig(configOptions).model
-  return { configId: m.configId, models: m.options, current: m.current }
-}
-
 const noopHandlers = {
   sessionUpdate() {},
   // 探测不会发提示词，智能体不应请求授权；万一请求，一律取消

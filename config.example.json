@@ -8,11 +8,6 @@
       "settleQuietMs": 180000,
       "idleMs": 600000,
       "extraArgs": []
-    },
-    "oar": {
-      "runtime": "kimi",
-      "env": {},
-      "idleMs": 600000
     }
   },
   "feishu": {

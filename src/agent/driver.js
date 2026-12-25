@@ -777,7 +777,7 @@ export function createAcpDriver({ registryId, resolveLaunch, probeCwd, platform,
             const update = n.params.update
             // 回合已删除或已收尾时，SDK 回调不会再收下这段文字，必须由旁路接住。
             // 已取消的回合除外：那是被掐掉的输出，补发会让用户以为取消没生效。
-            if (!isCancelledTurn(key, session?.acpId) && !turn?.cancelled && (!turn || turn.ended) && session && update.content?.type === 'text' && update.content.text !== session.startupText) {
+            if (!isCancelledTurn(key, session?.acpId) && !turn?.cancelled && (!turn || turn.ended) && session && update.content?.type === 'text' && update.content.text && update.content.text !== session.startupText) {
               emitLateText({ key, acpId: session.acpId }, update.content.text, update.messageId, 'raw')
             }
           }

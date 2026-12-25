@@ -227,8 +227,6 @@ export class AcpBackend {
     return this.driver.login(opts)
   }
 
-  noteRunEnded() {}
-
   /** 正在跑的这一轮的事件时间线（运行详情用）；runId 对不上说明这一轮已经结束 */
   runEvents(sessionId, runId) {
     const acc = this.acc.get(sessionId)
@@ -309,9 +307,12 @@ export class AcpBackend {
         }
         if (decision === 'deny') {
           const reject = (d.options || []).find((o) => o.kind === 'reject_once') || (d.options || []).find((o) => o.kind === 'reject_always')
+          const outcome = reject ? reject.kind : 'cancelled'
           this.log.info?.(`权限请求按档案策略拒绝（${kind}）：${d.title || d.id}`)
           this.driver.answerPermission(d.id, reject ? reject.optionId : null)
-          this.driverEventSink?.({ type: 'permission_decision', sessionId: sid, data: { id: d.id, decision: reject ? reject.kind : 'cancelled' } })
+          const asked = acc?.events.findLast((e) => e.type === 'permission' && e.id === d.id)
+          if (asked) asked.decision = outcome
+          this.driverEventSink?.({ type: 'permission_decision', sessionId: sid, data: { id: d.id, decision: outcome } })
           return
         }
         this.permOptions.set(d.id, d.options || [])

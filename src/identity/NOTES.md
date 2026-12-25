@@ -55,6 +55,6 @@
 
 ## 约定
 
-- `buildEnv` 返回 `{env, redactions, warnings}`，`warnings` 是契约之外的附加字段：启动时 GitHub 不可达时不阻止成员启动（包装脚本与凭证助手会在使用时重试），原因写进 `warnings`。
+- `buildEnv` 返回 `{env, redactions, warnings, vars}`，`warnings` 是契约之外的附加字段：启动时 GitHub 不可达时不阻止成员启动（包装脚本与凭证助手会在使用时重试），原因写进 `warnings`。
 - 成员沙盒透传链接的删除：删除成员目录前调用 `identity.teardownSandbox(member)`，只摘链接本身，避免递归删除在 Windows 目录联接上跟进到真实登录目录。
 - 智体环境变量可以覆盖智能体登录用的环境变量（例如成员自己的 `ANTHROPIC_API_KEY`），不能覆盖身份层变量。

@@ -300,10 +300,3 @@ export function truncate(str, n) {
   const s = String(str)
   return s.length <= n ? s : s.slice(0, n) + '…'
 }
-
-/** 超长文本保留尾部（流式输出最重要的内容在后面） */
-export function clampBody(text, max) {
-  if (!text) return ''
-  if (text.length <= max) return text
-  return `_（前 ${text.length - max} 字已省略）_\n…` + text.slice(-max)
-}

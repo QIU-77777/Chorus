@@ -38,7 +38,7 @@ export function loadHints() {
  * @property {LaunchSpec|null} launch
  * @property {string|null} binPath 命中的可执行文件
  * @property {string|null} productBin 底层产品的命令行（通过 npx/uvx 跑适配器时才有），用于读产品自己的版本
- * @property {{command:string, packageCommand:string|null, url:string|null, steps:string[]}} installGuide
+ * @property {{url:string|null, steps:string[]}} installGuide
  */
 
 /**

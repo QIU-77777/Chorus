@@ -1,3 +1,4 @@
+import { homedir } from 'node:os'
 /**
  * 飞书卡片模板（card 2.0 结构）
  *
@@ -103,7 +104,7 @@ export function fmtAgo(ts) {
 
 function shortDir(dir) {
   if (!dir) return '—'
-  const home = process.env.HOME || ''
+  const home = homedir()
   return home && dir.startsWith(home) ? '~' + dir.slice(home.length) : dir
 }
 
@@ -349,9 +350,7 @@ export function permissionCard({ request, sessionTitle, k = '', rt = '' }) {
 
 /**
  * 加塞消息的卡片：消息已经排进队列（follow-up 是默认动作，不用用户点），
- * 告诉用户排在第几位，给改主意的按钮。取消每个后端都有；引导（steer）两个
- * 后端都支持——opencode 的 serve 能把消息注入正在跑的回合，pi 走长驻 RPC
- * 进程的 steer 命令（2026-11-13 起）。
+ * 告诉用户排在第几位，给改主意的按钮：中止并改发（取消当前回合，立刻处理这条）与取消。
  * 消息正文存在服务端（store 的 queue），卡片只带绑定键与 qid，所以再长的
  * 消息也不会把卡片撑爆；qid 保证按钮只对得上同一条排队消息。
  */
@@ -376,27 +375,6 @@ export function queuedCard({ preview, from, qid, position = 1, k = '', rt = '' }
       button('中止并改发', { a: 'steer', ...val }, 'default'),
       button('取消', { a: 'drop', ...val }, 'default'),
     ]),
-  ])
-}
-
-/**
- * 排队消息已被引导（steer）进正在跑的任务。
- *
- * 按钮全部撤掉：消息已经出队注入，不再是排队项，留着按钮会让人以为还能点。
- * 进度看当前任务的执行卡片。
- */
-export function queuedSteeredCard({ preview, from }) {
-  return card('🧭 已引导', 'blue', [
-    div(
-      [
-        from ? `**来自** ${from}` : '',
-        `**内容** ${truncate(preview, 240) || '(空)'}`,
-        '',
-        '这条消息已注入正在执行的任务，agent 会在下一个步骤边界读到它。当前工作不中止，进度看执行卡片。',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    ),
   ])
 }
 

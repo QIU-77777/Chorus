@@ -20,6 +20,7 @@
  */
 import { readFileSync, writeFileSync, existsSync, mkdirSync, copyFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { homedir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { resolveConfigDir, TEMPLATE_PATH } from '../src/config.js'
 
@@ -271,8 +272,8 @@ if (!Lark) {
   line(`  ${step++}. 装依赖   npm install`)
   line('             （刚才跳过了凭证验证，装完可以 npm run init -- --force 再验一次）')
 }
-line(`  ${step++}. 体检   npm run doctor`)
-line(`  ${step++}. 启动   npm run up`)
+line(`  ${step++}. 启动   npm start`)
+line(`  ${step++}. 状态   npm run chorus -- status`)
 line()
 line('飞书后台这四项漏一个都会「静默不响应」：')
 line('   · 事件订阅   im.message.receive_v1，订阅方式选「使用长连接接收事件」')

@@ -48,12 +48,6 @@ export function startEvents() {
   source.onerror = () => setConnected(false)
 }
 
-export function stopEvents() {
-  source?.close()
-  source = null
-  setConnected(false)
-}
-
 /** 订阅某类事件（'*' 为全部）；返回取消函数 */
 export function onEvent(type, fn) {
   if (!handlers.has(type)) handlers.set(type, new Set())

@@ -96,7 +96,13 @@ export function mdToElements(md, { maxChars = 6000 } = {}) {
   if (!md) return []
   let text = String(md)
   if (text.length > maxChars) {
-    text = `_（前 ${text.length - maxChars} 字已省略）_\n…` + text.slice(-maxChars)
+    const cut = text.length - maxChars
+    const prefix = text.slice(0, cut)
+    const tail = text.slice(cut)
+    // 截断点落在未闭合的围栏代码块内部时，补开围栏避免后续正文和表格被吞进代码块
+    const fenceCount = (prefix.match(/^\s*```/gm) || []).length
+    const reopen = fenceCount % 2 === 1 ? '```\n' : ''
+    text = `_（前 ${cut} 字已省略）_\n${reopen}…` + tail
   }
 
   const lines = text.split('\n')

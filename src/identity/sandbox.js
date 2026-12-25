@@ -62,8 +62,9 @@ export function linkOne({ link, realHome, sandboxHome, platformId, protectedDir,
     } else if (link.kind === 'file' && cur.isFile()) {
       // 回退为复制时留下的副本：重新复制以跟上源文件。硬链接副本与源同一 inode，复制是空操作
       try {
-        if (fs.statSync(src).ino !== cur.ino || fs.statSync(src).dev !== cur.dev) fs.copyFileSync(src, dst)
-        return { ...res, strategy: fs.statSync(src).ino === cur.ino ? 'hardlink' : 'copy' }
+        const sameInode = srcStat.ino === cur.ino && srcStat.dev === cur.dev
+        if (!sameInode) fs.copyFileSync(src, dst)
+        return { ...res, strategy: sameInode ? 'hardlink' : 'copy' }
       } catch {
         return { ...res, state: 'conflict' }
       }

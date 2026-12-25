@@ -79,7 +79,6 @@ export class TraceRecorder {
     this.finished = false
     this.tools = new Map()
     this.permissions = new Map()
-    this.textChars = 0
     this.sequence = 0
     // 续写已有轨迹（例如给已收尾的运行补记迟到文字）时复用磁盘上的 turn，不再重造用户与提示词事件
     const existing = options.turn || null
@@ -192,6 +191,7 @@ export class TraceRecorder {
   }
 
   #flush() {
+    this.#enforceLimits()
     const doc = this.snapshot()
     this.store.write(this.file, doc)
     this.store.emit('trace.updated', { memberId: this.turn.memberId, runId: this.turn.runId, sessionKey: this.turn.sessionKey, at: iso(this.store.now) })
@@ -280,7 +280,8 @@ export class TraceRecorder {
       default:
         return
     }
-    this.#enforceLimits()
+    const last = this.turn.events.at(-1)
+    if (last) this.#limitEvent(last, this.limits.maxEventChars)
     this.#changed()
   }
 
@@ -315,7 +316,8 @@ export class TraceRecorder {
     event.metadata.decision = decision
     event.endAt = iso(this.store.now)
     event.summary = `权限决定：${decision}`
-    this.#enforceLimits()
+    const last = this.turn.events.at(-1)
+    if (last) this.#limitEvent(last, this.limits.maxEventChars)
     this.#changed()
   }
 
@@ -359,7 +361,6 @@ export class TraceStore {
 
   start(options) {
     if (!RUN_ID_RE.test(options.runId)) throw new Error('非法运行 ID')
-    this.sweep()
     const recorder = new TraceRecorder(this, { ...options, index: options.index ?? this.#sessionTurns(options.memberId, options.sessionKey).length })
     recorder.turn.memberId = options.memberId
     this.active.set(options.runId, recorder)
@@ -390,7 +391,6 @@ export class TraceStore {
   }
 
   listSession(memberId, sessionKey, { limit = 20, before = null } = {}) {
-    this.sweep()
     const turns = this.#sessionTurns(memberId, sessionKey)
     const anchor = before ? turns.findIndex((turn) => turn.runId === before) : -1
     const start = anchor >= 0 ? anchor + 1 : 0

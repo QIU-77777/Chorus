@@ -601,7 +601,7 @@ export class FeishuTransport {
       isGroup ? this.resolveChatName(m.chat_id) : '',
       this.resolveSenderName(m.chat_id, userId),
       // 回填先落缓冲，再解析近况里全部发言人的名字；都完成后才渲染 facts
-      isGroup && this.topicContextOn() ? this.backfillTopic(m, self).then(() => this.resolveTopicNames(m)).catch(() => {}) : null,
+      isGroup && this.topicContextOn() ? this.backfillTopic(m).then(() => this.resolveTopicNames(m)).catch(() => {}) : null,
       isGroup && this.peersInChat ? this.peersInChat(m.chat_id, self) : null,
       imageResultsP,
     ])
@@ -1191,14 +1191,14 @@ export class FeishuTransport {
    * 重启后内存里的近况是空的：首次被 @ 时从接口补一次，每个上下文键只补一次。
    * 自己发的消息（发送者 app_id 等于本应用）不记，与事件路径同口径。
    */
-  async backfillTopic(m, self) {
+  async backfillTopic(m) {
+    if (m.root_id && !m.thread_id) return // 引用回复链没有 thread 容器可查，不拿主聊天流冒充
     const key = contextKeyOf(m)
     if (this.recentFetched.has(key)) return
     this.recentFetched.add(key)
     if (this.recentFetched.size > 512) this.recentFetched.delete(this.recentFetched.values().next().value)
     if (this.topicLog.snapshot(key, { excludeId: m.message_id, limit: 1 }).length) return
     const items = await this.fetchRecent({ chatId: m.chat_id, threadId: m.root_id ? m.thread_id || null : null, limit: 20 })
-    if (m.root_id && !m.thread_id) return // 引用回复链没有 thread 容器可查，不拿主聊天流冒充
     for (const it of items) {
       if (it.sender.appId && it.sender.appId === this.cfg.appId) continue
       if (it.messageId === m.message_id) continue
@@ -1211,7 +1211,6 @@ export class FeishuTransport {
         text: it.text,
       })
     }
-    void self
   }
 
   async stop() {

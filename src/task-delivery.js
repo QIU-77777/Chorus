@@ -215,7 +215,6 @@ export class TaskDelivery {
     if (entries.some((entry) => entry.key === key)) return false
     entries.push({ key, text, runId, at, ...(messageId ? { messageId } : {}) })
     record.continuation = true
-    record.phase = 'pending'
     let added = 0
     if (record.status === 'done' && String(text).trim().toLowerCase() !== '[pass]') {
       added = await this.#appendPieces(record, text, `continuation:${key}`)

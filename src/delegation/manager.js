@@ -300,7 +300,7 @@ export class DelegationManager {
       } catch (error) {
         let confirmedAbsent = false
         if (transport.findTaskStatus) {
-          try { confirmedAbsent = !(await transport.findTaskStatus(messageId, 'accepted')) } catch { /* 查询失败时不能确认已清除 */ }
+          try { confirmedAbsent = !(await transport.findTaskStatus(messageId, current.reactionState || 'accepted')) } catch { /* 查询失败时不能确认已清除 */ }
         }
         if (!confirmedAbsent) {
           this.logger.warn?.(`清除委托表情失败 ${task.id}: ${error.message}`)
@@ -471,7 +471,10 @@ export class DelegationManager {
     if (!live?.bridge?.runPrompt) {
       await this.store.mutate((draft) => {
         const current = draft.tasks[task.id]
-        if (current?.returnState === 'internal_queued') current.returnState = 'pending'
+        if (current?.returnState === 'internal_queued') {
+          current.returnState = 'pending'
+          current.fallbackAt = this.now() + (this.maxReturnRetryMs || 30_000)
+        }
         return { type: 'return.waiting_member', taskId: task.id }
       })
       return

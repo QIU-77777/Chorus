@@ -45,7 +45,7 @@ function ok(cond, name, extra = '') {
     ['provider.invalid-request: The input you provided is invalid', 'context', '/new'],
     ['401 Unauthorized', 'auth', 'password'],
     ['HTTP 429: Too Many Requests', 'rate-limit', '稍等'],
-    ['connect ECONNREFUSED 127.0.0.1:19876', 'network', 'up.sh'],
+    ['connect ECONNREFUSED 127.0.0.1:19876', 'network', 'chorus start'],
     ['fetch failed', 'network', 'status'],
     ['503 Service Unavailable', 'network', 'network|网络'],
     ['model not found: some-model-id', 'model', 'harness'],

@@ -245,10 +245,10 @@ for (const [name, card] of Object.entries({
   ok(!flushed.includes('ses_fresh'), '活跃 run 没被误收尾')
 
   // 阈值取 behavior.idleTimeoutMs；设 0 表示不按事件静默判定
-  const mkB = (idleTimeoutMs) =>
+  const mkB = (idleTimeoutMs, capabilities = { type: 'acp' }) =>
     new Bridge({
       oc: {}, store: {}, config: { behavior: { idleTimeoutMs } },
-      transport: { ...T }, capabilities: { type: 'acp' },
+      transport: { ...T }, capabilities,
       logger: { info() {}, warn() {}, error() {} },
     })
   ok(mkB(300000).watchdogIdleMs() === 300000, '事件静默阈值取配置值')
@@ -257,7 +257,7 @@ for (const [name, card] of Object.entries({
   // idleMs = 0 时静默判定整段跳过，但「终态卡片 patch 卡死」的安全网照跑——
   // 那层保护与后端无关，不能因为关了静默判定一起丢掉
   {
-    const b2 = mkB({ type: 'pi' })
+    const b2 = mkB(0, { type: 'pi' })
     const s2 = new RunState('ses_pi')
     s2.status = 'running'
     s2.updatedAt = Date.now() - 30 * 60 * 1000
@@ -267,7 +267,7 @@ for (const [name, card] of Object.entries({
     ok(s2.status === 'running', 'pi 的 run 不因事件静默被判失败', s2.status)
   }
   {
-    const b3 = mkB({ type: 'pi' })
+    const b3 = mkB(0, { type: 'pi' })
     const s3 = new RunState('ses_wedge')
     s3.status = 'failed'
     s3.updatedAt = Date.now() - 5 * 60 * 1000

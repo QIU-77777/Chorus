@@ -3,7 +3,7 @@
 > 状态：**已实现** —— 2026-11-11 用户先决定「不加」，随后推翻，改为要求三段 XML + 段内键值。第 1–8 节是最终方案的调研依据，第 9 节记录中间那次否决，第 10 节是最终落地与取舍。
 > 日期：2026-11-11
 > 保留原因：行业结论、否决理由、以及「为什么最后不是补两个轻量标签而是完整三段」的判断都在这里，后续不必重新调研。
-> 关联：[topic-context-spec.md](topic-context-spec.md)、[prompt-samples.md](prompt-samples.md)、[prompts-topic-context.proposed.json](prompts-topic-context.proposed.json)
+> 关联：[topic-context-spec.md](topic-context-spec.md)、[prompt-samples.md](prompt-samples.md)
 > 范围：只改「发给模型的那一串文本」的结构，不动卡片渲染、不动会话绑定、不动后端接口
 
 ---
@@ -115,7 +115,7 @@
 
 | # | 改动 | 文件 |
 |---|---|---|
-| 1 | 新增 `always.contract` 模板；`always.topicContext` header 压短；标签字面量（`rulesOpen/Close`、`contextOpen/Close`）也收进 `prompts.json`，遵守「模型文案全部外置」 | `prompts.json`、`prompts-topic-context.proposed.json` |
+| 1 | 新增 `always.contract` 模板；`always.topicContext` header 压短；标签字面量（`rulesOpen/Close`、`contextOpen/Close`）也收进 `prompts.json`，遵守「模型文案全部外置」 | `prompts.json` |
 | 2 | `buildPrefix` 在群里把契约拼进 origin 段末尾（私聊不加）；`buildTopicContext` 给近况块套 `<context>` 并对**内部文本**做 `&` / `<` / `>` 实体转义 | `src/feishu.js`、`src/topic-context.js` |
 | 3 | `runPrompt` 给 `oncePrefix` 套 `<rules>`（仅新会话、仅群里）；正文保持原样，不加标签不转义 | `src/handler.js` |
 | 4 | 开关 `behavior.markContext`（默认 `true`），`false` 时输出与现行版**逐字节一致**，便于回滚与 A/B | `src/config.js`、`config.example.json` |
@@ -125,7 +125,7 @@
 
 **转义规则**：只对 `<context>` 内部的动态文本（`renderTopicContext` 产出的行）做 `& → &amp;`、`< → &lt;`、`> → &gt;`，标签自身与 header 不转义。不转义正文、不转义 origin。理由见第 3 节表格最后一行。
 
-**与待替换提示词提案的关系**：两者叠加，不冲突。`prompts-topic-context.proposed.json` 修的是「文案事实过期 + 别重复拉历史」；本方案加的是「结构与边界」。顺序建议：先替换提示词提案并重启验证，再叠加结构标记——否则两个变量一起变，出问题分不清是谁的锅。
+**与当前提示词结构的关系**：后续三段 XML 结构取代了早期的提案副本，现行内容统一在根目录 `prompts.json`（v2 `blocks` + `phrases`）中维护。
 
 ---
 
@@ -172,9 +172,9 @@
 
 **若要把五段统一成方括号标签**，是「不加 XML 的最小性质标记」：只补 `[行动规则]` 与 `[用户消息]` 两处，成本约 +20 字，零结构改动，也不需要转义。但它仍是**软边界**——没有闭合标签、无法转义内容里的 `[行动规则]` 之类串，防注入能力弱于被否决的方案。这是决定「不加」时一并接受的取舍，不是遗漏。
 
-改文案的位置只有 `prompts.json` / `docs/prompts-topic-context.proposed.json`，**当时**替换权在用户，本仓库不主动改这两份文件。
+改文案的位置只有 `prompts.json`。
 
-> **后注**：以上两条随后都被推翻。用户给出了完整的三段 XML 目标形态；而三段结构跨段包裹，光替换文案做不到、必须同步改代码，于是根 `prompts.json` 由本仓库直接更新（见第 10 节）。`docs/prompts-topic-context.proposed.json` 退成历史存档，探针的 `--proposed` 也随之下线，改成 `--plain` 对照。
+> **后注**：根 `prompts.json` 随后改为三段结构，现行版本由根目录 `prompts.json`（v2 `blocks` + `phrases`）统一维护。
 
 ---
 

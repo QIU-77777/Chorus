@@ -196,31 +196,3 @@ export function loadConfig() {
 
   return cfg
 }
-
-/**
- * 首次运行铺一份配置。
- *
- * 模板只有一份（仓库根的 config.example.json），不在这里再写一遍 —— 两份
- * 迟早会漂移，改了一处忘了另一处。所以这里直接读模板，只补上能替用户定下来的值。
- */
-export function writeExampleConfig() {
-  ensureConfigDir()
-  if (existsSync(CONFIG_PATH)) return false
-  if (!existsSync(TEMPLATE_PATH)) {
-    throw new Error(
-      `找不到配置模板 ${TEMPLATE_PATH}。它应该在仓库里，重新 clone 或手动新建一份 config.json。`,
-    )
-  }
-  let example
-  try {
-    example = JSON.parse(readFileSync(TEMPLATE_PATH, 'utf8'))
-  } catch (err) {
-    throw new Error(`配置模板解析失败 ${TEMPLATE_PATH}: ${err.message}`)
-  }
-  // 默认目录留空没意义，直接用 home
-  if (!example.opencode?.defaultDirectory) {
-    example.opencode = { ...example.opencode, defaultDirectory: homedir() }
-  }
-  writeFileSync(CONFIG_PATH, JSON.stringify(example, null, 2), 'utf8')
-  return true
-}

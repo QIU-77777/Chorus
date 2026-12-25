@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, watch } from 'node:fs'
-import { dirname } from 'node:path'
+import { basename, dirname } from 'node:path'
 
 const VERSION = 1
 
@@ -58,7 +58,11 @@ export class Store {
    */
   watchExternalDeletes() {
     try {
-      this.watcher = watch(dirname(this.path), () => this.syncExternalDeletes())
+      const target = basename(this.path)
+      this.watcher = watch(dirname(this.path), (_, filename) => {
+        if (filename && filename !== target) return
+        this.syncExternalDeletes()
+      })
       // 不 ref：测试进程与命令行工具不能因为一个监听器退不出去
       this.watcher.unref?.()
     } catch {

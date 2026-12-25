@@ -66,7 +66,7 @@ const RULES = [
     test: /\b401\b|\b403\b|unauthorized|invalid (api )?key|incorrect password|authentication (failed|error)/i,
     hint:
       '认证没过（401/403）。opencode 后端最常见的是 serve 密码与配置里的 `opencode.password` 不一致：' +
-      '用 `./scripts/up.sh` 重启会自动带配置里的密码。',
+      '用 `chorus restart` 重启会自动带配置里的密码。',
   },
   {
     kind: 'rate-limit',
@@ -78,7 +78,7 @@ const RULES = [
     kind: 'network',
     label: '网络或服务不可达',
     test: /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|ECONNABORTED|EAI_AGAIN|fetch failed|socket hang up|network error|connection (refused|reset|closed|timed? out)|\b50[234]\b|service unavailable/i,
-    hint: '网络或服务不可达。先 `npm run status` 看 serve 是否在跑；不在就 `./scripts/up.sh`；在跑就检查本机网络。',
+    hint: '网络或服务不可达。先 `chorus status` 看守护进程是否在跑；不在就 `chorus start`；在跑就检查本机网络。',
   },
   {
     kind: 'model',

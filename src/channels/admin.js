@@ -64,10 +64,6 @@ export class AdminTransport {
     return [...this.cards.values()].filter((entry) => entry.memberId === memberId)
   }
 
-  historyOf(memberId = this.memberId) {
-    return [...this.messages.values()].filter((entry) => entry.memberId === memberId)
-  }
-
   async dispatchCardAction({ cardId, messageId, chatId, action }) {
     const id = cardId || messageId
     const entry = this.cards.get(id)

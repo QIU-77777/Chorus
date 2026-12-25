@@ -14,7 +14,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import * as _cards from '../src/cards.js'
 /** 协作空间发送端的公共部分：handler 通过 transport.cards 取卡片 */
@@ -33,8 +33,8 @@ function ok(cond, name, extra = '') {
   }
 }
 
-const { Bridge } = await import(join(REPO, 'src', 'handler.js'))
-const { RunState } = await import(join(REPO, 'src', 'render.js'))
+const { Bridge } = await import(pathToFileURL(join(REPO, 'src', 'handler.js')).href)
+const { RunState } = await import(pathToFileURL(join(REPO, 'src', 'render.js')).href)
 
 const root = mkdtempSync(join(tmpdir(), 'chorus-patch-order-'))
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))

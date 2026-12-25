@@ -1,12 +1,9 @@
 /**
- * 智能体品牌图标与品牌色。
+ * 智能体品牌图标。
  *
  * 头像来自 LobeHub Icons 的官方头像包（MIT），由 scripts/vendor-icons.mjs 生成到
  * admin/public/icons/lobehub/：<注册表 id>.webp 是头像，brands.json 是索引。
  * 用顶层 await 先读一次，组件渲染时同步拿到，不再有「先显示首字、闪一下变图标」。
- *
- * 没有登记品牌色的条目（例如只有黑白字形的）用中性反白：底色取当前文字色、
- * 字形取页面底色，深色模式下自动反过来，仍然看得见。
  */
 const EMPTY = { icons: {} }
 

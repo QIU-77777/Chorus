@@ -61,17 +61,18 @@ export class DelegationStore {
 
   async cleanup(options = {}) {
     return this.mutate((draft) => {
-      this.#cleanupData(draft, {
+      const changed = this.#cleanupData(draft, {
         now: options.now ?? this.now(),
         retentionMs: options.retentionMs ?? this.retentionMs,
         maxTasks: options.maxTasks ?? this.maxTasks,
         maxMentions: options.maxMentions ?? this.maxMentions,
       })
-      return { type: 'store.cleaned' }
+      return { type: changed ? 'store.cleaned' : 'cleanup_skipped' }
     })
   }
 
   #cleanupData(draft, { now, retentionMs, maxTasks, maxMentions }) {
+    let changed = false
     const cutoff = now - retentionMs
     const referenced = new Set()
     for (const task of Object.values(draft.tasks)) {
@@ -79,26 +80,47 @@ export class DelegationStore {
       if (task.groupMessageId) referenced.add(task.groupMessageId)
     }
     for (const [id, task] of Object.entries(draft.tasks)) {
-      if (['completed', 'failed', 'cancelled'].includes(task.executionState) && task.returnState === 'acknowledged' && (task.completedAt || task.updatedAt || 0) < cutoff) delete draft.tasks[id]
+      if (['completed', 'failed', 'cancelled'].includes(task.executionState) && task.returnState === 'acknowledged' && (task.completedAt || task.updatedAt || 0) < cutoff) {
+        delete draft.tasks[id]
+        changed = true
+      }
     }
     for (const [id, mention] of Object.entries(draft.mentions)) {
-      if (!referenced.has(id) && (mention.at || 0) < cutoff) delete draft.mentions[id]
+      if (!referenced.has(id) && (mention.at || 0) < cutoff) {
+        delete draft.mentions[id]
+        changed = true
+      }
     }
     const byAge = (a, b) => (a.updatedAt || a.createdAt || 0) - (b.updatedAt || b.createdAt || 0)
     const tasks = Object.values(draft.tasks).sort(byAge)
+    let taskCount = tasks.length
     for (const task of tasks) {
-      if (Object.keys(draft.tasks).length <= maxTasks) break
-      if (['completed', 'failed', 'cancelled'].includes(task.executionState) && task.returnState === 'acknowledged') delete draft.tasks[task.id]
+      if (taskCount <= maxTasks) break
+      if (['completed', 'failed', 'cancelled'].includes(task.executionState) && task.returnState === 'acknowledged') {
+        delete draft.tasks[task.id]
+        taskCount--
+        changed = true
+      }
     }
     const mentions = Object.entries(draft.mentions).sort(([, a], [, b]) => (a.at || 0) - (b.at || 0))
+    let mentionCount = mentions.length
     for (const [id] of mentions) {
-      if (Object.keys(draft.mentions).length <= maxMentions) break
-      if (!referenced.has(id)) delete draft.mentions[id]
+      if (mentionCount <= maxMentions) break
+      if (!referenced.has(id)) {
+        delete draft.mentions[id]
+        mentionCount--
+        changed = true
+      }
     }
     for (const [id] of mentions) {
-      if (Object.keys(draft.mentions).length <= maxMentions) break
-      delete draft.mentions[id]
+      if (mentionCount <= maxMentions) break
+      if (id in draft.mentions) {
+        delete draft.mentions[id]
+        mentionCount--
+        changed = true
+      }
     }
+    return changed
   }
 
   async getTask(id) {

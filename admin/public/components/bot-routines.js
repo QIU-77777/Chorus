@@ -80,11 +80,27 @@ function RoutineForm({ memberId, routine, onSaved }) {
     cur[path.at(-1)] = value
     return next
   })
+  const cronOf = (schedule) => {
+    const modeValue = schedule.mode || 'daily'
+    if (modeValue === 'advanced') return schedule.cron
+    const n = Number(schedule.interval || 5)
+    const [h, m] = (schedule.time || '09:00').split(':').map(Number)
+    if (modeValue === 'minutes') return `*/${n} * * * *`
+    if (modeValue === 'hours') return `0 */${n} * * *`
+    if (modeValue === 'weekdays') return `${m} ${h} * * 1-5`
+    return `${m} ${h} * * *`
+  }
   const mode = (value) => {
-    const n = Number(form.schedule.interval || 5)
-    const [m, h] = (form.schedule.time || '09:00').split(':').map(Number)
-    const cron = value === 'minutes' ? `*/${n} * * * *` : value === 'hours' ? `0 */${n} * * *` : value === 'weekdays' ? `${m} ${h} * * 1-5` : `${m} ${h} * * *`
-    setForm((f) => ({ ...f, schedule: { ...f.schedule, mode: value, cron } }))
+    setForm((f) => {
+      const schedule = { ...f.schedule, mode: value }
+      return { ...f, schedule: { ...schedule, cron: cronOf(schedule) } }
+    })
+  }
+  const setSchedule = (key, value) => {
+    setForm((f) => {
+      const schedule = { ...f.schedule, [key]: value }
+      return { ...f, schedule: { ...schedule, cron: cronOf(schedule) } }
+    })
   }
   const submit = async (e) => {
     e.preventDefault()
@@ -123,10 +139,10 @@ function RoutineForm({ memberId, routine, onSaved }) {
   }}>
     ${error ? html`<div class="field-error">${error}</div>` : null}
     <fieldset><legend>${tr.when}</legend><div class="muted">${summary({ schedule: form.schedule })}</div>
-      <div class="form-grid"><label>${tr.advanced}<select class="input" value=${form.schedule.mode || 'daily'} onChange=${(e) => mode(e.target.value)}>
+      <div class="form-grid"><label>${tr.when}<select class="input" value=${form.schedule.mode || 'daily'} onChange=${(e) => mode(e.target.value)}>
         <option value="minutes">${tr.minutes}</option><option value="hours">${tr.hours}</option><option value="daily">${tr.daily}</option><option value="weekdays">${tr.weekdays}</option><option value="advanced">${tr.advanced}</option>
       </select></label>
-      ${['minutes', 'hours'].includes(form.schedule.mode) ? html`<label>${fieldLabel(tr.interval, true)}<input class="input" type="number" required min="5" max="60" value=${form.schedule.interval || 5} onInput=${(e) => set(['schedule', 'interval'], e.target.value)} /></label>` : html`<label>${fieldLabel(tr.time, true)}<input class="input" type="time" required value=${form.schedule.time || '09:00'} onInput=${(e) => set(['schedule', 'time'], e.target.value)} /></label>`}
+      ${['minutes', 'hours'].includes(form.schedule.mode) ? html`<label>${fieldLabel(tr.interval, true)}<input class="input" type="number" required min="5" max="60" value=${form.schedule.interval || 5} onInput=${(e) => setSchedule('interval', e.target.value)} /></label>` : html`<label>${fieldLabel(tr.time, true)}<input class="input" type="time" required value=${form.schedule.time || '09:00'} onInput=${(e) => setSchedule('time', e.target.value)} /></label>`}
       <label>${fieldLabel(tr.timezone, true)}<input class="input" required value=${form.schedule.tz} onInput=${(e) => set(['schedule', 'tz'], e.target.value)} /></label>
       ${form.schedule.mode === 'advanced' ? html`<label>${fieldLabel('cron', true)}<input class="input" required value=${form.schedule.cron} onInput=${(e) => set(['schedule', 'cron'], e.target.value)} /></label>` : null}
       <div class="field-label-row routine-catchup"><label class="row"><input type="checkbox" checked=${form.schedule.catchUp === 'once'} onChange=${(e) => set(['schedule', 'catchUp'], e.target.checked ? 'once' : 'skip')} />${tr.catchUp}</label><${Hint} text=${tr.catchUpHint} /></div></div>
@@ -155,8 +171,9 @@ function RoutineForm({ memberId, routine, onSaved }) {
 }
 
 function RoutineHistory({ memberId, routine }) {
+  const close = useDialogClose()
   const [data, setData] = useState(null)
   useEffect(() => { request('GET', `${base(memberId)}/${routine.id}/runs`).then(setData).catch((e) => toast(e.message, 'error')) }, [memberId, routine.id])
   if (!data) return html`<${StateBlock} kind="loading" />`
-  return html`<div class="routine-history">${data.runs.length === 0 ? html`<p>${tr.noHistory}</p>` : data.runs.map((r) => html`<a class="routine-run" href=${runHref(memberId, r.runId)} key=${r.runId}><span>${new Date(r.startedAt).toLocaleString('zh-CN', { hour12: false })}</span><span class="tag">${tr[r.outcome] || r.outcome}</span><span>${r.skippedReason || r.outcomeDetail || ''}</span></a>`)}</div>`
+  return html`<div class="routine-history">${data.runs.length === 0 ? html`<p>${tr.noHistory}</p>` : data.runs.map((r) => html`<a class="routine-run" href=${runHref(memberId, r.runId)} key=${r.runId} onClick=${() => close?.()}><span>${new Date(r.startedAt).toLocaleString('zh-CN', { hour12: false })}</span><span class="tag">${r.outcome ? (tr[r.outcome] || r.outcome) : t.run.outcome.running}</span><span>${r.skippedReason || r.outcomeDetail || ''}</span></a>`)}</div>`
 }
